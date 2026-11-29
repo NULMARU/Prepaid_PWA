@@ -135,6 +135,8 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
 | `GET /api/admin/registry` | 헤더 `X-Admin-Token` | `{restaurants:[{restaurant_id, restaurant_name, district, registered_at, deregistered_at, purge_after, verified, has_contact, has_backup, pending, is_diag}], grace_ms}` / 401/503/429 | 등록 가게 목록(관리자 전용, §8.4). 공개 정보만 — 연락처·백업은 **있음/없음(boolean)만**, 공개키 미포함. 휴지통·진단(`__diag_`) 행도 포함하되 표시 |
 | `POST /api/admin/deregister` | 헤더 `X-Admin-Token` + `{restaurant_id, confirm_id, reason_code, memo?}` | `{ok:true, restaurant_id, deregistered_at, purge_after}` / 이미 휴지통 `{ok:true, already_deregistered:true, deregistered_at, purge_after}` / 400/401/404/429/503 | 운영자 **30일 휴지통** 처리(§8.4). 효과는 `/api/deregister`와 동일. `confirm_id`는 `restaurant_id`와 정확히 같아야 함. 감사 기록 `admin_action_log` |
 | `GET /api/admin/actions?limit=` | 헤더 `X-Admin-Token` | `{actions:[{action, restaurant_id, reason_code, memo, created_at}]}` / 401/503/429 | 운영자 조치 기록 최신순(기본 50, 최대 200, §8.4) |
+| `GET /api/admin/dashboard` | 헤더 `X-Admin-Token` | `{snapshot, history[], store_series, weekly_due_at, server_time, refreshed}` / 401/503(`admin_not_configured`·`dashboard_not_ready`)/429 | **2026-11-29** 운영자 대시보드(§8.5). 가장 최근 비식별 집계 스냅샷 + weekly 추이(최대 52) + 가게별 시계열(최근 weekly 26 + manual 꼬리, 백업 시각·크기와 명단 건수만). 스냅샷이 하나도 없으면 그 자리에서 `manual` 하나를 만들어 준다 |
+| `POST /api/admin/dashboard/refresh` | 헤더 `X-Admin-Token`(본문 없음) | GET과 같은 모양 / 401/503/429 | **2026-11-29** [지금 갱신] — 새 `manual` 스냅샷(예전 manual은 지움). 30초 안의 재호출은 새로 만들지 않고 방금 것(`refreshed:false`)(§8.5) |
 | `POST /api/feedback` | `{role, message, contact?}` | `{ok:true}` / 400/429 | 피드백 수신(§8.3). **beta.60**: 유선전화·공백/점 구분 전화·국가번호 표기·이메일 주소도 `400 no_personal_info` |
 
 `POST /api/submit` 본문:
@@ -848,6 +850,9 @@ TTL cron이 삭제한다(§6.3). 이메일 해시의 pepper(HMAC)는 2026-08에 
 - **cron 분기(beta.60, S-14)**: `wrangler.toml` cron은 **매시 17분 하나**(`"17 * * * *"` — 무료 플랜 트리거 수를 늘리지 않는다).
   `scheduled()`가 `event.scheduledTime`의 UTC 시각으로 가른다(`cronJobFor`): **UTC 18시 회차만** 아래 일일 정리 전체,
   나머지 23회는 ①(미수령 72시간 만료)만. ⑧ = 보관 칸(§4.14) 중 옛 주인 해제 30일이 지난 것 삭제(beta.60).
+  ⑨ (2026-11-29) 일일 정리가 끝난 **뒤** 운영자 대시보드 주간 스냅샷(§8.5): 가장 최근 `weekly`가 6일 20시간보다 오래됐으면 하나 만들고,
+  2년 지난 `weekly`를 지운다. 정리 단계(①~⑧)와 따로 try/catch — 실패해도 정리 결과는 그대로이고 `console.error('admin snapshot error')`
+  한 줄. `admin_snapshot` 표가 없으면(마이그레이션 전) **조용히 건너뛴다**(`console.log`만).
 - **TTL cron** (일일 정리, UTC 18:17=KST 새벽 03:17): 개인정보
   최소화 목적으로 ① 72시간 지난 `PENDING`을 `EXPIRED`로 전이하며 `encrypted_blob`을 즉시 삭제
   (§6.2 — 승인/거절 건은 §6.1에서 이미 즉시 삭제되었으므로 이 단계는 대개 no-op),
@@ -874,7 +879,7 @@ TTL cron이 삭제한다(§6.3). 이메일 해시의 pepper(HMAC)는 2026-08에 
   isolate로 라우팅될 수 있어 이 Map은 전역 카운터가 아니며 **완전한 보장이 아니다**. 운영에서는
   Cloudflare 대시보드의 Rate Limiting Rule(요청 기반, 전역 집계)을 **병행 적용**할 것을 권장한다.
   - **엔드포인트별 강화 한도(각각 독립 카운터)**: `GET /api/public-key`·`GET /api/registered-list`·
-    `POST /api/challenge` = IP당 분당 20회, `GET /api/admin/stats`·`registry`·`actions`·`POST /api/admin/deregister` =
+    `POST /api/challenge` = IP당 분당 20회, `GET /api/admin/stats`·`registry`·`actions`·`dashboard`·`POST /api/admin/deregister`·`dashboard/refresh` =
     **합산** 분당 10회(토큰 추측 방어 카운터 공유), `POST /api/admin/deregister`는 추가로 **시간당 10회** +
     **전역 24시간 20건**(`admin_action_log` 행수 — D1이라 isolate와 무관, §8.4),
     `POST /api/feedback` = 분당 5회, `POST /api/agency/request-otp` = **시간당 5회**(§4.4).
@@ -1034,6 +1039,85 @@ CORS 헤더와는 독립이므로 **CORS 동작(화이트리스트 echo / Origin
 다시 `register-key`하면 되살아난다. 휴지통 처리 직후 **진짜 사장님이 다른 열쇠로 먼저 등록**해야
 (선착순 인수, §4.12) 선점이 끝난다.
 
+### 8.5 운영자 대시보드 — 주간 스냅샷 (2026-11-29)
+
+`docs/admin.html`의 대시보드 구역이 쓰는 API. 인증·잠금·레이트리밋은 §8.2와 같다(`X-Admin-Token`, 미설정 `503 admin_not_configured`,
+불일치 `401 unauthorized`, 상수시간 비교, 운영자 합산 카운터 분당 10회). CORS는 기존 허용 목록 그대로(`GET,POST,OPTIONS` ·
+`X-Admin-Token` 머리 — `https://app.bapjangbu.com`이 `ALLOW_ORIGIN`에 있다). 응답에 보안 머리(`no-store` 등) 공통.
+
+**저장**: 표 `admin_snapshot(taken_at INTEGER PRIMARY KEY, kind TEXT, data TEXT)`(기존 DB는 `migrations-2026-11c.sql` 문 1).
+`kind` = `weekly`(일일 정리 회차 ⑨에서 조건부, 2년 보관) | `manual`([지금 갱신]·첫 GET, **가장 최근 한 건만** — 새로 만들 때 같은 배치로 예전 manual 삭제).
+명단 요약(`deposit_summary`)은 처리 30일 뒤 지워지므로 스냅샷이 쌓여야 주별 추이가 남는다.
+
+**표가 없을 때(배포 순서가 어긋난 경우)**: 두 길 모두 인증 뒤 `503 {error:'dashboard_not_ready'}`, cron ⑨는 조용히 건너뜀, **다른 API 무영향**
+(새 표를 읽는 곳은 이 두 길과 cron ⑨뿐이다). 토큰 없는 호출은 표 유무와 관계없이 401.
+
+**스냅샷 JSON(v1)** — 집계 숫자와 공개 정보(가게 관리번호·상호·관할)만. 직원명·개인 금액·전화·이메일(해시 포함)·토큰·공개키·암호문·
+기관/부서 **이름**·인증 도메인 이름·의견 본문은 담지 않는다(불변식 3 — 하니스가 심은 문자열로 고정). 서버는 그런 열을 SELECT하지도 않는다
+(기관·부서는 `COUNT(DISTINCT …)`, 암호문은 `length()`만).
+```
+{ v:1, taken_at, kind,
+  stores:{active, verified, unverified, trashed, new7, new30, with_backup, with_sigs, backup_fresh, backup_stale, backup_old, no_backup,
+          by_region:[{name, count}]≤10},
+  stale:[{id, name, last_backup_at|null}]≤20,
+  rosters:{d7:{submitted, approved, rejected, expired, pending, headcount, amount}, d30:{…}, pending_now, pending_over48h,
+           approve_median_h|null, institutions30, departments30},
+  totals:{restaurants:{current,total}, institutions_total, departments_total, sends:{total,this_month}, pending, members_total, amount_total},
+  agency:{tokens_active, domains_active, otp_today, otp_7d, otp_max_day_7d, otp_month, otp_budget|null},
+  storage:{db_bytes|null, db_limit_bytes:500000000,
+           rows:{registry, summaries, blobs, backups, backup_segs, sig_segs, archives, tokens, consent, feedback, snapshots},
+           backup_chars, sig_chars},
+  feedback:{d7, total}, admin_actions30, diag_rows,
+  per_store:[{id, name, district|null, registered_at, verified, last_backup_at|null, ledger_chars, sig_chars, sub7, appr7, pending}]≤300,
+  per_store_more? }   // 2차(2026-11-29 오후) — 가게별 주간 자료. per_store_more는 300곳을 넘을 때만(넘친 수)
+```
+정의(시각은 스냅샷 시각 `taken_at` 기준):
+- 진단 id(`__diag_` 접두)는 가게 숫자·명단 숫자 **모두에서 빼고** `diag_rows`(진단 등록 행 수, 휴지통 포함)로만 센다.
+  `active` = 휴지통 아님, `trashed` = 휴지통, `verified`/`unverified` = active 중 `verified` 1/0, `new7`·`new30` = active 중 `registered_at`이 7·30일 안.
+- `with_backup` = active 중 **지금 주인의** 백업 머리가 있는 가게(인수 전 옛 백업 `updated_at < taken_over_at`은 없음으로 — `/api/admin/registry`의
+  `has_backup`과 같은 기준). `with_sigs` = 그중 **머리의 세대**에 `seg_no >= 500` 조각이 있는 가게. 백업 신선도: `backup_fresh` 마지막 백업 8일 이내,
+  `backup_stale` 8~30일, `backup_old` 30일 초과, `no_backup` 머리 없음 — **넷의 합 = active**. `by_region` = active의 `district` 상위 10(관할 없음 제외).
+- `stale` = active 중 `backup_stale`·`backup_old` 가게(마지막 백업 오래된 순) 뒤에 `no_backup`이면서 등록 8일 넘은 가게(등록 오래된 순), 합쳐 20개까지.
+- `rosters`(진단 가게 제외): `d7`/`d30` = 접수(`created_at`)가 지난 7·30일인 건의 개수와 **지금 상태별** 개수, `headcount`·`amount` = 그 건들의
+  `member_count`·`total_amount` 합(상태 무관). `pending_now` = 지금 `PENDING`, `pending_over48h` = 그중 접수 48시간 초과(72시간 만료 임박).
+  `approve_median_h` = 접수가 지난 30일인 `APPROVED` 건의 접수→승인 시간 중앙값(시간, 소수 1자리, 없으면 `null`). `institutions30`·`departments30` = 지난 30일 기관·
+  (기관,부서) 개수. 요약은 처리 30일 뒤 지워지므로 "서버에 남아 있는 것" 기준이다.
+- `totals` = `/api/admin/stats`의 누적 값 그대로(진단 포함 — 같은 정의), 단 `feedback[]` 본문 목록은 넣지 않는다.
+- `agency`: 만료 전 `agency_token` 수와 그 `email_domain` 개수(이름은 넣지 않음), 인증 메일 일 카운터(`stats_counter`의 `otp_sent_YYYY-MM-DD`, **UTC 날짜**):
+  오늘·지난 7일(오늘 포함) 합·그 7일의 하루 최대·이번 달(UTC) 합, `otp_budget` = `OTP_DAILY_BUDGET`(기본 80, 숫자가 아니면 `null`).
+- `storage.db_bytes` = D1 결과 `meta.size_after`("the size of the database after the query is successfully applied" — Cloudflare D1 Worker API
+  return object 문서, 읽기 문장에도 실림). 값이 없으면 `null`(0이 아님). `rows.backups` = 머리 행, `backup_segs` = 장부 조각(0~499) 행,
+  `sig_segs` = 서명 조각(500~999) 행, `archives` = 보관 칸 머리 행, `tokens` = 만료 포함 토큰 행. `backup_chars` = 머리 + 장부 조각 글자 수, `sig_chars` = 서명 조각 글자 수.
+  `rows.snapshots` = 이 스냅샷을 만들기 **직전**의 행 수.
+- `feedback.d7` = 지난 7일 의견 수, `admin_actions30` = 지난 30일 운영자 조치 수.
+- `per_store`(2차) = active·진단 아닌 가게마다 한 항목, 관리번호(`id`) 오름차순. 300곳을 넘으면 등록 오래된 순 300곳(그다음 관리번호 순)과
+  최상위 `per_store_more`(넘친 수). 서버가 가게별로 볼 수 있는 것은 **서버 백업(시각·크기)과 명단 건수뿐**이다(거래·금액은 암호문 안).
+  `last_backup_at` = `stores`·`stale`과 같은 기준(지금 주인의 머리, 인수 전 옛 백업은 `null`). `ledger_chars` = 지금 머리 **세대**의 장부 조각
+  (`seg_no < 500`) `length(blob)` 합 — 머리 자체는 뺀다(시각이 들어 있어 길이가 흔들린다), `sig_chars` = 같은 세대의 서명 조각(`>= 500`) 합.
+  백업이 없으면 둘 다 0. 다른 세대·인수 전 주인의 조각은 세지 않는다. `sub7` = 접수가 지난 7일인 명단 건수, `appr7` = 그중 지금 `APPROVED`,
+  `pending` = 지금 `PENDING` 건수. **가게별 인원수·금액은 넣지 않는다**(방침 제3조: 요약은 처리 후 30일 — 가게별 주간 금액은 사실상 명단 한 건의
+  요약이 된다). `district`는 앞뒤 공백을 떼고 빈 값은 `null`.
+
+**`GET /api/admin/dashboard`** → `200 {snapshot, history, store_series, weekly_due_at, server_time, refreshed}`:
+- `snapshot` = 가장 최근 스냅샷(종류 무관). 하나도 없으면 그 자리에서 `manual`을 만들어 저장하고 준다(`refreshed:true`).
+- `history` = `weekly`를 오래된 순으로 최대 52개 + (가장 최근 스냅샷이 `manual`이면) 그것을 마지막에. 항목은
+  `{taken_at, kind, stores_active, stores_verified, with_backup, with_sigs, submitted7, headcount7, amount7, otp_7d, db_bytes}`. 깨진 행은 건너뛴다.
+- `store_series`(2차) = 가게별 시계열 `{points:[{taken_at, kind}], stores:[{id, name, district, registered_at, verified, s:[…]}]}`.
+  `points` = 최근 `weekly` 최대 26개(오래된 순, 깨진 행 제외) + (가장 최근 스냅샷이 `manual`이면) 그것을 마지막에. `stores` = **가장 최근 스냅샷의
+  `per_store`에 있는 가게**(지금 등록된 가게, 같은 순서). `s`는 `points`와 같은 길이·순서이고 각 칸은
+  `{backup_at, ledger_chars, sig_chars, sub7, appr7, pending}`(그 시점 `per_store`의 `last_backup_at`… 그대로) 또는 `null`(그 시점 스냅샷에 가게가
+  없었거나, `per_store`가 없는 옛 스냅샷). 응답 조립은 `history`를 위해 이미 읽은 weekly 행을 다시 쓴다(D1 호출 추가 없음).
+- `weekly_due_at` = 다음 weekly 예정 시각(추정): 마지막 weekly + 6일 20시간 뒤 첫 일일 회차(UTC 18:17), weekly가 없으면 다음 일일 회차.
+- `server_time` = 서버 시각(ms). `refreshed` = 이번 호출이 새 스냅샷을 만들었는가(계약서 밖의 추가 필드 — 화면 안내용).
+
+**`POST /api/admin/dashboard/refresh`** → 같은 모양. 가장 최근 스냅샷이 30초 안이면 새로 만들지 않고 그것을(`refreshed:false`), 아니면 새 `manual`(`refreshed:true`).
+
+**D1 비용**: 스냅샷 하나 = 읽기 문장 8개를 **한 batch**(D1 호출 1회·한 시점) + 쓰기 batch 1회(저장 + 예전 manual 삭제). 표 전체를 한 번씩 훑는
+집계라 읽는 행은 대략 `3×가게 + 2×명단요약 + 3×조각 행(문장 8이 조각마다 머리·등록 행을 기본키로 찾는다) + 머리 행 + 표별 COUNT(각 표 행 수)`
+— 가게 300곳·조각 1.2만 행·요약 1,800·동의 3,000 가정에서 약 5만 행(무료 플랜 하루 500만 행의 1%). 가게별 자료(`per_store`)는 문장 2(명단 요약에
+`restaurant_id`)와 문장 8(가게·장부/서명·머리 세대 여부로 GROUP BY)에서 함께 나오므로 **문장 수는 8개 그대로**다. GET은 최근 스냅샷 1행 +
+weekly 최대 52행. 크기: 스냅샷 한 행에 `per_store`가 가게당 약 200바이트(300곳이면 약 60KB), `store_series` 응답은 가게 300곳 × 27점이면 약 0.7MB.
+
 ## 7.4 공공데이터 API 한글 조건 장애 (2026-08-08 확인 → 2026-11-14 복구 확인)
 
 > **2026-11-14 밤 실측(키로 직접 호출 52회 + 라이브 앱 재현 4회):**
@@ -1081,6 +1165,7 @@ probe(`server/probe-emd.mjs`) 실측 결과 공공 API 응답·조건에 법정�
 
 | 버전 | 날짜 | 계약 변경 | 마이그레이션 |
 |---|---|---|---|
+| admin-dash | 2026-11-29 | 운영자 대시보드: `GET /api/admin/dashboard`·`POST /api/admin/dashboard/refresh` 신설(§8.5), 일일 정리 회차 ⑨ 주간 스냅샷(§6.3). 기존 계약 무변경(`/api/admin/stats` 응답 그대로). 앱 버전 변화 없음 | **`migrations-2026-11c.sql`**(신규 파일) 문 1(`admin_snapshot`) — `--command`. 표가 없어도 새 서버는 대시보드 길만 503 |
 | beta.62 | 2026-11 | **서버 계약 무변경**(코드·스키마 그대로). 클라이언트 약속만 추가: 서명 조각을 같은 세대의 `seg_no` 500~999에, 머리(`v:2`)의 추가 필드 `sigSegs:[{n,ph,count}]`, `seg_count`는 장부 조각만(§4.13 "서명 조각"). 예전 앱은 `sigSegs`를 무시한다 | 없음. 배포는 음식점 앱만 |
 | beta.61 | 2026-11 | ① 기관 토큰 수명 24시간 → **90일, 인증한 때부터 고정**(`AGENCY_TOKEN_TTL_MS`, 쓸 때마다 늘지 않음 — §4.4). ② `POST /api/agency/logout` 신설(헤더 `X-Agency-Token`, 언제나 `200 {ok:true}` — 멱등, 그 토큰 행만 삭제, §4.4). 예전 담당자 웹은 그대로 동작(토큰을 더 오래 쓸 수 있을 뿐) | 없음(스키마 무변경). 배포 순서: 서버 → 담당자 웹 |
 | beta.60 | 2026-11 | ① 휴지통 cron이 삭제 시점에 상태를 다시 확인(S-4, §4.12). ② 인수 때 옛 백업+옛 공개키를 **보관 칸**으로, 옛 열쇠 읽기 전용 `/api/ledger-archive/{challenge,get,seg/get,seg/list}` 신설·cron ⑧(S-5, §4.14). ③ 챌린지를 발급 키에 결속 + 키 교체·인수 때 미사용 챌린지 삭제(S-6, §4.1). ④ 인수·되돌리기·키 교체를 처음 읽은 상태 조건부로 — `409 takeover_conflict`·`state_conflict`(S-7). ⑤ 같은 키 되돌리기에 소유 증명(토큰 없으면 구버전 호환 — 상호·관할 그대로·운영자 휴지통 아님만, `REACTIVATE_COMPAT`), 상호 변경 시 실존 재대조(S-8, §4.12). ⑥ 머리 교체는 15분 넘게 조용한 세대만 지움 + 선택 `seg_count` 검증 `409 segments_missing`(S-9, §4.13). ⑦ 빈 상호 등록 `400 store_name_required`, 미확인·진단 가게 조각 할당량 `backup_quota_exceeded`(S-10). ⑧ OTP 예산 원자 예약·확인된 실패만 환원·저장소 오류면 미발송(S-11, §4.4). ⑨ 지문 확인 기록 도메인별 저장(S-12, §4.8). ⑩ 승인·거절 전이+삭제 한 트랜잭션, 409 재시도도 남은 암호문 삭제(S-13, §6.1). ⑪ cron 매시(만료만) + UTC 18시 일일 정리(S-14, §6.2·§6.3). ⑫ 의견함 개인정보 차단 확대(S-D2, §8.3) | **`migrations-2026-11b.sql`**(신규 파일) 문 1(`ALTER … auth_challenge ADD COLUMN pk`)·문 2~6(보관 칸 3표 + 인덱스 2)·문 7(`agency_keycheck_dom`) — 문 단위 `--command`, **일곱 문 모두 서버 배포 전에** |

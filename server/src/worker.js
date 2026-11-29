@@ -526,6 +526,290 @@ function currentYearMonth(now) {
   return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
 }
 
+// ── 운영자 대시보드 스냅샷(2026-11, PROTOCOL §8.5) ──
+// 서버가 **비식별 집계 숫자 + 공개 정보(가게 관리번호·상호·관할)**만 담은 스냅샷을 admin_snapshot 표에 남긴다.
+// 직원명·개인 금액·전화·이메일(해시 포함)·토큰·공개키·암호문·기관/부서 **이름**은 담지 않는다(불변식 3 — 기관·부서는 개수만).
+// 주 1회(일일 정리 회차에서 조건부) + 운영자의 [지금 갱신](manual, 가장 최근 한 건만 유지). weekly는 2년 보관.
+// 표가 없는 DB(마이그레이션 전)에서는 대시보드 길만 503 dashboard_not_ready, cron은 조용히 건너뛴다(다른 API 무영향).
+const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_WEEKLY_MIN_GAP_MS = (6 * 24 + 20) * 60 * 60 * 1000; // 6일 20시간 — 매일 도는 회차가 조금 밀려도 주 1회가 되게
+const SNAPSHOT_WEEKLY_RETENTION_MS = 730 * 24 * 60 * 60 * 1000;   // weekly 2년 보관
+const SNAPSHOT_REFRESH_DEBOUNCE_MS = 30 * 1000;                    // [지금 갱신] 연타 방지
+const SNAPSHOT_HISTORY_MAX = 52;
+const SNAPSHOT_DB_LIMIT_BYTES = 500000000;                         // D1 무료 플랜 DB 하나의 한도(500MB)
+const SNAPSHOT_STALE_LIST_MAX = 20;
+const SNAPSHOT_REGION_TOP = 10;
+const SNAPSHOT_PER_STORE_MAX = 300;                                // per_store 상한(넘으면 등록 오래된 순 300곳 + per_store_more)
+const STORE_SERIES_POINTS_MAX = 26;                                // store_series: 최근 weekly 최대 26개(+ manual 꼬리)
+const DAILY_CLEANUP_UTC_MINUTE = 17;                               // wrangler.toml crons "17 * * * *" — 다음 주간 예정 시각 추정에만 쓴다
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BACKUP_FRESH_MS = 8 * DAY_MS, BACKUP_OLD_MS = 30 * DAY_MS;
+// 표가 없을 때(D1: "D1_ERROR: no such table: admin_snapshot: SQLITE_ERROR", node:sqlite·메모리: "no such table: admin_snapshot").
+function isSnapshotTableMissing(e) { return /no such table:?\s*admin_snapshot/i.test(String((e && e.message) || e || '')); }
+function utcDayKey(ts) {
+  const d = new Date(ts);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
+function otpBudgetOf(env) {
+  const n = Number(env && env.OTP_DAILY_BUDGET != null ? env.OTP_DAILY_BUDGET : OTP_DAILY_BUDGET_DEFAULT);
+  return Number.isFinite(n) ? n : null;
+}
+// 스냅샷 원자료를 모을 때 store에 넘기는 기준값(메모리·D1이 같은 값을 쓴다).
+function snapshotParams(now) {
+  const days = [];
+  for (let i = 6; i >= 0; i--) days.push('otp_sent_' + utcDayKey(now - i * DAY_MS));
+  const ym = currentYearMonth(new Date(now));
+  const monthFirst = 'otp_sent_' + ym + '-01';
+  return {
+    now, ym,
+    since7: now - 7 * DAY_MS, since30: now - 30 * DAY_MS,
+    otpDays: days, otpMonthPrefix: 'otp_sent_' + ym + '-',
+    // 카운터 범위 조회 하한·상한(이름이 'otp_sent_YYYY-MM-DD'라 사전순 = 날짜순).
+    otpFrom: days[0] < monthFirst ? days[0] : monthFirst, otpTo: days[days.length - 1],
+    counterNames: ['sends', 'sends_' + ym, 'members_total', 'amount_total']
+  };
+}
+// 원자료(raw) → 스냅샷 JSON(v1). 메모리·D1이 같은 함수를 써서 정의가 갈라지지 않게 한다.
+// raw: { registry:[{restaurant_id,restaurant_name,district,registered_at,verified,deregistered_at,last_backup_at,has_sigs}],
+//        summaries:[{restaurant_id,status,created_at,processed_at,member_count,total_amount}] (진단 가게 제외, 지난 30일 접수분 + 지금 대기),
+//        distinct30:{institutions,departments}, tokens:{active,domains}, counters:{이름:값}, counts:{…}, heads:{n,chars},
+//        segs:{ledger:{n,chars},sig:{n,chars}},
+//        store_segs:{ <restaurant_id>: {ledger:chars, sig:chars} } (지금 주인의 머리 세대 조각만 — 머리 자체는 빼고), db_bytes }
+function buildAdminSnapshot(raw, { now, kind, env, params }) {
+  const p = params || snapshotParams(now);
+  const reg = raw.registry || [];
+  const diag = reg.filter(r => isDiagId(r.restaurant_id));
+  const real = reg.filter(r => !isDiagId(r.restaurant_id));
+  const active = real.filter(r => r.deregistered_at == null);
+  const num = (v) => Number(v) || 0;
+  const stores = {
+    active: active.length,
+    verified: active.filter(r => Number(r.verified) === 1).length,
+    unverified: active.filter(r => Number(r.verified) !== 1).length,
+    trashed: real.filter(r => r.deregistered_at != null).length,
+    new7: active.filter(r => num(r.registered_at) >= p.since7).length,
+    new30: active.filter(r => num(r.registered_at) >= p.since30).length,
+    with_backup: 0, with_sigs: 0, backup_fresh: 0, backup_stale: 0, backup_old: 0, no_backup: 0, by_region: []
+  };
+  const staleRows = [], noBackupRows = [];
+  const regions = new Map();
+  for (const r of active) {
+    const lb = r.last_backup_at != null ? Number(r.last_backup_at) : null;
+    if (lb == null || !Number.isFinite(lb)) {
+      stores.no_backup++;
+      if (num(r.registered_at) < now - BACKUP_FRESH_MS) noBackupRows.push(r);
+    } else {
+      stores.with_backup++;
+      const age = now - lb;
+      if (age <= BACKUP_FRESH_MS) stores.backup_fresh++;
+      else { if (age <= BACKUP_OLD_MS) stores.backup_stale++; else stores.backup_old++; staleRows.push(r); }
+      if (Number(r.has_sigs)) stores.with_sigs++;
+    }
+    const d = typeof r.district === 'string' ? r.district.trim() : '';
+    if (d) regions.set(d, (regions.get(d) || 0) + 1);
+  }
+  stores.by_region = [...regions].map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, SNAPSHOT_REGION_TOP);
+  staleRows.sort((a, b) => Number(a.last_backup_at) - Number(b.last_backup_at));
+  noBackupRows.sort((a, b) => num(a.registered_at) - num(b.registered_at));
+  const stale = staleRows.concat(noBackupRows).slice(0, SNAPSHOT_STALE_LIST_MAX).map(r => ({
+    id: String(r.restaurant_id), name: String(r.restaurant_name || ''), last_backup_at: r.last_backup_at != null ? Number(r.last_backup_at) : null
+  }));
+
+  // 명단(deposit_summary — 처리 뒤 30일이 지나면 지워지므로 '서버에 남아 있는 것' 기준)
+  const sums = raw.summaries || [];
+  const win = (since) => {
+    const xs = sums.filter(s => num(s.created_at) >= since);
+    const st = (k) => xs.filter(s => s.status === k).length;
+    return {
+      submitted: xs.length, approved: st('APPROVED'), rejected: st('REJECTED'), expired: st('EXPIRED'), pending: st('PENDING'),
+      headcount: xs.reduce((a, s) => a + num(s.member_count), 0), amount: xs.reduce((a, s) => a + num(s.total_amount), 0)
+    };
+  };
+  const pendingNow = sums.filter(s => s.status === 'PENDING');
+  const durs = sums.filter(s => s.status === 'APPROVED' && num(s.created_at) >= p.since30 && s.processed_at != null && num(s.processed_at) >= num(s.created_at))
+    .map(s => (num(s.processed_at) - num(s.created_at)) / 3600000).sort((a, b) => a - b);
+  let median = null;
+  if (durs.length) {
+    const m = durs.length >> 1;
+    median = Math.round((durs.length % 2 ? durs[m] : (durs[m - 1] + durs[m]) / 2) * 10) / 10;
+  }
+  const rosters = {
+    d7: win(p.since7), d30: win(p.since30),
+    pending_now: pendingNow.length,
+    pending_over48h: pendingNow.filter(s => num(s.created_at) < now - 48 * 60 * 60 * 1000).length,
+    approve_median_h: median,
+    institutions30: num(raw.distinct30 && raw.distinct30.institutions),
+    departments30: num(raw.distinct30 && raw.distinct30.departments)
+  };
+
+  // 가게별 주간 자료(2차 계약 A.1) — 서버가 가게별로 볼 수 있는 것은 서버 백업(시각·크기)과 명단 **건수**뿐이다.
+  // 가게별 인원수·금액은 넣지 않는다(방침 제3조 — 가게별 주간 금액은 사실상 명단 한 건의 요약이 된다).
+  const segBy = raw.store_segs || {};
+  const sumBy = new Map();
+  for (const s of sums) {
+    if (s.restaurant_id == null) continue;
+    const rid = String(s.restaurant_id);
+    let t = sumBy.get(rid);
+    if (!t) sumBy.set(rid, (t = { sub7: 0, appr7: 0, pending: 0 }));
+    if (num(s.created_at) >= p.since7) { t.sub7++; if (s.status === 'APPROVED') t.appr7++; }
+    if (s.status === 'PENDING') t.pending++;
+  }
+  const byId = (a, b) => { const x = String(a.restaurant_id), y = String(b.restaurant_id); return x < y ? -1 : x > y ? 1 : 0; };
+  let perRows = active;
+  let perMore = 0;
+  if (active.length > SNAPSHOT_PER_STORE_MAX) {
+    perRows = active.slice().sort((a, b) => num(a.registered_at) - num(b.registered_at) || byId(a, b)).slice(0, SNAPSHOT_PER_STORE_MAX);
+    perMore = active.length - SNAPSHOT_PER_STORE_MAX;
+  }
+  const per_store = perRows.slice().sort(byId).map(r => {
+    const id = String(r.restaurant_id);
+    const lb = r.last_backup_at != null && Number.isFinite(Number(r.last_backup_at)) ? Number(r.last_backup_at) : null;
+    const sg = segBy[id] || {};
+    const su = sumBy.get(id) || { sub7: 0, appr7: 0, pending: 0 };
+    const d = typeof r.district === 'string' && r.district.trim() ? r.district.trim() : null;
+    return {
+      id, name: String(r.restaurant_name || ''), district: d, registered_at: num(r.registered_at), verified: Number(r.verified) === 1 ? 1 : 0,
+      last_backup_at: lb,
+      // 머리가 없으면(또는 지금 주인의 머리가 아니면) store_segs에 그 가게가 없다 → 0
+      ledger_chars: lb == null ? 0 : num(sg.ledger), sig_chars: lb == null ? 0 : num(sg.sig),
+      sub7: su.sub7, appr7: su.appr7, pending: su.pending
+    };
+  });
+
+  const c = raw.counters || {};
+  const cnt = (name) => num(c[name]);
+  const counts = raw.counts || {};
+  // getStats(/api/admin/stats)가 주는 누적 값 그대로 — 단 feedback 본문 목록은 넣지 않는다(자유 입력 — 스냅샷은 숫자만).
+  const totals = {
+    restaurants: { current: num(counts.registry_current), total: num(counts.seen_restaurants) },
+    institutions_total: num(counts.seen_institutions),
+    departments_total: num(counts.seen_departments),
+    sends: { total: cnt('sends'), this_month: cnt('sends_' + p.ym) },
+    pending: num(counts.pending_all),
+    members_total: cnt('members_total'),
+    amount_total: cnt('amount_total')
+  };
+  const otpDayVals = p.otpDays.map(k => cnt(k));
+  const otpMonth = Object.keys(c).filter(k => k.startsWith(p.otpMonthPrefix)).reduce((a, k) => a + cnt(k), 0);
+  const agency = {
+    tokens_active: num(raw.tokens && raw.tokens.active), domains_active: num(raw.tokens && raw.tokens.domains),
+    otp_today: otpDayVals[otpDayVals.length - 1], otp_7d: otpDayVals.reduce((a, v) => a + v, 0),
+    otp_max_day_7d: Math.max(0, ...otpDayVals), otp_month: otpMonth, otp_budget: otpBudgetOf(env)
+  };
+  const heads = raw.heads || {}, segs = raw.segs || {}, segL = segs.ledger || {}, segS = segs.sig || {};
+  const dbBytes = Number(raw.db_bytes);
+  const storage = {
+    db_bytes: raw.db_bytes != null && Number.isFinite(dbBytes) && dbBytes > 0 ? dbBytes : null,
+    db_limit_bytes: SNAPSHOT_DB_LIMIT_BYTES,
+    rows: {
+      registry: num(counts.registry), summaries: num(counts.summaries), blobs: num(counts.blobs), backups: num(heads.n),
+      backup_segs: num(segL.n), sig_segs: num(segS.n), archives: num(counts.archives), tokens: num(counts.tokens),
+      consent: num(counts.consent), feedback: num(counts.feedback), snapshots: num(counts.snapshots)
+    },
+    backup_chars: num(heads.chars) + num(segL.chars), sig_chars: num(segS.chars)
+  };
+  const out = {
+    v: SNAPSHOT_VERSION, taken_at: now, kind,
+    stores, stale, rosters, totals, agency, storage,
+    feedback: { d7: num(counts.feedback7), total: num(counts.feedback) },
+    admin_actions30: num(counts.admin_actions30),
+    diag_rows: diag.length,
+    per_store
+  };
+  if (perMore > 0) out.per_store_more = perMore;
+  return out;
+}
+// 스냅샷 하나 만들어 저장. kind='manual'이면 예전 manual 행을 같은 배치에서 지운다(가장 최근 한 건만).
+async function createAdminSnapshot(store, env, kind, now) {
+  const params = snapshotParams(now);
+  const raw = await store.snapshotGatherRaw(params);
+  const snap = buildAdminSnapshot(raw, { now, kind, env, params });
+  await store.snapshotSave({ taken_at: now, kind, data: JSON.stringify(snap) });
+  return snap;
+}
+// 다음 일일 정리 회차(UTC 18:17) 가운데 ts보다 **뒤**인 첫 시각(추정 — cron 지연은 반영하지 않는다).
+function nextDailyRunAfter(ts) {
+  const d = new Date(ts);
+  let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), DAILY_CLEANUP_UTC_HOUR, DAILY_CLEANUP_UTC_MINUTE);
+  while (t <= ts) t += DAY_MS;
+  return t;
+}
+// 일일 정리 회차에서 부른다: 가장 최근 weekly가 6일 20시간보다 오래됐거나 없으면 하나 만들고, 2년 지난 weekly를 지운다.
+// 표가 없으면(마이그레이션 전) 조용히 { skipped:'not_ready' }. 그 밖의 오류는 던진다(호출부가 잡아 다른 정리와 분리).
+async function maybeWeeklySnapshot(store, env, now) {
+  let last;
+  try { last = await store.snapshotLatest('weekly'); }
+  catch (e) { if (isSnapshotTableMissing(e)) return { skipped: 'not_ready' }; throw e; }
+  let created = false;
+  if (!last || now - Number(last.taken_at) > SNAPSHOT_WEEKLY_MIN_GAP_MS) {
+    await createAdminSnapshot(store, env, 'weekly', now);
+    created = true;
+  }
+  const pruned = await store.snapshotPruneWeekly(now - SNAPSHOT_WEEKLY_RETENTION_MS);
+  return { created, pruned };
+}
+function parseSnapshotRow(row) {
+  let s;
+  try { s = JSON.parse(row.data); } catch (_) { return null; }
+  return s && typeof s === 'object' ? s : null;
+}
+function snapshotHistoryItem(row, parsed) {
+  const s = parsed !== undefined ? parsed : parseSnapshotRow(row);
+  if (!s) return null;
+  const g = (o, k) => (o && o[k] != null ? o[k] : null);
+  return {
+    taken_at: Number(row.taken_at), kind: row.kind,
+    stores_active: g(s.stores, 'active'), stores_verified: g(s.stores, 'verified'),
+    with_backup: g(s.stores, 'with_backup'), with_sigs: g(s.stores, 'with_sigs'),
+    submitted7: g(s.rosters && s.rosters.d7, 'submitted'), headcount7: g(s.rosters && s.rosters.d7, 'headcount'),
+    amount7: g(s.rosters && s.rosters.d7, 'amount'), otp_7d: g(s.agency, 'otp_7d'), db_bytes: g(s.storage, 'db_bytes')
+  };
+}
+// 가게별 시계열(2차 계약 A.2). valid = [{row, s}] 오래된 순(이미 읽고 파싱한 weekly — D1 호출을 늘리지 않는다).
+// points = 최근 weekly 최대 26개 + (가장 최근 스냅샷이 manual이면) 꼬리. stores = 가장 최근 스냅샷의 per_store 가게(지금 등록된 가게),
+// s = points와 같은 길이·순서(그 시점 스냅샷에 가게가 없거나 per_store가 없는 옛 스냅샷이면 null).
+function buildStoreSeries(valid, latestRow, latestSnap) {
+  const pts = valid.slice(-STORE_SERIES_POINTS_MAX);
+  if (latestRow.kind === 'manual' && latestSnap) pts.push({ row: latestRow, s: latestSnap });
+  const num = (v) => Number(v) || 0;
+  const maps = pts.map(({ s }) => {
+    const m = new Map();
+    if (Array.isArray(s.per_store)) for (const e of s.per_store) if (e && e.id != null) m.set(String(e.id), e);
+    return m;
+  });
+  const cur = latestSnap && Array.isArray(latestSnap.per_store) ? latestSnap.per_store : [];
+  return {
+    points: pts.map(({ row }) => ({ taken_at: Number(row.taken_at), kind: row.kind })),
+    stores: cur.filter(e => e && e.id != null).map(e => {
+      const id = String(e.id);
+      return {
+        id, name: e.name != null ? String(e.name) : '', district: e.district != null ? e.district : null,
+        registered_at: e.registered_at != null ? Number(e.registered_at) : null, verified: Number(e.verified) === 1 ? 1 : 0,
+        s: maps.map(m => {
+          const x = m.get(id);
+          return x ? {
+            backup_at: x.last_backup_at != null ? Number(x.last_backup_at) : null,
+            ledger_chars: num(x.ledger_chars), sig_chars: num(x.sig_chars), sub7: num(x.sub7), appr7: num(x.appr7), pending: num(x.pending)
+          } : null;
+        })
+      };
+    })
+  };
+}
+// GET·refresh 응답 모양: { snapshot, history, store_series, weekly_due_at, server_time } (+ refreshed: 이번 호출이 새로 만들었는가)
+async function dashboardResponse(store, latestRow, now, refreshed) {
+  const snapshot = parseSnapshotRow(latestRow);
+  const weeklyRows = await store.snapshotList('weekly', SNAPSHOT_HISTORY_MAX); // 최근 순
+  const valid = weeklyRows.slice().reverse().map(row => ({ row, s: parseSnapshotRow(row) })).filter(x => x.s); // 오래된 순, 깨진 행 제외
+  const history = valid.map(x => snapshotHistoryItem(x.row, x.s)).filter(Boolean);
+  if (latestRow.kind === 'manual') { const it = snapshotHistoryItem(latestRow, snapshot); if (it) history.push(it); }
+  const store_series = buildStoreSeries(valid, latestRow, snapshot);
+  const lastWeekly = weeklyRows[0];
+  const weekly_due_at = lastWeekly ? nextDailyRunAfter(Number(lastWeekly.taken_at) + SNAPSHOT_WEEKLY_MIN_GAP_MS) : nextDailyRunAfter(now);
+  return { snapshot, history, store_series, weekly_due_at, server_time: now, refreshed: !!refreshed };
+}
+
 // 공공 음식점 조회서비스 프록시 (지역 필수). 키는 서버 시크릿.
 // 기본값: data.go.kr 행정안전부_식품_일반음식점 조회서비스(apis.data.go.kr/1741000/general_restaurants).
 // serviceKey 는 반드시 "Decoding(일반)" 키를 사용(URL 재인코딩 이중처리 방지).
@@ -1683,7 +1967,9 @@ export async function handle(request, env, store) {
       const isRegistry = path === '/api/admin/registry' && request.method === 'GET';
       const isActions = path === '/api/admin/actions' && request.method === 'GET';
       const isDereg = path === '/api/admin/deregister' && request.method === 'POST';
-      if (isRegistry || isActions || isDereg) {
+      const isDash = path === '/api/admin/dashboard' && request.method === 'GET';
+      const isDashRefresh = path === '/api/admin/dashboard/refresh' && request.method === 'POST';
+      if (isRegistry || isActions || isDereg || isDash || isDashRefresh) {
         if (!env.ADMIN_TOKEN) return j({ error: 'admin_not_configured' }, 503);
         // 토큰 추측은 stats와 같은 카운터를 공유한다(엔드포인트를 바꿔 가며 한도를 늘리지 못하게).
         if (!checkAdminRateLimit(request)) return j({ error: 'rate_limited' }, 429);
@@ -1710,6 +1996,28 @@ export async function handle(request, env, store) {
             })),
             grace_ms: DEREGISTER_GRACE_MS
           });
+        }
+
+        // 운영자 대시보드(PROTOCOL §8.5) — 비식별 집계 스냅샷. 표가 없으면(마이그레이션 전) 503 dashboard_not_ready.
+        //   GET: 가장 최근 스냅샷(없으면 그 자리에서 manual 하나 만들어 저장) + weekly 추이.
+        //   POST refresh: 새 manual 스냅샷(30초 안의 재호출은 방금 것을 그대로 — 연타 방지).
+        if (isDash || isDashRefresh) {
+          try {
+            const now = Date.now();
+            let latest = await store.snapshotLatest();
+            let made = false;
+            const fresh = latest && Number(latest.taken_at) <= now && now - Number(latest.taken_at) < SNAPSHOT_REFRESH_DEBOUNCE_MS;
+            if (!latest || (isDashRefresh && !fresh)) {
+              await createAdminSnapshot(store, env, 'manual', now);
+              latest = await store.snapshotLatest();
+              made = true;
+            }
+            if (!latest) return j({ error: 'dashboard_not_ready' }, 503);
+            return j(await dashboardResponse(store, latest, now, made));
+          } catch (e) {
+            if (isSnapshotTableMissing(e)) return j({ error: 'dashboard_not_ready' }, 503);
+            throw e;
+          }
         }
 
         if (isActions) {
@@ -2273,6 +2581,101 @@ export function makeD1Store(DB) {
       const r = await DB.prepare('SELECT action, restaurant_id, reason_code, memo, created_at FROM admin_action_log ORDER BY created_at DESC LIMIT ?').bind(limit).all();
       return (r.results || []).map(x => ({ action: x.action, restaurant_id: x.restaurant_id, reason_code: x.reason_code, memo: x.memo, created_at: x.created_at }));
     },
+    // ── 운영자 대시보드 스냅샷(PROTOCOL §8.5) ──
+    // 원자료는 **읽기 문장 8개를 한 batch**(D1 호출 1회·한 트랜잭션 = 일관된 한 시점)로 모은다. 표 전체를 한 번씩 훑는 집계라
+    // 가게 수백 곳·조각 수천 행에서도 읽는 행은 수만 행 수준이다(주 1회 + 수동). 개인정보 열(직원명·이메일 해시·토큰·공개키·
+    // 암호문 본문·기관/부서 이름)은 **SELECT하지 않는다** — 기관·부서는 DISTINCT 개수만, 암호문은 length()만 읽는다.
+    // D1 크기: 결과 meta.size_after("the size of the database after the query is successfully applied" — Cloudflare D1 문서
+    // worker-api/return-object, SELECT에도 실림)를 쓴다. 없으면 null(node:sqlite 어댑터·메모리 store).
+    async snapshotGatherRaw(p) {
+      const notDiag = "substr(restaurant_id,1,7) <> '__diag_'";
+      const res = await DB.batch([
+        // 1) 가게별: 지금 주인의 마지막 백업 시각(인수 전 옛 백업 제외 — adminListRegistry와 같은 기준) + 지금 머리 세대에 서명 조각(500~999)이 있는가
+        DB.prepare(
+          'SELECT r.restaurant_id, r.restaurant_name, r.district, r.registered_at, r.verified, r.deregistered_at,' +
+          ' (SELECT b.updated_at FROM ledger_backup b WHERE b.restaurant_id=r.restaurant_id AND b.updated_at >= COALESCE(r.taken_over_at,0)) AS last_backup_at,' +
+          ' EXISTS(SELECT 1 FROM ledger_backup b JOIN ledger_backup_seg s ON s.restaurant_id=b.restaurant_id AND s.gen=b.gen' +
+          '   WHERE b.restaurant_id=r.restaurant_id AND b.updated_at >= COALESCE(r.taken_over_at,0) AND s.seg_no >= 500) AS has_sigs' +
+          ' FROM public_key_registry r'),
+        // 2) 명단 요약(숫자 열 + 가게 관리번호): 지난 30일 접수분 + 지금 대기 중(진단 가게 제외). 가게별 건수(per_store)도 여기서 센다.
+        DB.prepare("SELECT restaurant_id, status, created_at, processed_at, member_count, total_amount FROM deposit_summary WHERE " + notDiag + " AND (created_at >= ? OR status='PENDING')").bind(p.since30),
+        // 3) 지난 30일 기관·부서 **개수만**(이름은 DB 밖으로 나오지 않는다)
+        DB.prepare("SELECT COUNT(DISTINCT institution) i, COUNT(DISTINCT institution || char(31) || department) d FROM deposit_summary WHERE " + notDiag + " AND created_at >= ?").bind(p.since30),
+        // 4) 만료되지 않은 담당자 인증 토큰 수와 도메인 수(도메인 이름은 읽지 않는다)
+        DB.prepare('SELECT COUNT(*) n, COUNT(DISTINCT email_domain) d FROM agency_token WHERE expires_at > ?').bind(p.now),
+        // 5) 카운터: 누적 4종 + 인증 메일 일 카운터(지난 7일·이번 달)
+        DB.prepare('SELECT name, count FROM stats_counter WHERE name IN (?,?,?,?) OR (name >= ? AND name <= ?)')
+          .bind(p.counterNames[0], p.counterNames[1], p.counterNames[2], p.counterNames[3], p.otpFrom, p.otpTo),
+        // 6) 표별 행 수와 기타 개수(한 행)
+        DB.prepare(
+          'SELECT (SELECT COUNT(*) FROM seen_restaurant) seen_restaurants, (SELECT COUNT(*) FROM seen_institution) seen_institutions,' +
+          ' (SELECT COUNT(*) FROM seen_department) seen_departments,' +
+          ' (SELECT COUNT(*) FROM public_key_registry) registry, (SELECT COUNT(*) FROM public_key_registry WHERE deregistered_at IS NULL) registry_current,' +
+          " (SELECT COUNT(*) FROM deposit_summary) summaries, (SELECT COUNT(*) FROM deposit_summary WHERE status='PENDING') pending_all," +
+          ' (SELECT COUNT(*) FROM encrypted_blob) blobs, (SELECT COUNT(*) FROM ledger_backup_archive) archives,' +
+          ' (SELECT COUNT(*) FROM agency_token) tokens, (SELECT COUNT(*) FROM consent_log) consent,' +
+          ' (SELECT COUNT(*) FROM feedback) feedback, (SELECT COUNT(*) FROM feedback WHERE created_at >= ?) feedback7,' +
+          ' (SELECT COUNT(*) FROM admin_action_log WHERE created_at >= ?) admin_actions30, (SELECT COUNT(*) FROM admin_snapshot) snapshots'
+        ).bind(p.since7, p.since30),
+        // 7) 백업 머리 행 수·글자 수
+        DB.prepare('SELECT COUNT(*) n, COALESCE(SUM(length(blob)),0) c FROM ledger_backup'),
+        // 8) 조각 행 수·글자 수 — 가게 × (장부 0~499 / 서명 500~999) × (지금 주인의 머리 세대인가)로 한 번 훑기.
+        //    전체 합(storage)은 모든 행을, 가게별 크기(per_store)는 cur=1 행만 쓴다. 가게마다 문장을 늘리지 않는다.
+        DB.prepare(
+          'SELECT s.restaurant_id rid, CASE WHEN s.seg_no >= 500 THEN 1 ELSE 0 END sig,' +
+          ' CASE WHEN b.gen IS NOT NULL AND s.gen = b.gen AND b.updated_at >= COALESCE(r.taken_over_at,0) THEN 1 ELSE 0 END cur,' +
+          ' COUNT(*) n, COALESCE(SUM(length(s.blob)),0) c' +
+          ' FROM ledger_backup_seg s LEFT JOIN ledger_backup b ON b.restaurant_id = s.restaurant_id' +
+          ' LEFT JOIN public_key_registry r ON r.restaurant_id = s.restaurant_id' +
+          ' GROUP BY s.restaurant_id, sig, cur')
+      ]);
+      const rows = (i) => (res[i] && res[i].results) || [];
+      const counters = {};
+      for (const x of rows(4)) counters[x.name] = Number(x.count) || 0;
+      const segs = { ledger: { n: 0, chars: 0 }, sig: { n: 0, chars: 0 } };
+      const store_segs = {};
+      for (const x of rows(7)) {
+        const k = Number(x.sig) ? 'sig' : 'ledger', n = Number(x.n) || 0, c = Number(x.c) || 0;
+        segs[k].n += n; segs[k].chars += c;
+        if (Number(x.cur)) {
+          const t = store_segs[x.rid] || (store_segs[x.rid] = { ledger: 0, sig: 0 });
+          t[k] += c;
+        }
+      }
+      const d3 = rows(2)[0] || {}, t4 = rows(3)[0] || {}, h7 = rows(6)[0] || {};
+      let db_bytes = null;
+      for (const x of res || []) {
+        const v = x && x.meta && x.meta.size_after;
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) db_bytes = v;
+      }
+      return {
+        registry: rows(0), summaries: rows(1),
+        distinct30: { institutions: Number(d3.i) || 0, departments: Number(d3.d) || 0 },
+        tokens: { active: Number(t4.n) || 0, domains: Number(t4.d) || 0 },
+        counters, counts: rows(5)[0] || {}, heads: { n: Number(h7.n) || 0, chars: Number(h7.c) || 0 }, segs, store_segs, db_bytes
+      };
+    },
+    // 가장 최근 스냅샷 한 건(kind를 주면 그 종류만). 없으면 null. 표가 없으면 'no such table'로 던진다(호출부가 503/건너뜀으로 바꾼다).
+    async snapshotLatest(kind) {
+      const r = kind
+        ? await DB.prepare('SELECT taken_at, kind, data FROM admin_snapshot WHERE kind=? ORDER BY taken_at DESC LIMIT 1').bind(kind).first()
+        : await DB.prepare('SELECT taken_at, kind, data FROM admin_snapshot ORDER BY taken_at DESC LIMIT 1').first();
+      return r || null;
+    },
+    async snapshotList(kind, limit) {
+      const r = await DB.prepare('SELECT taken_at, kind, data FROM admin_snapshot WHERE kind=? ORDER BY taken_at DESC LIMIT ?').bind(kind, limit).all();
+      return r.results || [];
+    },
+    // 저장 + (manual이면) 예전 manual 삭제를 한 배치로 — manual은 언제나 가장 최근 한 건만 남는다.
+    async snapshotSave(s) {
+      const stmts = [DB.prepare('INSERT OR REPLACE INTO admin_snapshot (taken_at, kind, data) VALUES (?,?,?)').bind(s.taken_at, s.kind, s.data)];
+      if (s.kind === 'manual') stmts.push(DB.prepare("DELETE FROM admin_snapshot WHERE kind='manual' AND taken_at <> ?").bind(s.taken_at));
+      await DB.batch(stmts);
+    },
+    async snapshotPruneWeekly(cutoff) {
+      const r = await DB.prepare("DELETE FROM admin_snapshot WHERE kind='weekly' AND taken_at < ?").bind(cutoff).run();
+      return Number(r && r.meta && r.meta.changes) || 0;
+    },
     // ── 미수령 72시간 만료(매시 cron — beta.60 S-14) ──
     // 72시간 지난 PENDING → EXPIRED 전이 + 암호문 파기(§6). 99개씩 IN (...) 배치, 청크마다 삭제·전이를 한 트랜잭션으로.
     // ⚠️ 바인딩 100개 상한: processed_at 1개 + id 99개 = 100. CLEANUP_CHUNK를 100으로 올리면
@@ -2382,7 +2785,7 @@ export function makeD1Store(DB) {
   };
 }
 
-export { cronJobFor };
+export { cronJobFor, maybeWeeklySnapshot, buildAdminSnapshot, nextDailyRunAfter };
 // Cloudflare 진입점
 export default {
   async fetch(request, env) {
@@ -2407,6 +2810,10 @@ export default {
         // 단계별 실패가 있으면 error 로그로 남긴다(실패 단계 이름·메시지뿐 — 개인정보 없음).
         if (result.errors && result.errors.length) console.error('TTL cleanup step errors', result.errors);
         console.log('TTL cleanup', result);
+        // 운영자 대시보드 주간 스냅샷(PROTOCOL §8.5): 정리가 끝난 뒤(만료 반영된 숫자로) 조건부로 하나. 실패해도 정리와 무관하다.
+        // 표가 없으면(마이그레이션 전) 조용히 건너뛴다 — error 로그를 남기지 않는다.
+        try { console.log('admin snapshot', await maybeWeeklySnapshot(store, env, Date.now())); }
+        catch (e) { console.error('admin snapshot error', (e && e.message) || 'error'); }
         return;
       }
       try { console.log('TTL hourly expire', { expiredSummaries: await store.expirePending(now) }); }
@@ -2428,6 +2835,9 @@ export function makeMemoryStore() {
   const seenInstitutions = new Set(), seenDepartments = new Set(), seenRestaurants = new Set();
   const counters = new Map(), feedbacks = [];
   const adminActions = []; // admin_action_log와 동등(id·action·restaurant_id·reason_code·memo·created_at — IP·이메일 없음)
+  const snapshots = new Map(); // admin_snapshot과 동등: taken_at → {taken_at, kind, data}
+  let snapshotTableMissing = false; // 하니스 전용: 마이그레이션 전(표 없음) 재현
+  const needSnapshotTable = () => { if (snapshotTableMissing) throw new Error('no such table: admin_snapshot'); };
   // 고장 주입 스위치(하니스 전용): D1 배치가 실패했을 때 "부분 저장이 남지 않는다"를 검증하려면
   // 목에서도 같은 실패를 재현할 수 있어야 한다. insertSubmission 안에서만 본다(1회용).
   let failNextBlobInsert = false;
@@ -2455,7 +2865,8 @@ export function makeMemoryStore() {
     return [...m.values()];
   };
   return {
-    _dump: () => ({ keys, summaries, blobs, consents, challenges, ledgerBackups, ledgerSegs, agencyOtps, agencyTokens, keychecks, keychecksDom, archives, archiveSegs, archiveChallenges, seenInstitutions, seenDepartments, seenRestaurants, counters, feedbacks, adminActions, maxBindsSeen }),
+    _dump: () => ({ keys, summaries, blobs, consents, challenges, ledgerBackups, ledgerSegs, agencyOtps, agencyTokens, keychecks, keychecksDom, archives, archiveSegs, archiveChallenges, seenInstitutions, seenDepartments, seenRestaurants, counters, feedbacks, adminActions, snapshots, maxBindsSeen }),
+    _dropSnapshotTable(v = true) { snapshotTableMissing = !!v; },
     _failNextBlobDelete(v = true) { failNextBlobDelete = !!v; },
     _failCounterOps(v = true) { failCounterOps = !!v; },
     _hooks: hooks,
@@ -2858,6 +3269,76 @@ export function makeMemoryStore() {
     async adminListActions(limit) {
       return adminActions.slice().sort((a, b) => b.created_at - a.created_at).slice(0, limit)
         .map(a => ({ action: a.action, restaurant_id: a.restaurant_id, reason_code: a.reason_code, memo: a.memo, created_at: a.created_at }));
+    },
+    // ── 운영자 대시보드 스냅샷(D1과 동등 — 같은 원자료 모양, 정의는 buildAdminSnapshot 하나) ──
+    async snapshotGatherRaw(p) {
+      needSnapshotTable(); // D1은 문장 6이 admin_snapshot을 세므로 표가 없으면 배치 전체가 실패한다 — 같게
+      const notDiag = (rid) => !isDiagId(rid);
+      const registry = [...keys.values()].map(k => {
+        const h = ledgerBackups.get(k.restaurant_id);
+        const own = h && h.updated_at >= (k.taken_over_at || 0) ? h : null;
+        const has_sigs = !!(own && own.gen != null && [...ledgerSegs.values()].some(x => x.restaurant_id === k.restaurant_id && x.gen === own.gen && x.seg_no >= 500));
+        return {
+          restaurant_id: k.restaurant_id, restaurant_name: k.restaurant_name, district: k.district != null ? k.district : null,
+          registered_at: k.registered_at, verified: k.verified ? 1 : 0, deregistered_at: k.deregistered_at != null ? k.deregistered_at : null,
+          last_backup_at: own ? own.updated_at : null, has_sigs: has_sigs ? 1 : 0
+        };
+      });
+      const realSums = summaries.filter(s => notDiag(s.restaurant_id));
+      const sums = realSums.filter(s => s.created_at >= p.since30 || s.status === 'PENDING')
+        .map(s => ({ restaurant_id: s.restaurant_id, status: s.status, created_at: s.created_at, processed_at: s.processed_at != null ? s.processed_at : null, member_count: s.member_count, total_amount: s.total_amount }));
+      const s30 = realSums.filter(s => s.created_at >= p.since30);
+      const liveTokens = [...agencyTokens.values()].filter(t => t.expires_at > p.now);
+      const cn = {};
+      for (const [name, v] of counters) if (p.counterNames.includes(name) || (name >= p.otpFrom && name <= p.otpTo)) cn[name] = v;
+      const segs = { ledger: { n: 0, chars: 0 }, sig: { n: 0, chars: 0 } };
+      const store_segs = {}; // D1 문장 8의 cur=1과 같다: 지금 주인의 머리 세대 조각만
+      for (const x of ledgerSegs.values()) {
+        const sig = x.seg_no >= 500, t = sig ? segs.sig : segs.ledger, len = String(x.blob).length;
+        t.n++; t.chars += len;
+        const h = ledgerBackups.get(x.restaurant_id), k = keys.get(x.restaurant_id);
+        if (h && h.gen != null && x.gen === h.gen && h.updated_at >= ((k && k.taken_over_at) || 0)) {
+          const ss = store_segs[x.restaurant_id] || (store_segs[x.restaurant_id] = { ledger: 0, sig: 0 });
+          ss[sig ? 'sig' : 'ledger'] += len;
+        }
+      }
+      const heads = { n: ledgerBackups.size, chars: [...ledgerBackups.values()].reduce((a, h) => a + String(h.blob).length, 0) };
+      return {
+        registry, summaries: sums,
+        distinct30: { institutions: new Set(s30.map(s => s.institution)).size, departments: new Set(s30.map(s => s.institution + '\u001f' + s.department)).size },
+        tokens: { active: liveTokens.length, domains: new Set(liveTokens.map(t => t.email_domain).filter(d => d != null)).size },
+        counters: cn,
+        counts: {
+          seen_restaurants: seenRestaurants.size, seen_institutions: seenInstitutions.size, seen_departments: seenDepartments.size,
+          registry: keys.size, registry_current: [...keys.values()].filter(k => k.deregistered_at == null).length,
+          summaries: summaries.length, pending_all: summaries.filter(s => s.status === 'PENDING').length,
+          blobs: blobs.length, archives: archives.size, tokens: agencyTokens.size, consent: consents.length,
+          feedback: feedbacks.length, feedback7: feedbacks.filter(f => f.created_at != null && f.created_at >= p.since7).length,
+          admin_actions30: adminActions.filter(a => a.created_at >= p.since30).length, snapshots: snapshots.size
+        },
+        heads, segs, store_segs, db_bytes: null
+      };
+    },
+    async snapshotLatest(kind) {
+      needSnapshotTable();
+      let best = null;
+      for (const s of snapshots.values()) if ((!kind || s.kind === kind) && (!best || s.taken_at > best.taken_at)) best = s;
+      return best ? { ...best } : null;
+    },
+    async snapshotList(kind, limit) {
+      needSnapshotTable();
+      return [...snapshots.values()].filter(s => s.kind === kind).sort((a, b) => b.taken_at - a.taken_at).slice(0, limit).map(s => ({ ...s }));
+    },
+    async snapshotSave(s) {
+      needSnapshotTable();
+      snapshots.set(s.taken_at, { taken_at: s.taken_at, kind: s.kind, data: s.data });
+      if (s.kind === 'manual') for (const [t, x] of snapshots) if (x.kind === 'manual' && t !== s.taken_at) snapshots.delete(t);
+    },
+    async snapshotPruneWeekly(cutoff) {
+      needSnapshotTable();
+      let n = 0;
+      for (const [t, x] of snapshots) if (x.kind === 'weekly' && t < cutoff) { snapshots.delete(t); n++; }
+      return n;
     },
     // ── TTL 정리 ── (D1과 같은 단계·같은 순서, 단계별 try/catch — beta.55 E-10)
     // 하니스 전용 고장 주입: _failCleanupStep(name)으로 그 단계를 1회 실패시켜 "다음 단계는 계속된다"를 검증한다.

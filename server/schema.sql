@@ -220,3 +220,12 @@ CREATE TABLE IF NOT EXISTS admin_action_log (
   created_at    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_admin_action_created ON admin_action_log(created_at);
+
+-- 운영자 대시보드 스냅샷(2026-11-29, PROTOCOL §8.5 — 기존 DB는 migrations-2026-11c.sql 문 1). 비식별 집계 숫자와 공개 정보
+-- (가게 관리번호·상호·관할)만 담은 JSON(v1)을 남긴다 — 직원명·개인 금액·전화·이메일(해시 포함)·토큰·공개키·암호문·기관/부서 이름 없음.
+-- kind: 'weekly'(일일 정리 회차에서 가장 최근 weekly가 6일 20시간보다 오래됐으면 하나, 2년 보관) | 'manual'(운영자 [지금 갱신], 가장 최근 한 건만).
+CREATE TABLE IF NOT EXISTS admin_snapshot (
+  taken_at INTEGER PRIMARY KEY,         -- 만든 시각(ms)
+  kind     TEXT NOT NULL,               -- 'weekly' | 'manual'
+  data     TEXT NOT NULL                -- 스냅샷 JSON 문자열
+);

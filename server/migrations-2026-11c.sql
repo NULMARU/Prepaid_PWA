@@ -1,0 +1,14 @@
+-- 2026-11 세 번째 마이그레이션(운영자 대시보드 — 2026-11-29). 이 파일도 append-only다(같은 달의 -11.sql·-11b.sql은 건드리지 않는다).
+-- **추가만**이다(새 표 하나). 기존 행을 고치거나 지우는 문장은 없다. 앱 버전 변화 없음(beta.62 그대로).
+--
+-- admin_snapshot — 운영자 대시보드의 비식별 집계 스냅샷(PROTOCOL §8.5). 주 1회(일일 정리 회차에서 조건부) + 운영자의 [지금 갱신].
+--   data는 집계 숫자와 공개 정보(가게 관리번호·상호·관할)만 담은 JSON(v1). 직원명·금액(개인별)·전화·이메일·토큰·공개키·암호문·
+--   기관/부서 이름은 담지 않는다.
+--
+-- ⚠️ 실행 방법(운영 함정): `--file`은 오류 2036 → **`--command`로 아래 문장 하나**:
+--      cd server && npx wrangler d1 execute prepaid-relay --remote --command "<문 1>"
+-- ⚠️ 실행 순서: 1) 문 1 → 2) cd server && npx wrangler deploy → 3) git push(docs/admin.html).
+--    순서가 어긋나도 라이브는 깨지지 않는다: 표가 없으면 새 서버는 /api/admin/dashboard*만 503 dashboard_not_ready를 주고
+--    주간 스냅샷은 조용히 건너뛴다(다른 API·정리 작업 무영향). IF NOT EXISTS라 재실행해도 안전하다.
+--    적용 확인: SELECT taken_at FROM admin_snapshot LIMIT 0
+CREATE TABLE IF NOT EXISTS admin_snapshot (taken_at INTEGER PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL);

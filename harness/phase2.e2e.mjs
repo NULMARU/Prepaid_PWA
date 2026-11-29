@@ -1,6 +1,6 @@
 // 다자간 연동 엔드투엔드 검증 (Cloudflare/실키 불필요).
 // 실제 Worker 로직(handle) + 메모리 store + 목 LOCALDATA로 암호 전 구간 증명.
-import worker, { handle, makeMemoryStore, makeD1Store } from '../server/src/worker.js';
+import worker, { handle, makeMemoryStore, makeD1Store, maybeWeeklySnapshot, buildAdminSnapshot, nextDailyRunAfter } from '../server/src/worker.js';
 
 const subtle = globalThis.crypto.subtle;
 const encU = new TextEncoder(), decU = new TextDecoder();
@@ -83,7 +83,12 @@ async function makeSqliteD1() {
   const hooks = { afterAll: null };
   const stmt = (sql, args) => {
     if (args.length > 100) throw new Error('D1 바인딩 상한 초과: ' + args.length);
-    const runSync = () => { const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } }; };
+    // D1 batch는 SELECT 문장의 결과 행도 돌려준다(D1Result.results) — 운영자 대시보드 스냅샷이 읽기 문장을 한 batch로 모은다.
+    const isRead = /^\s*(SELECT|WITH)\b/i.test(sql);
+    const runSync = () => {
+      if (isRead) return { success: true, results: db.prepare(sql).all(...args).map(plain), meta: {} };
+      const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+    };
     return {
       bind: (...a) => stmt(sql, a),
       first: async (col) => { const row = plain(db.prepare(sql).get(...args)); return row ? (col ? row[col] : row) : null; },
@@ -854,6 +859,440 @@ async function beta62Suite(label, store, tw) {
     await store.cleanupTTL(Date.now());
     ok(tw.segCount(RD) === 0 && !tw.hasHead(RD), T('⑥ 해제 30일 정리 — 머리와 함께 500대 서명 조각도 지워진다'));
   });
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 운영자 대시보드(2026-11-29, 계약 .claude/reviews/admin-dash-contract.md §1) — GET /api/admin/dashboard ·
+// POST /api/admin/dashboard/refresh · 주간 스냅샷(일일 정리 회차) · admin_snapshot 표.
+// 메모리 store와 실제 D1 store(node:sqlite 어댑터)에 같은 시나리오를 돌린다(새 store 인스턴스).
+// 심은 자료의 각 숫자가 스냅샷과 일치하는지, 스냅샷 JSON에 개인정보·기관/부서 이름·공개키·토큰이 없는지를 고정한다.
+// raw: store별 손잡이 { setSummary(id,{…}), setTakenOver(rid,ts), dropSnapshotTable()→restore, snapshotRows() }
+// 새 단언은 수정 전 코드(git HEAD의 worker.js)에서 실패하는지 확인했다.
+// ══════════════════════════════════════════════════════════════════════════
+async function adminDashSuite(label, store, raw, D1raw) {
+  const T = (m) => '[대시보드 ' + label + '] ' + m;
+  const DAY = 24 * 60 * 60 * 1000, H = 60 * 60 * 1000;
+  const ADM = 'dash-admin-token-' + (label === '메모리' ? 'mem' : 'd1'); // 머리 값은 ASCII만
+  const ADMH = { 'X-Admin-Token': ADM };
+  const env = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', REQUIRE_AGENCY_AUTH: '0', ADMIN_TOKEN: ADM, OTP_DAILY_BUDGET: '80' };
+  const envNoAdmin = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', REQUIRE_AGENCY_AUTH: '0' };
+  const jsonOf = async (resp) => { try { return await resp.json(); } catch (_) { return {}; } };
+  const section = async (name, fn) => { try { await fn(); } catch (e) { ok(false, T(name + ' 구역이 예외로 중단됨: ' + ((e && e.message) || e))); } };
+  const P = label === '메모리' ? 'ADM-M-' : 'ADM-D-';
+  const now = Date.now();
+  let r, jb;
+
+  // ── 심는 자료 ── (비밀 문자열은 스냅샷 어디에도 나오면 안 된다)
+  const SECRETS = ['홍길동비밀직원', 'secret.officer@seoul.go.kr', 'EMAILHASH-SECRET-0001', 'TOKENHASH-SECRET', 'EMAILHASHTOKEN-SECRET',
+    'PUBKEY-SECRET', 'shop.contact@example.com', 'open.kakao.com/o/SECRETLINK', 'FEEDBACK-SECRET-BODY', 'FEEDBACK-CONTACT-SECRET',
+    '비밀기관청', '둘째기관', '셋째기관', '진단기관', '비밀부서과', '다른과', 'secretdomain.go.kr', 'other.go.kr', 'BACKUPBLOB-SECRET', 'SEGBLOB-SECRET', '9900000-DIAGNAME'];
+  const A = (n) => P + 'A' + n;
+  const DIAG = '__diag_' + P + 'x', TR = P + 'T1';
+  const regAt = { 1: 100, 2: 60, 3: 50, 4: 3, 5: 20, 6: 40, 7: 45 };
+  const dist = { 1: '서울특별시 광진구', 2: '서울특별시 광진구', 3: '부산광역시 중구', 4: null, 5: '서울특별시 광진구', 6: '서울특별시 성동구', 7: '서울특별시 성동구' };
+  const ver = { 1: 1, 2: 1, 3: 0, 4: 0, 5: 1, 6: 1, 7: 1 };
+  for (const n of [1, 2, 3, 4, 5, 6, 7])
+    await store.registerKey({ restaurant_id: A(n), restaurant_name: '대시가게' + n, public_key: 'PUBKEY-SECRET-' + n, registered_at: now - regAt[n] * DAY, district: dist[n], verified: ver[n] });
+  await store.registerKey({ restaurant_id: TR, restaurant_name: '휴지통가게', public_key: 'PUBKEY-SECRET-T', registered_at: now - 30 * DAY, district: '서울특별시 광진구', verified: 1 });
+  await store.registerKey({ restaurant_id: DIAG, restaurant_name: '9900000-DIAGNAME', public_key: 'PUBKEY-SECRET-D', registered_at: now - 1 * DAY, district: '서울특별시 광진구', verified: 1 });
+  await store.setContact(A(1), { kakao_link: 'https://open.kakao.com/o/SECRETLINK', email: 'shop.contact@example.com' });
+  // 백업 머리(먼저) → 조각
+  const headBlob = 'BACKUPBLOB-SECRET-' + 'h'.repeat(40);
+  const heads = [[A(1), 1, 'genA00000001'], [A(2), 10, 'genB00000001'], [A(3), 40, null], [A(6), 2, 'genF00000001'], [A(7), 5, 'genC00000001'], [TR, 1, null], [DIAG, 1, null]];
+  for (const [rid, ago, gen] of heads) await store.upsertLedgerBackup({ restaurant_id: rid, blob: headBlob, blob_hash: 'hh', updated_at: now - ago * DAY, gen });
+  const segBlob = (n) => 'SEGBLOB-SECRET-' + 's'.repeat(n);
+  // A(6)의 genF 조각은 인수 전 주인의 것(머리가 taken_over_at보다 앞) — per_store의 백업 크기에서 빠져야 한다(2차).
+  const segs = [[A(1), 'genA00000001', 0, 10], [A(1), 'genA00000001', 500, 20], [A(2), 'genB00000001', 0, 30], [A(7), 'genC00000001', 0, 40], [A(7), 'genOLD000001', 500, 50],
+    [A(6), 'genF00000001', 0, 60]];
+  for (const [rid, gen, no, len] of segs) await store.upsertLedgerSeg({ restaurant_id: rid, gen, seg_no: no, blob: segBlob(len), blob_hash: 'sh', updated_at: now });
+  raw.setTakenOver(A(6), now - 1 * DAY); // 인수 전(2일 전) 백업은 지금 주인의 것이 아니다 → 백업 없음으로
+  // 명단 요약
+  const sumDefs = [
+    ['s1', A(1), '비밀기관청', '비밀부서과', 'APPROVED', 2 * DAY, 2 * H, 3, 27000],
+    ['s2', A(1), '비밀기관청', '비밀부서과', 'APPROVED', 10 * DAY, 5 * H, 2, 18000],
+    ['s3', A(2), '비밀기관청', '비밀부서과', 'APPROVED', 20 * DAY, 10 * H, 1, 9000],
+    ['s4', A(2), '비밀기관청', '다른과', 'REJECTED', 3 * DAY, 1 * H, 4, 36000],
+    ['s5', A(3), '둘째기관', '비밀부서과', 'EXPIRED', 12 * DAY, 72 * H, 5, 45000],
+    ['s6', A(3), '둘째기관', '비밀부서과', 'PENDING', 1 * H, null, 6, 54000],
+    ['s7', A(5), '둘째기관', '비밀부서과', 'PENDING', 50 * H, null, 7, 63000],
+    ['s8', A(5), '셋째기관', '비밀부서과', 'APPROVED', 40 * DAY, 1 * H, 8, 72000],
+    ['sd', DIAG, '진단기관', '비밀부서과', 'PENDING', 1 * H, null, 9, 81000]
+  ];
+  for (const [sid, rid, inst, dept, status, ago, dur, mc, amt] of sumDefs) {
+    const id = P + sid;
+    await store.insertSubmission({
+      summary: { id, institution: inst, department: dept, restaurant_id: rid, restaurant_name: 'x', year_month: '2026-11', total_amount: amt, member_count: mc, batch_hash: 'bh' + id, dedupe_key: 'sid:' + id, status: 'PENDING', created_at: now - ago, agency_domain: 'secretdomain.go.kr' },
+      blob: { id: 'b' + id, summary_id: id, restaurant_id: rid, ciphertext: JSON.stringify({ names: ['홍길동비밀직원'], who: 'secret.officer@seoul.go.kr' }), delivered: 0, created_at: now - ago },
+      consent: sid === 's1' ? { id: 'c' + id, institution: inst, department: dept, year_month: '2026-11', agency_email_hash: 'EMAILHASH-SECRET-0001', consented_at: now - ago } : null
+    });
+    raw.setSummary(id, { status, created_at: now - ago, processed_at: dur == null ? null : now - ago + dur });
+  }
+  // 담당자 토큰: 살아 있는 3개(도메인 2종) + 만료 1개
+  const tk = [['TOKENHASH-SECRET-1', 'secretdomain.go.kr', now + 30 * DAY], ['TOKENHASH-SECRET-2', 'secretdomain.go.kr', now + 60 * DAY],
+    ['TOKENHASH-SECRET-3', 'other.go.kr', now + DAY], ['TOKENHASH-SECRET-4', 'other.go.kr', now - DAY]];
+  for (const [th, dom, exp] of tk) await store.createAgencyToken({ token_hash: th, email_hash: 'EMAILHASHTOKEN-SECRET', expires_at: exp, email_domain: dom });
+  // 카운터(인증 메일 일 카운터는 UTC 날짜 키)
+  const dkey = (ago) => { const d = new Date(now - ago * DAY); return 'otp_sent_' + d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); };
+  const otpSeed = [[0, 5], [1, 9], [6, 2], [7, 100]];
+  for (const [ago, v] of otpSeed) await store.incrCounter(dkey(ago), v);
+  const ymNow = new Date(now).getUTCFullYear() + '-' + String(new Date(now).getUTCMonth() + 1).padStart(2, '0');
+  const otpMonthExp = otpSeed.filter(([ago]) => dkey(ago).startsWith('otp_sent_' + ymNow + '-')).reduce((a, [, v]) => a + v, 0);
+  await store.incrCounter('sends', 7); await store.incrCounter('sends_' + ymNow, 3);
+  await store.incrCounter('members_total', 50); await store.incrCounter('amount_total', 450000);
+  await store.noteRestaurant(A(1)); await store.noteRestaurant(A(2)); await store.noteInstitution('비밀기관청'); await store.noteDepartment('비밀기관청비밀부서과');
+  await store.insertFeedback({ id: P + 'f1', role: '음식점', message: 'FEEDBACK-SECRET-BODY', contact: 'FEEDBACK-CONTACT-SECRET', created_at: now - 2 * DAY });
+  await store.insertFeedback({ id: P + 'f2', role: '기관', message: 'FEEDBACK-SECRET-BODY 2', contact: null, created_at: now - 20 * DAY });
+  await store.adminDeregister({ restaurant_id: TR, now: now - 2 * DAY, log: { id: P + 'act1', action: 'deregister', restaurant_id: TR, reason_code: 'test', memo: null, created_at: now - 2 * DAY } });
+  await store.upsertKeycheck({ institution: '비밀기관청', department: '비밀부서과', restaurant_id: A(1), fingerprint: 'ABCD-EF12', checked_at: now, agency_domain: 'secretdomain.go.kr' });
+
+  const leakFree = (s) => SECRETS.filter(x => s.includes(x));
+  let first = null;
+
+  await section('auth', async () => {
+    for (const [m, p] of [['GET', '/api/admin/dashboard'], ['POST', '/api/admin/dashboard/refresh']]) {
+      r = await callH(store, envNoAdmin, m, p, undefined, ADMH);
+      ok(r.status === 503 && (await jsonOf(r)).error === 'admin_not_configured', T(m + ' ' + p + ' — ADMIN_TOKEN 미설정이면 503 admin_not_configured'));
+      r = await callH(store, env, m, p, undefined, {});
+      ok(r.status === 401 && (await jsonOf(r)).error === 'unauthorized', T(m + ' ' + p + ' — 토큰 없이 401'));
+      r = await callH(store, env, m, p, undefined, { 'X-Admin-Token': ADM + 'x' });
+      ok(r.status === 401, T(m + ' ' + p + ' — 틀린 토큰 401'));
+    }
+    ok(raw.snapshotRows().length === 0, T('인증 실패·미설정 호출은 스냅샷을 만들지 않는다'));
+    r = await callH(store, env, 'POST', '/api/admin/dashboard', undefined, ADMH);
+    ok(r.status === 404, T('POST /api/admin/dashboard(메서드 다름)는 404'));
+    r = await callH(store, env, 'GET', '/api/admin/dashboard/refresh', undefined, ADMH);
+    ok(r.status === 404, T('GET /api/admin/dashboard/refresh(메서드 다름)는 404'));
+  });
+
+  await section('first-get', async () => {
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    first = jb;
+    const s = jb.snapshot || {};
+    ok(r.status === 200 && s.v === 1 && s.kind === 'manual' && jb.refreshed === true && typeof s.taken_at === 'number'
+      && Array.isArray(jb.history) && typeof jb.weekly_due_at === 'number' && typeof jb.server_time === 'number',
+      T('스냅샷이 하나도 없을 때 GET → 그 자리에서 manual 하나 만들어 200 { snapshot(v1), history, weekly_due_at, server_time }'));
+    const rows = raw.snapshotRows();
+    ok(rows.length === 1 && rows[0].kind === 'manual' && rows[0].taken_at === s.taken_at, T('만든 스냅샷이 admin_snapshot에 kind=manual 한 행으로 저장된다'));
+    const st = s.stores || {};
+    const expStores = { active: 7, verified: 5, unverified: 2, trashed: 1, new7: 1, new30: 2, with_backup: 4, with_sigs: 1, backup_fresh: 2, backup_stale: 1, backup_old: 1, no_backup: 3 };
+    const got = {}; for (const k of Object.keys(expStores)) got[k] = st[k];
+    ok(JSON.stringify(got) === JSON.stringify(expStores), T('stores 숫자가 심은 자료와 일치(진단 id 제외·휴지통/미확인 분류·인수 전 백업 제외·서명 조각은 머리 세대만) — ' + JSON.stringify(got)));
+    ok(st.backup_fresh + st.backup_stale + st.backup_old + st.no_backup === st.active, T('백업 신선도 네 값의 합 = active'));
+    ok(JSON.stringify(st.by_region) === JSON.stringify([{ name: '서울특별시 광진구', count: 3 }, { name: '서울특별시 성동구', count: 2 }, { name: '부산광역시 중구', count: 1 }]),
+      T('by_region: active 가게의 관할 상위(많은 순, 휴지통·진단 제외, 관할 없음 제외) — ' + JSON.stringify(st.by_region)));
+    const stale = s.stale || [];
+    ok(stale.map(x => x.id).join(',') === [A(3), A(2), A(6), A(5)].join(',') && stale[0].last_backup_at === now - 40 * DAY && stale[2].last_backup_at === null
+      && stale.every(x => Object.keys(x).sort().join(',') === 'id,last_backup_at,name') && stale[0].name === '대시가게3',
+      T('stale: 8일 넘게 멈춘 백업(오래된 순) 뒤에 등록 8일 넘은 백업 없음 가게 — 관리번호·상호·마지막 시각만'));
+    const ro = s.rosters || {};
+    ok(JSON.stringify(ro.d7) === JSON.stringify({ submitted: 4, approved: 1, rejected: 1, expired: 0, pending: 2, headcount: 20, amount: 180000 }),
+      T('rosters.d7(접수 시각 기준 7일, 진단 가게 제외) — ' + JSON.stringify(ro.d7)));
+    ok(JSON.stringify(ro.d30) === JSON.stringify({ submitted: 7, approved: 3, rejected: 1, expired: 1, pending: 2, headcount: 28, amount: 252000 }),
+      T('rosters.d30(30일 넘은 건 제외) — ' + JSON.stringify(ro.d30)));
+    ok(ro.pending_now === 2 && ro.pending_over48h === 1, T('대기 중 2건, 그중 48시간 초과 1건(진단 가게 대기는 제외)'));
+    ok(ro.approve_median_h === 5, T('지난 30일 승인 건 접수→승인 중앙값 = 5시간(2·5·10, 40일 전 승인은 제외) — ' + ro.approve_median_h));
+    ok(ro.institutions30 === 2 && ro.departments30 === 3, T('지난 30일 기관 2곳·부서 3곳(개수만)'));
+    r = await callH(store, env, 'GET', '/api/admin/stats', undefined, ADMH);
+    const stats = await jsonOf(r);
+    const { feedback: _fb, ...statsNoFb } = stats;
+    ok(r.status === 200 && JSON.stringify(s.totals) === JSON.stringify(statsNoFb) && s.totals.pending === 3 && s.totals.restaurants.current === 8,
+      T('totals = /api/admin/stats의 누적 값 그대로(의견 본문 목록만 뺌) — ' + JSON.stringify(s.totals)));
+    ok(Object.keys(stats).sort().join(',') === 'amount_total,departments_total,feedback,institutions_total,members_total,pending,restaurants,sends',
+      T('기존 /api/admin/stats 응답 모양은 그대로'));
+    const ag = s.agency || {};
+    ok(JSON.stringify(ag) === JSON.stringify({ tokens_active: 3, domains_active: 2, otp_today: 5, otp_7d: 16, otp_max_day_7d: 9, otp_month: otpMonthExp, otp_budget: 80 }),
+      T('agency: 살아 있는 토큰 3·도메인 2(이름 없이), 인증 메일 오늘 5·7일 16·하루 최대 9·이번 달·예산 80 — ' + JSON.stringify(ag)));
+    const sg = s.storage || {};
+    const segChars = (f) => segs.filter(f).reduce((a, x) => a + segBlob(x[3]).length, 0);
+    const expRows = { registry: 9, summaries: 9, blobs: 9, backups: 7, backup_segs: 4, sig_segs: 2, archives: 0, tokens: 4, consent: 1, feedback: 2, snapshots: 0 };
+    ok(JSON.stringify(sg.rows) === JSON.stringify(expRows), T('storage.rows 표별 행 수 — ' + JSON.stringify(sg.rows)));
+    ok(sg.backup_chars === headBlob.length * 7 + segChars(x => x[2] < 500) && sg.sig_chars === segChars(x => x[2] >= 500),
+      T('storage.backup_chars(머리+장부 조각)·sig_chars(500~999 조각) 글자 수'));
+    ok(sg.db_bytes === null && sg.db_limit_bytes === 500000000, T('db_bytes: 이 store는 크기를 모르니 null(0이 아니다), 한도 500,000,000'));
+    ok(JSON.stringify(s.feedback) === JSON.stringify({ d7: 1, total: 2 }) && s.admin_actions30 === 1 && s.diag_rows === 1,
+      T('feedback 7일 1·전체 2, 운영자 조치 30일 1, 진단 행 1'));
+    const whole = JSON.stringify(jb) + '\n' + rows.map(x => x.data).join('\n');
+    const leaks = leakFree(whole);
+    ok(leaks.length === 0, T('응답 JSON·저장된 data 어디에도 직원명·이메일·이메일 해시·토큰·공개키·연락처·의견 본문·기관명·부서명·도메인·백업 본문·진단 가게 상호가 없다' + (leaks.length ? ' — 샌 것: ' + leaks.join(', ') : '')));
+    ok(jb.history.length === 1 && jb.history[0].kind === 'manual' && jb.history[0].stores_active === 7 && jb.history[0].submitted7 === 4
+      && jb.history[0].headcount7 === 20 && jb.history[0].amount7 === 180000 && jb.history[0].otp_7d === 16 && jb.history[0].with_sigs === 1
+      && jb.history[0].stores_verified === 5 && jb.history[0].with_backup === 4 && jb.history[0].db_bytes === null
+      && Object.keys(jb.history[0]).sort().join(',') === 'amount7,db_bytes,headcount7,kind,otp_7d,stores_active,stores_verified,submitted7,taken_at,with_backup,with_sigs',
+      T('history: weekly가 없고 가장 최근이 manual이면 그 한 항목(계약 필드 11개)'));
+
+    // ── 2차(구역 S2, 계약 A.1·A.2): 가게별 주간 자료 per_store + 응답 store_series ──
+    const canon = (o) => (o && typeof o === 'object' ? JSON.stringify(Object.keys(o).sort().reduce((a, k) => (a[k] = o[k], a), {})) : String(o));
+    const segLen = (n) => segBlob(n).length;
+    const expPer = [
+      [1, now - 1 * DAY, segLen(10), segLen(20), 1, 1, 0],  // 머리 세대 genA: 장부 0번·서명 500번, 2일 전 승인 1건
+      [2, now - 10 * DAY, segLen(30), 0, 1, 0, 0],          // 3일 전 거절 1건(20일 전 승인은 7일 밖)
+      [3, now - 40 * DAY, 0, 0, 1, 0, 1],                   // 머리만(gen 없음) → 크기 0, 1시간 전 대기 1건
+      [4, null, 0, 0, 0, 0, 0],                             // 백업 없음 → null·0
+      [5, null, 0, 0, 1, 0, 1],                             // 50시간 전 대기(7일 안), 40일 전 승인은 원자료 밖
+      [6, null, 0, 0, 0, 0, 0],                             // 인수 전 옛 머리·옛 조각(genF 60자)은 제외
+      [7, now - 5 * DAY, segLen(40), 0, 0, 0, 0]            // 머리 세대 genC만 — 다른 세대(genOLD 서명 50자)는 제외
+    ].map(([n, lb, lc, sc, sub7, appr7, pending]) => ({ id: A(n), name: '대시가게' + n, district: dist[n], registered_at: now - regAt[n] * DAY, verified: ver[n],
+      last_backup_at: lb, ledger_chars: lc, sig_chars: sc, sub7, appr7, pending }));
+    const per = Array.isArray(s.per_store) ? s.per_store : null;
+    ok(per && per.length === 7 && per.map(x => x.id).join(',') === expPer.map(x => x.id).join(','),
+      T('per_store: active·진단 아님 가게 7곳만(휴지통·진단 제외), 관리번호 오름차순 — ' + (per ? per.map(x => x.id).join(',') : String(per))));
+    for (const e of expPer) {
+      const g = per && per.find(x => x.id === e.id);
+      ok(g && canon(g) === canon(e), T('per_store ' + e.id + ' 값이 심은 자료와 일치 — ' + canon(g)));
+    }
+    const PER_KEYS = 'appr7,district,id,last_backup_at,ledger_chars,name,pending,registered_at,sig_chars,sub7,verified';
+    ok(per && per.every(x => Object.keys(x).sort().join(',') === PER_KEYS) && !('per_store_more' in s),
+      T('per_store 항목 키는 계약 11개뿐(인원·금액 키 없음), 300곳 이하면 per_store_more 없음'));
+    ok(per && !/member|headcount|amount|count"/i.test(JSON.stringify(per)), T('per_store 어디에도 인원·금액 키가 없다'));
+    const ss = jb.store_series || null;
+    ok(ss && Array.isArray(ss.points) && ss.points.length === 1 && ss.points[0].taken_at === s.taken_at && ss.points[0].kind === 'manual'
+      && Object.keys(ss.points[0]).sort().join(',') === 'kind,taken_at',
+      T('store_series.points: weekly가 없고 가장 최근이 manual이면 그 한 점 {taken_at, kind}'));
+    const ssStores = (ss && ss.stores) || [];
+    ok(ssStores.length === 7 && ssStores.map(x => x.id).join(',') === expPer.map(x => x.id).join(',')
+      && ssStores.every(x => Object.keys(x).sort().join(',') === 'district,id,name,registered_at,s,verified'),
+      T('store_series.stores = 가장 최근 스냅샷의 per_store 가게(같은 순서), 항목 키 {id,name,district,registered_at,verified,s}'));
+    const sOf = (e) => ({ backup_at: e.last_backup_at, ledger_chars: e.ledger_chars, sig_chars: e.sig_chars, sub7: e.sub7, appr7: e.appr7, pending: e.pending });
+    ok(ssStores.length === 7 && ssStores.every((x, i) => Array.isArray(x.s) && x.s.length === 1 && canon(x.s[0]) === canon(sOf(expPer[i]))
+      && x.name === expPer[i].name && x.district === expPer[i].district && x.registered_at === expPer[i].registered_at && x.verified === expPer[i].verified),
+      T('store_series.stores[].s = 점마다 {backup_at, ledger_chars, sig_chars, sub7, appr7, pending}(점 1개)'));
+    const perLeaks = leakFree(JSON.stringify(s.per_store || null) + JSON.stringify(ss));
+    ok(perLeaks.length === 0, T('per_store·store_series에 직원명·이메일·해시·토큰·공개키·기관/부서 이름·백업 본문이 없다' + (perLeaks.length ? ' — ' + perLeaks.join(', ') : '')));
+  });
+
+  await section('debounce-manual', async () => {
+    const t0 = first && first.snapshot && first.snapshot.taken_at;
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    ok(r.status === 200 && jb.refreshed === false && jb.snapshot.taken_at === t0 && raw.snapshotRows().length === 1, T('두 번째 GET은 새로 만들지 않고 저장된 것을 준다'));
+    r = await callH(store, env, 'POST', '/api/admin/dashboard/refresh', undefined, ADMH);
+    jb = await jsonOf(r);
+    ok(r.status === 200 && jb.refreshed === false && jb.snapshot.taken_at === t0 && raw.snapshotRows().length === 1, T('30초 안의 [지금 갱신]은 새로 만들지 않고 방금 것을 준다(연타 방지)'));
+    const realNow = Date.now;
+    let t1 = null;
+    try {
+      Date.now = () => realNow() + 31 * 1000;
+      r = await callH(store, env, 'POST', '/api/admin/dashboard/refresh', undefined, ADMH);
+      jb = await jsonOf(r);
+      t1 = jb.snapshot && jb.snapshot.taken_at;
+    } finally { Date.now = realNow; }
+    const rows = raw.snapshotRows();
+    ok(r.status === 200 && jb.refreshed === true && t1 > t0 && rows.length === 1 && rows[0].taken_at === t1 && rows[0].kind === 'manual',
+      T('31초 뒤 [지금 갱신] → 새 manual을 만들고 예전 manual은 지운다(manual은 가장 최근 한 건만)'));
+    ok(jb.snapshot.storage.rows.snapshots === 1, T('새 스냅샷의 rows.snapshots는 만들기 직전 행 수(1)'));
+  });
+
+  await section('weekly', async () => {
+    const W0 = now - 20 * DAY;
+    let x = await maybeWeeklySnapshot(store, env, W0);
+    ok(x && x.created === true, T('weekly가 하나도 없으면 일일 회차에서 하나 만든다'));
+    x = await maybeWeeklySnapshot(store, env, W0 + 6 * DAY + 19 * H);
+    ok(x && x.created === false, T('가장 최근 weekly가 6일 19시간 전이면 만들지 않는다'));
+    x = await maybeWeeklySnapshot(store, env, W0 + 6 * DAY + 21 * H);
+    ok(x && x.created === true, T('6일 21시간 전이면(6일 20시간 초과) 하나 더 만든다'));
+    const W1 = W0 + 6 * DAY + 21 * H;
+    const weeklies = raw.snapshotRows().filter(y => y.kind === 'weekly').map(y => y.taken_at).sort((a, b) => a - b);
+    ok(weeklies.join(',') === [W0, W1].join(','), T('weekly 두 행(만든 시각 = 회차 시각)'));
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    const h = jb.history || [];
+    ok(r.status === 200 && h.length === 3 && h[0].taken_at === W0 && h[1].taken_at === W1 && h[2].kind === 'manual' && h[0].kind === 'weekly'
+      && jb.snapshot.kind === 'manual', T('history = weekly 오래된 순 + (가장 최근이 manual이면) 그 manual을 마지막에'));
+    const due = jb.weekly_due_at, dd = new Date(due);
+    ok(due > W1 + 6 * DAY + 20 * H && due <= W1 + 7 * DAY + 20 * H && dd.getUTCHours() === 18 && dd.getUTCMinutes() === 17,
+      T('weekly_due_at = 마지막 weekly + 6일 20시간 뒤 첫 일일 회차(UTC 18:17) — ' + dd.toISOString()));
+    // 2년 정리 + 52개 상한
+    const tmpl = raw.snapshotRows().find(y => y.kind === 'weekly').data;
+    const PR = W1 + DAY; // 정리 회차 시각 — 2년은 이 시각 기준
+    await store.snapshotSave({ taken_at: PR - 731 * DAY, kind: 'weekly', data: tmpl });
+    await store.snapshotSave({ taken_at: PR - 729 * DAY, kind: 'weekly', data: tmpl });
+    x = await maybeWeeklySnapshot(store, env, PR);
+    const ts = raw.snapshotRows().map(y => y.taken_at);
+    ok(x && x.created === false && x.pruned === 1 && !ts.includes(PR - 731 * DAY) && ts.includes(PR - 729 * DAY), T('2년(730일) 지난 weekly는 일일 회차에서 지우고 729일 된 것은 남긴다'));
+    for (let i = 0; i < 55; i++) await store.snapshotSave({ taken_at: now - (100 + i) * DAY, kind: 'weekly', data: tmpl });
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    const hw = (jb.history || []).filter(y => y.kind === 'weekly');
+    ok(hw.length === 52 && hw[hw.length - 1].taken_at === W1 && hw.every((y, i) => i === 0 || y.taken_at > hw[i - 1].taken_at) && jb.history.length === 53,
+      T('history의 weekly는 최근 52개를 오래된 순으로(+ manual 1)'));
+    // 깨진 data 행은 history에서 건너뛴다(응답은 200)
+    await store.snapshotSave({ taken_at: W1 - DAY, kind: 'weekly', data: '{not json' });
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    ok(r.status === 200, T('깨진 data 행이 섞여도 GET 200'));
+  });
+
+  // 2차(계약 A.2): store_series — 점 = 최근 weekly 최대 26개(오래된 순, 깨진 행 건너뜀) + (가장 최근이 manual이면) 꼬리,
+  // 그 시점 스냅샷에 가게가 없으면 null, per_store가 없는 옛 스냅샷은 그 점이 전부 null.
+  await section('store-series', async () => {
+    const parse = (d) => { try { const o = JSON.parse(d); return o && typeof o === 'object' ? o : null; } catch (_) { return null; } };
+    const tmplRow = raw.snapshotRows().find(y => y.kind === 'weekly' && parse(y.data));
+    const tmplObj = parse(tmplRow.data);
+    const OLD = now - 2 * DAY, NOA1 = now - 1 * DAY;
+    const oldObj = { ...tmplObj }; delete oldObj.per_store;
+    await store.snapshotSave({ taken_at: OLD, kind: 'weekly', data: JSON.stringify(oldObj) });
+    await store.snapshotSave({ taken_at: NOA1, kind: 'weekly', data: JSON.stringify({ ...tmplObj, per_store: tmplObj.per_store.filter(x => x.id !== A(1)) }) });
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    const ss = jb.store_series || {}, pts = ss.points || [], sts = ss.stores || [];
+    const all = raw.snapshotRows();
+    const expW = all.filter(y => y.kind === 'weekly' && parse(y.data)).map(y => y.taken_at).sort((a, b) => b - a).slice(0, 26).reverse();
+    const man = all.filter(y => y.kind === 'manual');
+    ok(r.status === 200 && pts.length === 27 && pts.slice(0, 26).map(p => p.taken_at).join(',') === expW.join(',') && pts.slice(0, 26).every(p => p.kind === 'weekly')
+      && man.length === 1 && pts[26].kind === 'manual' && pts[26].taken_at === man[0].taken_at && jb.snapshot.taken_at === man[0].taken_at,
+      T('store_series.points = 최근 weekly 26개(오래된 순, 깨진 행 제외 — weekly가 26개를 넘어도 26개 상한) + manual 꼬리 — ' + pts.length + '점'));
+    const broken = all.find(y => y.data === '{not json');
+    ok(broken && !pts.some(p => p.taken_at === broken.taken_at), T('깨진 data 행은 점이 되지 않는다'));
+    ok(sts.length === 7 && sts.map(x => x.id).join(',') === (jb.snapshot.per_store || []).map(x => x.id).join(',') && sts.every(x => Array.isArray(x.s) && x.s.length === pts.length),
+      T('stores = 가장 최근 스냅샷의 per_store 가게, s는 points와 같은 길이'));
+    const iOld = pts.findIndex(p => p.taken_at === OLD), iNo = pts.findIndex(p => p.taken_at === NOA1);
+    ok(iOld >= 0 && sts.every(x => x.s[iOld] === null), T('per_store가 없는 옛 스냅샷의 점은 모든 가게가 null'));
+    const st1 = sts.find(x => x.id === A(1)), st7 = sts.find(x => x.id === A(7));
+    const t7 = tmplObj.per_store.find(x => x.id === A(7));
+    ok(iNo >= 0 && st1 && st1.s[iNo] === null && st7 && st7.s[iNo] && st7.s[iNo].backup_at === t7.last_backup_at && st7.s[iNo].ledger_chars === t7.ledger_chars
+      && Object.keys(st7.s[iNo]).sort().join(',') === 'appr7,backup_at,ledger_chars,pending,sig_chars,sub7',
+      T('그 시점 스냅샷에 없는 가게는 그 점이 null, 있는 가게는 그 시점 값'));
+    const latestPer = jb.snapshot.per_store || [];
+    ok(sts.every((x, i) => { const e = latestPer[i], v = x.s[pts.length - 1]; return v && v.backup_at === e.last_backup_at && v.sig_chars === e.sig_chars && v.pending === e.pending && v.sub7 === e.sub7; }),
+      T('마지막 점(manual) 값 = 가장 최근 스냅샷의 per_store'));
+    // 가장 최근이 weekly면 manual 꼬리가 없다
+    const WL = man[0].taken_at + 29 * 1000;
+    await store.snapshotSave({ taken_at: WL, kind: 'weekly', data: JSON.stringify({ ...tmplObj, taken_at: WL, kind: 'weekly' }) });
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    jb = await jsonOf(r);
+    const pts2 = (jb.store_series && jb.store_series.points) || [];
+    ok(r.status === 200 && jb.snapshot.kind === 'weekly' && pts2.length === 26 && pts2.every(p => p.kind === 'weekly') && pts2[25].taken_at === WL
+      && jb.store_series.stores.every(x => x.s.length === 26),
+      T('가장 최근 스냅샷이 weekly면 points는 weekly 26개뿐(manual 꼬리 없음)'));
+  });
+
+  await section('not-ready', async () => {
+    const restore = raw.dropSnapshotTable();
+    try {
+      for (const [m, p] of [['GET', '/api/admin/dashboard'], ['POST', '/api/admin/dashboard/refresh']]) {
+        r = await callH(store, env, m, p, undefined, ADMH);
+        ok(r.status === 503 && (await jsonOf(r)).error === 'dashboard_not_ready', T('표가 없으면(마이그레이션 전) ' + m + ' ' + p + ' → 503 dashboard_not_ready'));
+      }
+      r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, { 'X-Admin-Token': 'nope' });
+      ok(r.status === 401, T('표가 없어도 틀린 토큰은 401(인증이 먼저)'));
+      r = await callH(store, env, 'GET', '/api/admin/stats', undefined, ADMH);
+      const r2 = await callH(store, env, 'GET', '/api/admin/registry', undefined, ADMH);
+      const r3 = await callH(store, env, 'GET', '/api/admin/actions', undefined, ADMH);
+      const r4 = await callH(store, env, 'GET', '/api/registered?ids=' + encodeURIComponent(A(1)), undefined, {});
+      const r5 = await callH(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시'), undefined, {});
+      ok([r, r2, r3, r4, r5].every(x => x.status === 200), T('표가 없어도 다른 API(admin/stats·registry·actions·registered·registered-list)는 200'));
+      const x = await maybeWeeklySnapshot(store, env, Date.now());
+      ok(x && x.skipped === 'not_ready', T('표가 없으면 주간 스냅샷은 조용히 건너뜀({ skipped:"not_ready" }, 던지지 않음)'));
+    } finally { restore(); }
+    r = await callH(store, env, 'GET', '/api/admin/dashboard', undefined, ADMH);
+    ok(r.status === 200, T('표가 돌아오면 다시 200'));
+  });
+
+  await section('cors-ratelimit', async () => {
+    const envC = { ...env, ALLOW_ORIGIN: 'https://agency.bapjangbu.com,https://app.bapjangbu.com' };
+    const pre = await handle(new Request('http://x/api/admin/dashboard/refresh', { method: 'OPTIONS', headers: { Origin: 'https://app.bapjangbu.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-admin-token' } }), envC, store);
+    ok(pre.status === 204 && pre.headers.get('Access-Control-Allow-Origin') === 'https://app.bapjangbu.com' && /POST/.test(pre.headers.get('Access-Control-Allow-Methods') || '')
+      && /X-Admin-Token/i.test(pre.headers.get('Access-Control-Allow-Headers') || ''), T('CORS 사전 요청(app.bapjangbu.com, POST, X-Admin-Token) 허용'));
+    const g = await handle(new Request('http://x/api/admin/dashboard', { method: 'GET', headers: { Origin: 'https://app.bapjangbu.com', ...ADMH } }), envC, store);
+    ok(g.status === 200 && g.headers.get('Access-Control-Allow-Origin') === 'https://app.bapjangbu.com' && g.headers.get('Cache-Control') === 'no-store' && g.headers.get('X-Content-Type-Options') === 'nosniff',
+      T('GET 응답에 CORS(출처 그대로)·보안 머리(no-store·nosniff)'));
+    const ip = label === '메모리' ? '203.0.113.201' : '203.0.113.202';
+    const codes = [];
+    for (let i = 0; i < 11; i++) codes.push((await handle(new Request('http://x/api/admin/dashboard', { method: 'GET', headers: { 'CF-Connecting-IP': ip, 'X-Admin-Token': 'guess' + i } }), env, store)).status);
+    ok(codes.slice(0, 10).every(c => c === 401) && codes[10] === 429, T('토큰 추측은 운영자 한도(IP당 분당 10회)에 걸린다 — 11번째 429'));
+  });
+
+  if (D1raw) {
+    await section('d1-size-after', async () => {
+      // 실제 D1은 결과 meta.size_after에 DB 크기를 싣는다 — 어댑터 결과에 값을 얹어 그 값이 db_bytes로 가는지 본다.
+      const sized = { prepare: (sql) => D1raw.prepare(sql), batch: async (stmts) => (await D1raw.batch(stmts)).map(x => ({ ...x, meta: { ...(x.meta || {}), size_after: 1234567 } })) };
+      const st2 = makeD1Store(sized);
+      const realNow = Date.now;
+      try {
+        Date.now = () => realNow() + 120 * 1000;
+        r = await callH(st2, env, 'POST', '/api/admin/dashboard/refresh', undefined, ADMH);
+        jb = await jsonOf(r);
+      } finally { Date.now = realNow; }
+      ok(r.status === 200 && jb.snapshot.storage.db_bytes === 1234567 && jb.history[jb.history.length - 1].db_bytes === 1234567,
+        T('D1 결과 meta.size_after가 있으면 storage.db_bytes·history.db_bytes가 그 값'));
+    });
+  }
+}
+
+// 스냅샷 계산 단위 검사(store 무관): 중앙값 짝수·없음, 다음 회차 추정.
+function adminDashUnit() {
+  const T = (m) => '[대시보드 단위] ' + m;
+  const now = Date.parse('2026-11-29T10:00:00Z');
+  const DAY_U = 864e5;
+  const base = { registry: [], counters: {}, counts: {}, heads: {}, segs: {} };
+  const mk = (durs) => buildAdminSnapshot({ ...base, summaries: durs.map(h => ({ status: 'APPROVED', created_at: now - 50 * 3600000, processed_at: now - 50 * 3600000 + h * 3600000, member_count: 1, total_amount: 1 })) }, { now, kind: 'manual', env: {} });
+  ok(mk([1, 2]).rosters.approve_median_h === 1.5 && mk([1, 2, 4, 8]).rosters.approve_median_h === 3 && mk([0.04]).rosters.approve_median_h === 0, T('중앙값: 짝수 개는 가운데 둘의 평균, 소수 1자리'));
+  const e = mk([]);
+  ok(e.rosters.approve_median_h === null && e.storage.db_bytes === null && e.stale.length === 0 && e.stores.by_region.length === 0 && e.agency.otp_budget === 80,
+    T('승인 건이 없으면 중앙값 null(0 아님), 크기 모름 null, 예산 기본 80'));
+  ok(nextDailyRunAfter(Date.parse('2026-11-29T18:17:00Z')) === Date.parse('2026-11-30T18:17:00Z') && nextDailyRunAfter(Date.parse('2026-11-29T18:16:59Z')) === Date.parse('2026-11-29T18:17:00Z'),
+    T('다음 일일 회차 추정: 그 시각보다 뒤인 첫 UTC 18:17'));
+  // 2차(계약 A.1): per_store 300곳 상한 — 넘으면 등록 오래된 순 300곳(관리번호 오름차순으로 다시 정렬) + per_store_more. 휴지통·진단은 셈 밖.
+  const regs = [];
+  for (let i = 0; i < 302; i++) regs.push({ restaurant_id: 'R' + String(1000 - i).padStart(4, '0'), restaurant_name: 'n' + i, district: null, registered_at: now - (400 - i) * DAY_U, verified: 1, deregistered_at: null, last_backup_at: null, has_sigs: 0 });
+  regs.push({ restaurant_id: 'R0001', restaurant_name: 't', district: null, registered_at: now - 999 * DAY_U, verified: 1, deregistered_at: now - DAY_U, last_backup_at: null, has_sigs: 0 });
+  regs.push({ restaurant_id: '__diag_R', restaurant_name: 'd', district: null, registered_at: now - 999 * DAY_U, verified: 1, deregistered_at: null, last_backup_at: null, has_sigs: 0 });
+  const big = buildAdminSnapshot({ ...base, registry: regs, summaries: [] }, { now, kind: 'manual', env: {} });
+  const ids = (big.per_store || []).map(x => x.restaurant_id || x.id);
+  ok(ids.length === 300 && big.per_store_more === 2 && ids[0] === 'R0701' && ids[299] === 'R1000' && !ids.includes('R0700') && !ids.includes('R0699')
+    && !ids.includes('R0001') && !ids.includes('__diag_R') && ids.every((x, i) => i === 0 || x > ids[i - 1]),
+    T('per_store 상한 300곳: 등록 오래된 순 300곳을 관리번호 오름차순으로, 넘친 2곳은 per_store_more=2(휴지통·진단은 셈 밖)'));
+  const fit = buildAdminSnapshot({ ...base, registry: regs.slice(0, 300), summaries: [] }, { now, kind: 'manual', env: {} });
+  ok(fit.per_store && fit.per_store.length === 300 && !('per_store_more' in fit), T('딱 300곳이면 per_store_more 없음'));
+  // 원자료에 인원·금액이 있어도 per_store에는 건수만
+  const withSums = buildAdminSnapshot({ ...base, registry: regs.slice(0, 1), summaries: [
+    { restaurant_id: 'R1000', status: 'APPROVED', created_at: now - DAY_U, processed_at: now - DAY_U + 3600000, member_count: 4, total_amount: 36000 },
+    { restaurant_id: 'R1000', status: 'PENDING', created_at: now - 8 * DAY_U, processed_at: null, member_count: 2, total_amount: 18000 }] }, { now, kind: 'manual', env: {} });
+  const p0 = withSums.per_store && withSums.per_store[0];
+  ok(p0 && p0.sub7 === 1 && p0.appr7 === 1 && p0.pending === 1 && !JSON.stringify(withSums.per_store).includes('36000') && !JSON.stringify(withSums.per_store).includes('"4"'),
+    T('per_store: 7일 접수 1·승인 1, 8일 전 대기도 대기 1 — 인원·금액은 들어가지 않는다'));
+}
+
+// 표·cron(실제 scheduled 진입점, D1 store): 표가 없으면 조용히 건너뛰고 정리는 그대로, 스냅샷이 실패해도 정리는 그대로, 정상이면 weekly 생성.
+async function adminDashCron(sq) {
+  const T = (m) => '[대시보드 cron D1] ' + m;
+  const DAY = 864e5;
+  const db = sq.db;
+  const countSnap = (kind) => { try { return db.prepare('SELECT COUNT(*) c FROM admin_snapshot WHERE kind=?').get(kind).c; } catch (_) { return -1; } };
+  const seedOldFeedback = (id) => db.prepare('INSERT INTO feedback (id,role,message,contact,created_at) VALUES (?,?,?,?,?)').run(id, '기타', 'old', null, Date.now() - 200 * DAY);
+  const hasFb = (id) => !!db.prepare('SELECT 1 c FROM feedback WHERE id=?').get(id);
+  const runDaily = async () => {
+    const logO = console.log, errO = console.error, errs = [], logs = [];
+    console.log = (...a) => logs.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    console.error = (...a) => errs.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    try {
+      const waits = [];
+      await worker.scheduled({ scheduledTime: Date.parse('2026-11-16T18:17:00Z'), cron: '17 * * * *' }, { DB: sq.D1, OTP_DAILY_BUDGET: '80' }, { waitUntil: (p) => waits.push(p) });
+      await Promise.all(waits);
+    } finally { console.log = logO; console.error = errO; }
+    return { errs, logs };
+  };
+  // (a) 표 없음
+  db.exec('ALTER TABLE admin_snapshot RENAME TO admin_snapshot_hidden');
+  seedOldFeedback('cron-fb-a');
+  let out;
+  try { out = await runDaily(); } finally { db.exec('ALTER TABLE admin_snapshot_hidden RENAME TO admin_snapshot'); }
+  ok(out.errs.length === 0 && !hasFb('cron-fb-a') && out.logs.some(l => /admin snapshot/.test(l) && /not_ready/.test(l)) && countSnap('weekly') === 0,
+    T('표가 없으면 일일 회차가 오류 로그 없이 정리를 마치고 스냅샷만 조용히 건너뜀' + (out.errs.length ? ' — ' + out.errs.join(' | ') : '')));
+  // (b) 스냅샷 원자료 조회가 실패(seen_department를 치움) — 정리는 이미 끝났고, 실패는 error 로그 한 줄
+  db.exec('ALTER TABLE seen_department RENAME TO seen_department_hidden');
+  seedOldFeedback('cron-fb-b');
+  try { out = await runDaily(); } finally { db.exec('ALTER TABLE seen_department_hidden RENAME TO seen_department'); }
+  ok(!hasFb('cron-fb-b') && out.errs.length === 1 && /admin snapshot error/.test(out.errs[0]) && countSnap('weekly') === 0,
+    T('스냅샷 만들기가 실패해도 정리(180일 의견 삭제)는 끝나 있고 실패는 error 로그 한 줄'));
+  // (c) 정상 — weekly 하나 생성, 같은 날 다시 돌면 더 만들지 않음
+  out = await runDaily();
+  const c1 = countSnap('weekly');
+  out = await runDaily();
+  ok(out.errs.length === 0 && c1 === 1 && countSnap('weekly') === 1, T('정상이면 일일 회차가 weekly 하나를 만들고, 같은 날 다시 돌아도 더 만들지 않는다'));
+  const row = db.prepare("SELECT data FROM admin_snapshot WHERE kind='weekly'").get();
+  let s = null; try { s = JSON.parse(row.data); } catch (_) {}
+  ok(s && s.v === 1 && s.kind === 'weekly' && s.agency.otp_budget === 80, T('cron이 만든 weekly 스냅샷 data = v1 JSON(kind weekly, env 예산 반영)'));
 }
 
 // beta.55 묶음과 같이 ① 메모리 store ② 실제 D1 store + node:sqlite 어댑터에 같은 시나리오를 돌린다(새 store 인스턴스).
@@ -3569,6 +4008,28 @@ async function beta60Suite(label, store, tw, D1) {
   await runSuite62('메모리', memStore62, memoryTweak(memStore62));
   const sq62 = await makeSqliteD1();
   if (sq62) await runSuite62('D1', makeD1Store(sq62.D1), d1Tweak(sq62.db, sq62.hooks));
+  // 운영자 대시보드 묶음(admin_snapshot·/api/admin/dashboard·주간 스냅샷): 새 store 인스턴스로 메모리·D1 양쪽 + cron 진입점(D1).
+  const runDash = async (label, fn) => { try { await fn(); } catch (e) { ok(false, '[대시보드 ' + label + '] 묶음이 예외로 중단됨: ' + (e && e.message)); } };
+  await runDash('단위', async () => adminDashUnit());
+  const memDash = makeMemoryStore();
+  await runDash('메모리', () => adminDashSuite('메모리', memDash, {
+    setSummary(id, f) { const x = memDash._dump().summaries.find(y => y.id === id); Object.assign(x, f); },
+    setTakenOver(rid, ts) { memDash._dump().keys.get(rid).taken_over_at = ts; },
+    dropSnapshotTable() { memDash._dropSnapshotTable(true); return () => memDash._dropSnapshotTable(false); },
+    snapshotRows() { return [...memDash._dump().snapshots.values()].map(x => ({ ...x })); }
+  }, null));
+  const sqDash = await makeSqliteD1();
+  if (sqDash) {
+    const db = sqDash.db;
+    await runDash('D1', () => adminDashSuite('D1', makeD1Store(sqDash.D1), {
+      setSummary(id, f) { db.prepare('UPDATE deposit_summary SET status=?, created_at=?, processed_at=? WHERE id=?').run(f.status, f.created_at, f.processed_at, id); },
+      setTakenOver(rid, ts) { db.prepare('UPDATE public_key_registry SET taken_over_at=? WHERE restaurant_id=?').run(ts, rid); },
+      dropSnapshotTable() { db.exec('ALTER TABLE admin_snapshot RENAME TO admin_snapshot_hidden'); return () => db.exec('ALTER TABLE admin_snapshot_hidden RENAME TO admin_snapshot'); },
+      snapshotRows() { return db.prepare('SELECT taken_at, kind, data FROM admin_snapshot').all().map(x => ({ ...x })); }
+    }, sqDash.D1));
+  }
+  const sqCron = await makeSqliteD1();
+  if (sqCron) await runDash('cron', () => adminDashCron(sqCron));
 
   console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
   process.exit(fail ? 1 : 0);

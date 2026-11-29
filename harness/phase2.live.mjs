@@ -119,5 +119,12 @@ ok(fbR.status === 400 && fbJ && fbJ.error === 'no_personal_info', 'beta.60 S-D2:
 const { r: loR, j: loJ } = await jf('/api/agency/logout', { method: 'POST', headers: { 'X-Agency-Token': 'live-smoke-not-a-real-token' } });
 ok(loR.status === 200 && loJ && loJ.ok === true, 'beta.61: /api/agency/logout 경로 존재(모르는 토큰도 200 {ok:true})');
 
+// 11) 운영자 대시보드(2026-11-29): 길이 배포됐는가 — **토큰 없이** 부르면 401 unauthorized(구서버는 경로가 없어 404 'not found').
+//     토큰을 싣지 않으므로 스냅샷을 만들지 않는다(라이브에 자료를 남기지 않음). 표가 없어도 인증이 먼저라 401이다.
+const { r: dgR, j: dgJ } = await jf('/api/admin/dashboard');
+ok(dgR.status === 401 && dgJ && dgJ.error === 'unauthorized', '대시보드: GET /api/admin/dashboard 토큰 없이 401(경로 존재)');
+const { r: drR, j: drJ } = await jf('/api/admin/dashboard/refresh', { method: 'POST' });
+ok(drR.status === 401 && drJ && drJ.error === 'unauthorized', '대시보드: POST /api/admin/dashboard/refresh 토큰 없이 401');
+
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);
