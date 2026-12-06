@@ -76,6 +76,23 @@ async function count(page, selector) {
   return page.locator(selector).count();
 }
 
+// beta.63: 목의 /api/registered가 실서버처럼 답하게 한다 — 앱이 "이 기기는 등록된 줄 아는데 서버에서는 풀려 있다"를 이 조회로 알아채므로,
+//   늘 같은 목록만 돌려주는 목은 방금 등록한 가게까지 '풀림'으로 보이게 해 시나리오를 오염시킨다(목은 실서버 동작을 재현해야 한다).
+//   · staticIds: 남의 가게 등(늘 등록된 것으로 답할 id) — 배열 또는 함수 · fail(): 참이면 500 · relay: makeBackupRelay()면 그 등록부를 본다
+//   · 이 컨텍스트에서 /api/register-key가 2xx로 끝난 가게는 등록된 것으로, /api/deregister가 2xx로 끝나면 해제된 것으로 기억한다 · own: 미리 심은 등록 가게
+function mockRegistered(context, cors, opts = {}) {
+  const mine = new Set(opts.own || []);
+  context.on('response', res => { try { const req = res.request(); if (req.method() !== 'POST' || !res.ok()) return; const u = req.url();
+    const id = String((JSON.parse(req.postData() || '{}')).restaurant_id || ''); if (!id) return;
+    if (u.includes('/api/register-key')) mine.add(id); else if (u.includes('/api/deregister')) mine.delete(id); } catch (e) { /* 본문 없는 요청 */ } });
+  return context.route('**/api/registered**', route => {
+    if (opts.fail && opts.fail()) return route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"boom"}' });
+    const asked = (new URL(route.request().url()).searchParams.get('ids') || '').split(',').filter(Boolean);
+    const out = new Set(typeof opts.staticIds === 'function' ? opts.staticIds() : (opts.staticIds || []));
+    asked.forEach(id => { if (mine.has(id) || (opts.relay && opts.relay.st.reg.has(id) && !opts.relay.st.dereg.has(id))) out.add(id); });
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify([...out]) });
+  });
+}
 async function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -330,7 +347,7 @@ async function runSearchOnboarding(browser, url, cors) {
   await context.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(results) }));
   // beta.49: 검색 결과의 "다른 기기에서 이미 등록됨" 배지는 담당자 웹과 같은 공개 엔드포인트를 쓴다.
   //   목이 없으면 이 호출이 라이브 서버로 새어 나간다 — 반드시 막는다.
-  await context.route('**/api/registered**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(['rid-other-1']) }));
+  await mockRegistered(context, cors, { staticIds: ['rid-other-1'] });
   await context.route('**/api/inbox-count**', route => route.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: '{"error":"not found"}' }));
   // beta.60(S-8): 앱은 등록 전에 늘 소유 증명(챌린지)을 먼저 청한다 — 처음 등록하는 가게는 서버에 열쇠가 없어 404(실서버와 같은 답).
   //   목이 없으면 이 요청이 실제 중계 서버로 나간다(하니스는 라이브 서버를 부르지 않는다).
@@ -412,23 +429,26 @@ async function runSearchOnboarding(browser, url, cors) {
     await assert(badgedRow.name === '남의 김밥', `the badge must land on the already-registered row only (got ${JSON.stringify(badgedRow.name)})`);
     await assert(await page.evaluate(el => el === document.getElementById('setupStoreName'), searchInputBefore),
       'painting the badges must not replace the store-search input node (a full re-render would kill Korean IME input on a phone)');
-    // 배지가 붙은 가게를 고르면 확인창이 한 번 더 뜨고, [취소]면 **아무것도 고르지 않은 채 검색 결과에 그대로 남는다**.
-    //   (예전 설계인 alert는 "읽고 닫는" 문이라 잘못 고른 사장님에게 되돌릴 길을 주지 않았다.)
+    // beta.63: 처음 설정에서는 배지가 붙은 가게를 골라도 **기본 팝업으로 묻지 않는다** — 고른 다음 화면이 같은 사실과
+    //   [백업 파일로 되찾기](진한 버튼 하나)·[다시 고르기]를 보여 준다(같은 경고를 팝업과 화면으로 두 번 내지 않는다).
+    //   되돌릴 길은 그대로다: [다시 고르기]를 누르면 검색 결과 그 자리로 돌아간다. (설정의 가게 찾기 창은 그런 화면이 없어 지금도 묻는다 — 아래 beta.49 블록.)
     {
-      const takenPickRe = /그래도 이 가게로 계속할까요\?/;
       const before = dialogs.length;
-      dismissConfirmRe = takenPickRe;
       await page.locator('[data-a="setup-store-pick"]').nth(0).click();// 남의 김밥 = 이미 다른 기기가 등록한 가게
-      await page.waitForTimeout(300);
-      const asked = dialogs.slice(before).filter(d => d.type === 'confirm' && takenPickRe.test(d.message));
-      await assert(asked.length === 1, `picking a badged store must ask once before continuing (got ${asked.length})`);
-      await assert(asked[0].message.includes('다른 기기에서 이미 등록돼 있어요') && asked[0].message.includes("'내 열쇠 백업'"),
-        `the confirmation must keep the full explanation (got ${JSON.stringify(asked[0].message.slice(0, 120))})`);
-      await assert(await count(page, '[data-a="setup-next"]') === 0 && await count(page, '.setup-selected') === 0,
-        'declining the confirmation must leave the store unpicked (no selection card, no [다음])');
-      await assert(await count(page, '#setupStoreName') === 1 && await count(page, '[data-a="setup-store-pick"]') === 2,
-        'declining must leave the owner exactly where they were — in the search results, free to pick another store');
-      dismissConfirmRe = null;
+      await page.waitForSelector('.setup-selected', { timeout: 5000 });
+      const picks = dialogs.slice(before);
+      await assert(picks.length === 1 && picks[0].message.includes('우리 가게가 맞나요?') && !picks.some(d => /그래도 이 가게로 계속할까요/.test(d.message)),
+        `picking a badged store during first-run setup must ask only the usual address question, not a second "already registered" popup (got ${JSON.stringify(picks.map(d => d.message.slice(0, 40)))})`);
+      const takenTxt = await page.locator('.setup').innerText();
+      await assert(takenTxt.includes('다른 기기에서 이미 등록') && takenTxt.includes('백업 파일로 되찾기') && takenTxt.includes('새로 등록하면'),
+        `the confirm screen must explain the already-registered store and offer the restore (got ${JSON.stringify(takenTxt.slice(0, 200))})`);
+      await assert(await count(page, '.setup button.btn-primary') === 1 && await count(page, '.setup button.btn-primary[data-a="welcome-restore"]') === 1,
+        'the only dark button on that screen must be [백업 파일로 되찾기]');
+      await assert(await count(page, '.setup button.link-btn[data-a="setup-next"]') === 1, 'registering anyway must stay possible, as a text link');
+      await page.locator('[data-a="setup-store-again"]').click();
+      await page.waitForSelector('#setupStoreName', { timeout: 5000 });
+      await assert(await count(page, '.setup-selected') === 0 && await count(page, '[data-a="setup-store-pick"]') === 2,
+        '[다시 고르기] must put the owner back in the search results, free to pick another store');
     }
     const dialogsBefore = dialogs.length;
     await page.locator('[data-a="setup-store-pick"]').nth(1).click();
@@ -678,6 +698,14 @@ async function runWipeDeregister(browser, url, cors) {
       const danger = page.locator('details', { hasText: '위험 작업' }).locator('summary');
       await danger.click();
       await page.locator('[data-a="full-reset"]').click();
+      // beta.63: 등록된 가게면 먼저 앱 안 창이 "이 장부를 다른 기기로 옮기셨나요?"를 묻는다. 이 시나리오는 예전 동작(등록도 해제)을 본다 —
+      //   [옮겼어요](이 기기만 지우기)는 migrate.e2e.mjs가 두 기기로 끝까지 돌려 본다.
+      await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="dereg"]', { timeout: 5000 });
+      const askTxt = await page.locator('.choice-modal').innerText();
+      await assert(askTxt.includes('이 장부를 다른 기기로 옮기셨나요?') && askTxt.includes('옮겼어요') && askTxt.includes('새 기기의 등록도 함께 해제돼요'),
+        `a registered wipe must first ask whether the store moved to another device (beta.63) — got ${JSON.stringify(askTxt.slice(0, 200))}`);
+      await assert(await page.locator('.choice-modal .btn-primary').count() === 0, 'the moved-or-not question must not pre-select an answer with a dark button');
+      await page.locator('.choice-modal [data-a="choice-pick"][data-val="dereg"]').click();
       await page.waitForFunction(() => !document.querySelector('.busy'), null, { timeout: 8000 });
       await page.waitForTimeout(250);
     };
@@ -1216,7 +1244,7 @@ async function runBeta52(browser, url, cors) {
   // beta.55(A2): 안전망 — 목이 없는 중계 호출(서버 백업 등)은 라이브로 나가지 않고 500으로 끊는다(나중에 건 라우트가 이긴다).
   await context.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
   await context.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(results) }));
-  await context.route('**/api/registered**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
+  await mockRegistered(context, cors);
   await context.route('**/api/inbox-count**', route => { inboxCalls.push(Date.now()); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ count: inboxCount }) }); });
   await context.route('**/api/register-key**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"ok":true}' }));
   // beta.60(S-8): 등록 전 소유 증명 시도 — 처음 등록하는 가게는 실서버처럼 404. 그 404 한 줄(브라우저의 자원 실패 로그)만 소음에서 뺀다.
@@ -5037,7 +5065,7 @@ async function runBeta60d(browser, url, cors) {
     await ctx.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
     await ctx.route('**/api/inbox-count**', route => route.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: '{"error":"not_found"}' }));
     await ctx.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
-    await ctx.route('**/api/registered**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
+    await mockRegistered(ctx, cors, { relay });
     await ctx.route('**/api/challenge**', relay.handle);
     await ctx.route('**/api/ledger-backup**', relay.handle);
     await ctx.route('**/api/register-key**', relay.handle);
@@ -5222,7 +5250,7 @@ async function runBeta60e(browser, url, cors) {
   await ctx.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
   await ctx.route('**/api/inbox-count**', route => route.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: '{"error":"not_found"}' }));
   await ctx.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
-  await ctx.route('**/api/registered**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
+  await mockRegistered(ctx, cors);
   const page = await ctx.newPage();
   const problems = [], dialogs = [], downloads = [];
   page.on('pageerror', e => problems.push(String(e && e.message || e)));
@@ -6182,9 +6210,7 @@ async function main() {
   //   Playwright는 **나중에 등록한 라우트가 이긴다** → 이 catch-all을 먼저 걸고 개별 목을 뒤에 건다.
   await context.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
   await context.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(storeSearchResults) }));
-  await context.route('**/api/registered**', route => (registeredFail
-    ? route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"boom"}' })
-    : route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(registeredIdsBody) })));
+  await mockRegistered(context, cors, { staticIds: () => registeredIdsBody, fail: () => registeredFail });
   await context.route('**/api/inbox-count**', route => (inboxCountBody === 'netfail'
     ? route.abort('failed')
     : inboxCountBody === null
@@ -6365,8 +6391,13 @@ async function main() {
     await assert(await count(page, '[data-a="new-month"]') === 0, 'new-month action must be removed');
     await assert(await count(page, '[data-a="full-reset"]') === 1, 'full-reset action must appear once');
     // beta.41: 앱만 삭제하면 서버 등록이 남는다 — 위험 작업 구역이 "삭제 전 초기화/등록 해제 먼저"를 안내해야 한다.
-    await assert(await page.evaluate(() => document.body.textContent.includes('앱을 삭제하거나 기기를 바꾸기 전에는')),
+    // beta.63: 기기를 바꿀 때는 순서가 다르다(먼저 새 기기에서 되찾기 → 이 기기는 [옮겼어요]) — 같은 구역이 둘을 갈라 말한다.
+    //   판정은 그 안내 요소의 글자로(body.textContent는 인라인 스크립트 원문까지 담아 늘 참이 된다). 접힌 <details> 안이라 innerText는 비어 있다.
+    const dangerTxt = await page.locator('.danger-note').last().evaluate(el => el.textContent);
+    await assert(dangerTxt.includes('가게를 그만 쓰고 앱을 삭제할 때는') && dangerTxt.includes('이미 등록되어 있어요'),
       'the danger zone must warn that deleting the app alone leaves the server registration behind (beta.41)');
+    await assert(dangerTxt.includes('기기를 바꿀 때는 순서가 달라요') && dangerTxt.includes('백업 파일로 되찾기') && dangerTxt.includes('[옮겼어요]'),
+      `the danger zone must tell a device move apart from quitting (beta.63) — got ${JSON.stringify(dangerTxt.slice(0, 300))}`);
     await assert(await count(page, '[data-a="export-csv"]') === 0, 'standalone CSV export action must be removed from settings');
 
     // ── beta.27→29: 설정 카드 아코디언 ──────────────────────────────────────────
@@ -7328,6 +7359,9 @@ async function main() {
     await assert(takenAlerts[0].message.includes('이미 등록되어 있어요'), 'the guidance alert must say the store is already registered');
     await assert(takenAlerts[0].message.includes('자동 등록 중단') && takenAlerts[0].message.includes('내 열쇠 백업') && takenAlerts[0].message.includes('contact@bapjangbu.com'),
       'the guidance alert must offer all three ways out (old-phone deregister · key-backup restore · operator contact)');
+    // beta.63: 되찾기가 ①이다 — 예전 기기의 등록을 먼저 풀라는 안내가 앞에 있으면 기기를 바꾸는 가게가 등록을 풀고 만다(현장 보고).
+    await assert(takenAlerts[0].message.indexOf('암호 건 백업 파일') > 0 && takenAlerts[0].message.indexOf('암호 건 백업 파일') < takenAlerts[0].message.indexOf('자동 등록 중단'),
+      'the guidance alert must put restoring the backup file before deregistering the old device (beta.63)');
     await assert(!takenAlerts[0].message.includes('인터넷'), 'the auth_required guidance must not blame the network');
     // beta.31 ⑩ 선점 신고: 안내가 [신고하기]의 위치(자동 등록 카드)를 가리키고, 그 링크가 여는 메일에는
     //   가게 이름·가게 번호·시각·열쇠 지문만 담긴다(직원 명단·금액은 절대 담기지 않는다).
@@ -7376,6 +7410,8 @@ async function main() {
       await assert(cardTxt.includes('이미 등록되어 있어요') && cardTxt.includes('Harness Shop'), 'the card must repeat the "already registered" fact inline');
       await assert(cardTxt.includes('자동 등록 중단') && cardTxt.includes('내 열쇠 백업') && cardTxt.includes('contact@bapjangbu.com'),
         `the inline guidance must keep all three ways out (got ${JSON.stringify(cardTxt.slice(0, 400))})`);
+      await assert(cardTxt.indexOf('암호 건 백업 파일') > 0 && cardTxt.indexOf('암호 건 백업 파일') < cardTxt.indexOf('자동 등록 중단'),
+        'the inline guidance must put restoring the backup file before deregistering the old device (beta.63)');
       await assert(await count(page, `${autoCardScope} [data-a="retry-blocked-register"]`) === 1, 'the blocked card must offer [다시 등록해 보기]');
       await assert(await count(page, `${autoCardScope} [data-a="relay-find-store"]`) === 1, 'the blocked card must offer [다른 가게 고르기]');
       await assert((await page.locator(`${autoCardScope} [data-a="relay-find-store"]`).innerText()).includes('다른 가게 고르기'),
@@ -9109,17 +9145,16 @@ async function main() {
     await page.waitForTimeout(200);
     const noneText = (await page.locator('#custResults').innerText()).replace(/\n/g, ' ');
     await assert(await count(page, '.cust-row') === 0, 'an unmatched query must produce no result rows');
-    await assert(noneText.includes("'없는사람'(으)로 시작하는 이름이 없어요."), `the empty-result notice must echo the typed name (got ${JSON.stringify(noneText)})`);
+    await assert(noneText.includes("'없는사람'이(가) 들어간 이름이 없어요."), `the empty-result notice must echo the typed name (got ${JSON.stringify(noneText)})`);
     await assert(noneText.includes('사장님께 말씀해 주세요'), `the empty-result notice must tell the customer to ask the owner (got ${JSON.stringify(noneText)})`);
-    await assert(noneText.includes('초성도 돼요'), `the empty-result notice must carry the 초성 tip (got ${JSON.stringify(noneText)})`);
+    await assert(noneText.includes('초성으로도 찾아요'), `the empty-result notice must carry the 번호·초성 tip (got ${JSON.stringify(noneText)})`);
     // beta.23(LOW-6) — 검색은 앞글자 일치다(nameStartsWith). 규칙을 말해 주지 않으면 손님은
     //   '홍길동'을 '길동'으로 치고 "등록이 안 됐다"고 오해한 채 돌아선다. 규칙 + 예시를 그 자리에서 준다.
-    await assert(noneText.includes('앞글자부터'), `the 0-hit notice must teach the prefix rule (got ${JSON.stringify(noneText)})`);
-    await assert(noneText.includes('뒷부분'), `the 0-hit notice must contrast with "not the tail" (got ${JSON.stringify(noneText)})`);
-    await assert(noneText.includes('홍길동') && noneText.includes("'홍'"), `the 0-hit notice must carry a worked example (got ${JSON.stringify(noneText)})`);
-    const custPlaceholder = await page.locator('#custSearchInput').getAttribute('placeholder');
-    await assert(String(custPlaceholder).includes('앞글자부터') && String(custPlaceholder).includes('초성'),
-      `the customer search placeholder must state the prefix rule and the 초성 hint (got ${JSON.stringify(custPlaceholder)})`);
+    await assert(noneText.includes('글자를 다시 확인'), `the 0-hit notice for a 2+ letter query must ask to re-check the letters (beta.63) (got ${JSON.stringify(noneText)})`);
+    await assert(!noneText.includes('뒷부분') && !noneText.includes('앞글자부터'), `the old prefix-only wording must be gone (beta.63) (got ${JSON.stringify(noneText)})`);
+        const custPlaceholder = await page.locator('#custSearchInput').getAttribute('placeholder');
+    await assert(custPlaceholder === '이름을 입력하세요 (초성도 돼요)' || custPlaceholder === '이름 또는 번호를 입력하세요',
+      `the customer search placeholder must say 이름 (and 번호 only in a store that uses numbers) (got ${JSON.stringify(custPlaceholder)})`);
     // 이스케이프 — 손님이 친 글자는 절대 HTML로 해석되지 않는다.
     await page.locator('#custSearchInput').fill('<img src=x onerror=alert(1)>');
     await page.waitForTimeout(200);
@@ -9128,12 +9163,12 @@ async function main() {
       return { text: r.innerText.replace(/\n/g, ' '), injected: r.querySelectorAll('img, script').length };
     });
     await assert(escText.injected === 0, 'the empty-result notice must never inject the query as HTML');
-    await assert(escText.text.includes('<img src=x onerror=alert(1)>'), `the empty-result notice must show the query as literal text (got ${JSON.stringify(escText.text)})`);
+    await assert(escText.text.includes("'<img src=x onerror=alert(1)>'이(가) 들어간 이름이 없어요."), `the empty-result notice must show the query as literal text (got ${JSON.stringify(escText.text)})`);
     // 질의를 비우면 0건 문구가 사라지고 안내 문구로 되돌아간다(✕ 버튼도 함께 사라진다).
     await page.locator('[data-a="cust-clear"]').click();
     await page.waitForTimeout(200);
     const emptyText = (await page.locator('#custResults').innerText()).replace(/\n/g, ' ');
-    await assert(emptyText.includes('앞글자부터 입력하면'), `the pre-query customer screen must show the prefix guidance line (got ${JSON.stringify(emptyText)})`);
+    await assert(emptyText.includes('두 글자') && emptyText.includes('홍길, 길동') && emptyText.includes('초성(ㅎㄱㄷ)으로도 찾아요') && emptyText.includes('본인 확인 뒤에만'), `the pre-query customer screen must show how to find a name (beta.63) (got ${JSON.stringify(emptyText)})`);
     await assert(!emptyText.includes('없어요'), 'the pre-query customer screen must NEVER show the empty-result notice');
     await assert(await count(page, '.cust-clear') === 0, 'the ✕ clear button must disappear once the query is empty');
 
@@ -9170,15 +9205,19 @@ async function main() {
     await assert(!yeong.some(n => n.includes('홍룬영')), "'영' must never surface 홍룬영 — a mid/tail match puts a stranger's name in front of the customer");
     const yeongCho = await custRowNames('ㅇㅇ');
     await assert(JSON.stringify(yeongCho) === JSON.stringify(['영업맨']), `초성 'ㅇㅇ' must also be prefix-only (got ${JSON.stringify(yeongCho)})`);
-    // 중간 일치·꼬리 일치는 어느 쪽도 노출되지 않는다.
+    // 한 글자·초성으로는 가운데·끝 글자가 어느 쪽도 노출되지 않는다(beta.63에서도 그대로).
+    //   안내는 "없어요"로 끝내지 않고 "이름 두 글자를 넣어 보세요"라고 말한다.
     for (const [q, why] of [['업', '가운데 글자'], ['맨', '끝 글자'], ['룬', '가운데 글자(다른 사람)'], ['ㅇㅁ', '가운데 초성']]) {
       const rows = await custRowNames(q);
-      await assert(rows.length === 0, `${why} "${q}" must match nobody under the prefix rule (got ${JSON.stringify(rows)})`);
+      await assert(rows.length === 0, `${why} "${q}" must match nobody — one letter / 초성 match only at the start of a word (got ${JSON.stringify(rows)})`);
       const none = (await page.locator('#custResults').innerText()).replace(/\n/g, ' ');
       await assert(none.includes(`'${q}'(으)로 시작하는 이름이 없어요.`), `the 0-hit notice must still echo the query "${q}" (got ${JSON.stringify(none)})`);
-      await assert(none.includes('초성도 돼요'), `the 0-hit notice must keep the 초성 tip for "${q}"`);
-      await assert(none.includes('앞글자부터'), `the 0-hit notice must keep the prefix rule for "${q}"`);
+      await assert(q === 'ㅇㅁ' ? none.includes('초성은 이름 첫 글자부터 넣어요') && none.includes('ㅎㄱㄷ') : none.includes('이름 두 글자를 넣어 보세요') && none.includes('홍길, 길동'), `the 0-hit notice for "${q}" must say what to type next (got ${JSON.stringify(none)})`);
+      await assert(none.includes('사장님께 말씀해 주세요'), `the 0-hit notice must keep the ask-the-owner line for "${q}"`);
     }
+    // beta.63 — 초성이 아닌 글자를 두 글자 이상 치면 이름 가운데도 찾는다(앞에서부터 맞은 이름이 위).
+    await assert(JSON.stringify(await custRowNames('업맨')) === JSON.stringify(['영업맨']), "two letters must find a name by its middle ('업맨' → 영업맨)");
+    await assert(JSON.stringify(await custRowNames('룬영')) === JSON.stringify(['홍룬영']), "two letters must find a name by its tail ('룬영' → 홍룬영)");
     // 접두 규칙은 공백 무시·동명이인 병합·20건 상한과 함께 살아 있어야 한다.
     await assert(JSON.stringify(await custRowNames(' 영 업 ')) === JSON.stringify(['영업맨']), 'the prefix rule must still ignore spaces on both sides');
     const hongRows = await custRowNames('ㅎ');

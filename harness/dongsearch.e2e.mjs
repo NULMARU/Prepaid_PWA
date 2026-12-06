@@ -490,14 +490,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { window.__nameNode = document.getElementById('setupStoreName'); });   // 등록 여부 응답(0.4초 뒤)이 오기 전의 노드
   const shown = await page.waitForSelector('#setupRestoreSlot [data-a="welcome-restore"]', { timeout: 5000 }).then(() => true, () => false);
   const st = await page.evaluate(() => document.querySelector('.setup').innerText);
-  ok(shown && st.includes('다른 기기에서 이미 등록됨') && st.includes('예전 장부가 있어요 — 백업 파일로 되찾기') && st.includes('이미 등록된 가게가 우리 가게'),
-    'K: 결과에 "다른 기기에서 이미 등록됨" 가게가 있으면 목록 아래에 되찾기 글씨가 뜬다');
+  // beta.63: 이 자리의 되찾기는 작은 글씨가 아니라 진한 버튼 하나다(기기를 바꾸는 가게가 새로 등록하려다 막히지 않게).
+  ok(shown && st.includes('다른 기기에서 이미 등록됨') && st.includes('새로 등록하지 말고 되찾으세요') && st.includes('백업 파일로 되찾기') && st.includes('가게가 우리 가게'),
+    'K: 결과에 "다른 기기에서 이미 등록됨" 가게가 있으면 목록 아래에 되찾기 안내가 뜬다');
+  ok((await page.locator('#setupRestoreSlot .setup-restore-callout button.btn-primary[data-a="welcome-restore"]').count()) === 1 && (await page.locator('#setupRestoreSlot button.btn-primary').count()) === 1,
+    'K: 그 안내의 진한 버튼은 [백업 파일로 되찾기] 하나다(beta.63)');
   ok(await page.evaluate(() => document.getElementById('setupStoreName') === window.__nameNode), 'K: 되찾기 글씨는 그 자리만 갈아끼운다(이름 입력 노드 그대로)');
   const fc1 = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click('#setupRestoreSlot [data-a="welcome-restore"]')]).then(() => true, () => false);
   ok(fc1, 'K: 글씨를 누르면 곧바로 파일 고르기가 열린다(검색 결과 화면)');
   await page.click('[data-a="setup-store-pick"]');
   await page.waitForSelector('[data-a="setup-next"]');
-  ok((await page.locator('[data-a="welcome-restore"]').count()) === 1 && await page.locator('[data-a="setup-next"]').isVisible(), 'K: 등록된 가게를 고른 확인 화면에도 되찾기 글씨가 있다([다음]은 그대로)');
+  ok((await page.locator('[data-a="welcome-restore"]').count()) === 1 && await page.locator('[data-a="setup-next"]').isVisible(), 'K: 등록된 가게를 고른 확인 화면에도 되찾기가 있다(새로 등록하는 길도 그대로)');
+  ok((await page.locator('.setup button.btn-primary').count()) === 1 && (await page.locator('.setup button.btn-primary[data-a="welcome-restore"]').count()) === 1 && (await page.locator('.setup button.link-btn[data-a="setup-next"]').count()) === 1,
+    'K: 그 확인 화면의 진한 버튼은 [백업 파일로 되찾기] 하나, 새로 등록은 글씨로 내려갔다(beta.63)');
   await page.click('[data-a="setup-store-again"]');
   await page.click('[data-a="setup-manual-toggle"]');
   await page.waitForSelector('#setupManualName');

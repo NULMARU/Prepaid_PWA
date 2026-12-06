@@ -160,7 +160,12 @@ async function drawSignature(page) {
   const contactBodies = [];
   await context.route('**/api/**', r => r.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
   await context.route('**/api/restaurants**', r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(storeResults) }));
-  await context.route('**/api/registered**', r => r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '[]' }));
+  // beta.63: 실서버처럼 "이 목에 등록된 가게"를 답한다 — 새 앱은 이 조회로 서버 등록이 풀렸는지 본다(늘 []이면 방금 등록한 가게가 '풀림'으로 보인다).
+  await context.route('**/api/registered**', r => {
+    const asked = (new URL(r.request().url()).searchParams.get('ids') || '').split(',').filter(Boolean);
+    const reg = new Set(registerBodies.map(b => String(b.restaurant_id || '')));
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(asked.filter(id => reg.has(id))) });
+  });
   await context.route('**/api/inbox-count**', r => r.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: '{"error":"not found"}' }));
   await context.route('**/api/register-key**', r => {
     const b = JSON.parse(r.request().postData() || '{}');

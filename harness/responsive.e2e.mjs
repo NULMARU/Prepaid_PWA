@@ -1446,7 +1446,7 @@ async function runTypingProfile(browser, url, label, contextOpts) {
     });
     // 결과 영역(#custResults)은 부분 갱신의 착지점이다 — 없으면 타이핑마다 전체 render로 되돌아간 것이다.
     check(before.has, `${label} 손님 화면: 결과 영역 #custResults가 있어야 한다(부분 갱신의 착지점 — 없으면 글자마다 전체 재렌더로 되돌아간 것)`);
-    check(before.text.includes('앞글자부터 입력하면'), `${label} 손님 화면: 질의 전 안내도 접두 규칙을 알려 줘야 한다 (got "${before.text}")`);
+    check(before.text.includes('두 글자') && before.text.includes('초성(ㅎㄱㄷ)으로도 찾아요') && before.text.includes('본인 확인 뒤에만'), `${label} 손님 화면: 질의 전 안내가 찾는 법(두 글자·번호·초성)을 알려 줘야 한다 (got "${before.text}")`);
     check(!before.text.includes('없어요'), `${label} 손님 화면: 질의 전에는 0건 문구를 절대 띄우면 안 된다 (got "${before.text}")`);
     check(before.clear === 0, `${label} 손님 화면: 질의 전에는 ✕ 지우기 버튼이 없어야 한다`);
 
@@ -1477,7 +1477,7 @@ async function runTypingProfile(browser, url, label, contextOpts) {
     check(st.value === '', `${label} ✕ 지우기: 검색어가 비워져야 한다 (got ${JSON.stringify(st.value)})`);
     check(st.sameNode, `${label} ✕ 지우기: 입력창 노드가 교체됐다(폰 키보드가 닫힌다)`);
     check(st.focused, `${label} ✕ 지우기: 지운 뒤에도 포커스는 검색창에 남아야 한다`);
-    check(st.rows === 0 && st.hint.includes('앞글자부터 입력하면'), `${label} ✕ 지우기: 질의 전 안내로 되돌아가야 한다 (got "${st.hint}")`);
+    check(st.rows === 0 && st.hint.includes('두 글자') && st.hint.includes('초성(ㅎㄱㄷ)으로도 찾아요'), `${label} ✕ 지우기: 질의 전 안내로 되돌아가야 한다 (got "${st.hint}")`);
     check(await page.locator('.cust-clear').count() === 0, `${label} ✕ 지우기: 검색어가 비면 ✕ 버튼도 사라져야 한다`);
 
     // ── (4) 한글 조합(IME) '김민수' — 음절 확정 키에서 글자가 유실되면 안 된다 ──
@@ -1522,17 +1522,17 @@ async function runTypingProfile(browser, url, label, contextOpts) {
     for (const ch of [...'홍길동']) { await page.keyboard.type(ch, { delay: 30 }); await page.waitForTimeout(40); }
     const none = await typingState(page);
     check(none.rows === 0, `${label} 결과 없음: '홍길동'은 0건이어야 한다 (${none.rows}행)`);
-    check(none.hint.includes("'홍길동'(으)로 시작하는 이름이 없어요."), `${label} 결과 없음: 손님이 친 이름을 그대로 되돌려 줘야 한다 (got "${none.hint}")`);
+    check(none.hint.includes("'홍길동'이(가) 들어간 이름이 없어요."), `${label} 결과 없음: 손님이 친 이름을 그대로 되돌려 줘야 한다 (got "${none.hint}")`);
     check(none.hint.includes('사장님께 말씀해 주세요'), `${label} 결과 없음: 사장님께 말씀해 달라는 안내가 있어야 한다 (got "${none.hint}")`);
-    check(none.hint.includes('초성도 돼요'), `${label} 결과 없음: 초성 검색 팁을 한 줄 병기해야 한다 (got "${none.hint}")`);
+    check(none.hint.includes('초성으로도 찾아요'), `${label} 결과 없음: 번호·초성 검색 팁을 한 줄 병기해야 한다 (got "${none.hint}")`);
     // ── beta.23(LOW-6): 검색은 **앞글자 일치**다. 0건 안내가 그 규칙을 말하지 않으면 손님은 "등록이 안 됐다"고
     //   오해한 채 돌아선다 — 실제로는 '홍길동'을 '길동'으로 친 경우가 대부분이다. 규칙 + 예시를 그 자리에서 준다.
-    check(none.hint.includes('앞글자부터'), `${label} 결과 없음: "앞글자부터" 입력하라는 접두 규칙 안내가 있어야 한다 (got "${none.hint}")`);
-    check(none.hint.includes('뒷부분'), `${label} 결과 없음: "뒷부분 말고"라는 대비 설명이 있어야 한다 (got "${none.hint}")`);
-    check(none.hint.includes('홍길동') && none.hint.includes("'홍'"), `${label} 결과 없음: 접두 규칙은 예시(홍길동 → '홍')와 함께 줘야 한다 (got "${none.hint}")`);
+    check(none.hint.includes('글자를 다시 확인'), `${label} 결과 없음: 두 글자 이상을 쳤으면 "글자를 다시 확인"하라고 말해야 한다(beta.63) (got "${none.hint}")`);
+    check(!none.hint.includes('앞글자부터') && !none.hint.includes('뒷부분'), `${label} 결과 없음: 예전 접두 규칙 문구가 남아 있으면 안 된다(beta.63 — 두 글자부터 가운데도 찾는다) (got "${none.hint}")`);
+    check(!none.hint.includes('두 글자를 넣어'), `${label} 결과 없음: 세 글자를 친 손님에게 "두 글자를 넣어 보세요"라고 하면 안 된다 (got "${none.hint}")`);
     const ph = await page.locator('#custSearchInput').getAttribute('placeholder');
-    check(String(ph).includes('앞글자부터'), `${label} 검색창: placeholder가 접두 규칙을 알려 줘야 한다 (got "${ph}")`);
-    check(String(ph).includes('초성'), `${label} 검색창: placeholder에 초성 안내도 남아 있어야 한다 (got "${ph}")`);
+    check(ph === '이름을 입력하세요 (초성도 돼요)' || ph === '이름 또는 번호를 입력하세요', `${label} 검색창: placeholder는 번호를 쓰는 가게에서만 "번호"를 말한다 (got "${ph}")`);
+    check(!String(ph).includes('앞글자부터'), `${label} 검색창: placeholder에 예전 접두 문구가 남아 있으면 안 된다 (got "${ph}")`);
     check(none.sameNode && none.focused && none.blurs === 0, `${label} 결과 없음: 0건이어도 입력창 노드·포커스는 그대로여야 한다`);
 
     // ── (7) 결과 없음 문구의 이스케이프 — 손님이 친 글자는 절대 HTML로 해석되지 않는다 ──
