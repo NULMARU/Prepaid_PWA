@@ -8,9 +8,9 @@ const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',im
 let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
 const H='음식점명,소속,부서명,직원명,선금금액,입금자명\n';
 const R='육회바른연어 구의역점';
-const A=H+`${R},광진구청,위생과,김진표,72000,배유정\n${R},광진구청,위생과,배유정,27000,배유정\n`;
-const B=H+`${R},광진구청,위생과,김진표,70000,배유정\n${R},광진구청,위생과,배유정,25000,배유정\n`;
-const C=H+`${R},광진구청,위생과,홍길동,10000,배유정\n`;
+const A=H+`${R},광진구청,위생과,김가람,72000,배하늘\n${R},광진구청,위생과,배하늘,27000,배하늘\n`;
+const B=H+`${R},광진구청,위생과,김가람,70000,배하늘\n${R},광진구청,위생과,배하늘,25000,배하늘\n`;
+const C=H+`${R},광진구청,위생과,홍길동,10000,배하늘\n`;
 const BAD='엉뚱한,헤더\n1,2\n';
 const b=await chromium.launch();const p=await b.newPage();
 let dialogs=0;p.on('dialog',d=>{dialogs++;d.dismiss()});

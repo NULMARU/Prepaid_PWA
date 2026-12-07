@@ -245,6 +245,17 @@ async function passWelcome(page) {
   return false;
 }
 
+// 가게 찾기(처음 설정 1/3·설정의 창)에서 지역 칸을 비운 채 [가게 찾기]/[검색]을 누르면 서버로 곧장 가지 않고
+//   결과 자리에 "지역 칸에 구·군을 적어 주세요" 안내 + 글씨 버튼 [지역을 모르겠어요 — 이름만으로 찾기]가 뜬다.
+//   이름만으로 찾던 기존 시나리오는 그 글씨 버튼(예전 이름 검색 그대로)을 눌러 같은 검색을 잇는다 — 단언은 그대로 둔다.
+async function storeSearchNameOnly(page, kind = 'setup') {
+  const btn = kind === 'setup' ? '[data-a="setup-store-search"]' : '[data-a="relay-search-stores"]';
+  const old = `#dongBlock-${kind} .idx-block[data-state="need-region"] [data-a="idx-old"]`;
+  await page.locator(btn).click();
+  await page.waitForSelector(old, { timeout: 8000 });
+  await page.locator(old).click();
+}
+
 // beta.27: 설정 화면의 카드 아코디언. 자주 쓰는 카드(등록·직원 목록)만 펼쳐져 있고 나머지는 접혀 있으며,
 //   접힌 카드의 본문은 **DOM에 없다**. 그래서 기존 시나리오가 접힌 카드 안의 버튼을 누르려면
 //   먼저 그 카드를 펼쳐야 한다 — 단언을 무르게 고치지 않고 조작 단계를 하나 더 밟는다.
@@ -401,16 +412,22 @@ async function runSearchOnboarding(browser, url, cors) {
     await page.locator('[data-a="setup-manual-toggle"]').click();
     await page.waitForSelector('#setupStoreName');
     await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, '[시작하기] must lead straight into 1/3');
-    // 재실행(새로고침)에서는 다시 뜨지 않는다 — 인사는 두 번 하지 않는다(meta.welcomeSeen).
+    // (beta.64 — 현장 보고 2026-12) 이 컨텍스트는 **홈 화면 아이콘으로 열지 않은 안드로이드 크롬**이다. 설정을 마치기 전에는 다시 열 때마다
+    //   설치 안내가 먼저 선다(예전: welcomeSeen 뒤에는 곧장 1/3 — 사파리 탭에서 가게를 등록한 뒤에야 옮기기 안내를 만났다).
+    //   지나가면 이번 실행 동안은 1/3 그대로다. 설치된 앱·PC가 예전처럼 곧장 1/3인 것은 harness/install.e2e.mjs ⑥이 고정한다.
     await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.setup-welcome #installBox');
+    await assert(await count(page, '#setupStoreName') === 0 && (await page.locator('#installBox').innerText()).includes('먼저 홈 화면에 추가해 주세요'),
+      'on a not-installed phone the install guidance must come first again on a relaunch while setup is unfinished');
+    await page.locator('[data-a="setup-welcome-start"]').first().click();
     await page.waitForSelector('#setupStoreName');
-    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'the welcome screen must not come back on a relaunch (meta.welcomeSeen)');
+    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'passing the install guidance must lead straight into 1/3 for the rest of this run');
     await assert((await page.locator('.setup-step').innerText()).includes('1 / 3'), 'store search must be step 1 of a 3-step onboarding');
     await assert(await count(page, '#setupManualName') === 0, 'the manual entry form must stay behind the escape hatch (search first)');
     await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the "직접 입력할게요" escape hatch must be available before searching');
 
     await page.locator('#setupStoreName').fill('하네스김밥');
-    await page.locator('[data-a="setup-store-search"]').click();
+    await storeSearchNameOnly(page);
     await page.waitForSelector('[data-a="setup-store-pick"]');
     await assert(await count(page, '[data-a="setup-store-pick"]') === 2, 'both mocked search results should be listed');
     await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must stay visible even when the search DOES return results');
@@ -1261,7 +1278,7 @@ async function runBeta52(browser, url, cors) {
     await page.goto(url, { waitUntil: 'load' });
     await passWelcome(page);
     await page.locator('#setupStoreName').fill('베타52');
-    await page.locator('[data-a="setup-store-search"]').click();
+    await storeSearchNameOnly(page);
     await page.locator('[data-a="setup-store-pick"]').first().click();
     await page.waitForSelector('[data-a="setup-next"]');
     await page.locator('[data-a="setup-next"]').click();
@@ -6309,7 +6326,7 @@ async function main() {
     // S1 회귀 방지: 직접 입력으로 빠져나갈 길은 검색 전에도, 결과가 0건일 때도 항상 보여야 한다(막다른 길 금지).
     await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must be available before searching (no dead end)');
     await page.locator('#setupStoreName').fill('Harness Shop');
-    await page.locator('[data-a="setup-store-search"]').click();
+    await storeSearchNameOnly(page);
     await page.waitForSelector('.empty');
     await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must stay visible when a search returns nothing');
     const emptyHelp = await page.locator('.setup').innerText();
@@ -7238,7 +7255,7 @@ async function main() {
       await page.locator(`${autoCardScope} [data-a="relay-find-store"]`).click();
       await page.waitForSelector('#storeName');
       await page.locator('#storeName').fill('하네스김밥');
-      await page.locator('[data-a="relay-search-stores"]').click();
+      await storeSearchNameOnly(page, 'modal');
       await page.waitForSelector('[data-a="relay-pick-store"]');
       await page.waitForSelector('.badge-soft', { timeout: 8000 });
       const rows = await page.evaluate(() => [...document.querySelectorAll('[data-a="relay-pick-store"]')].map(b => {
@@ -7252,7 +7269,7 @@ async function main() {
       ]), `only the already-registered, non-diagnostic row may carry the badge (got ${JSON.stringify(rows)})`);
       // 조회가 실패하면(오프라인·서버 오류) 조용히 배지 없음 — 검색 자체는 그대로 된다(가용성 우선).
       registeredFail = true;
-      await page.locator('[data-a="relay-search-stores"]').click();
+      await storeSearchNameOnly(page, 'modal');
       await page.waitForSelector('[data-a="relay-pick-store"]');
       await page.waitForTimeout(600);
       await assert(await count(page, '.badge-soft') === 0, 'a failed /api/registered lookup must simply leave the badges off');
@@ -7260,7 +7277,7 @@ async function main() {
       registeredFail = false;
       // 배지가 붙은 가게를 고르면 **되돌릴 수 있는 확인창**이 뜬다(alert가 아니다 — 잘못 골랐을 때 빠져나갈 길).
       registeredIdsBody = ['rid-mine-1'];
-      await page.locator('[data-a="relay-search-stores"]').click();
+      await storeSearchNameOnly(page, 'modal');
       await page.waitForSelector('.badge-soft', { timeout: 8000 });
       const takenPickRe = /그래도 이 가게로 계속할까요\?/;
       {
@@ -7326,7 +7343,7 @@ async function main() {
       await page.locator('[data-a="go-register-store"]').click();
       await page.waitForSelector('#storeName');
       await page.locator('#storeName').fill('하네스김밥');
-      await page.locator('[data-a="relay-search-stores"]').click();
+      await storeSearchNameOnly(page, 'modal');
       await page.waitForSelector('[data-a="relay-pick-store"]');
       await page.locator('[data-a="relay-pick-store"]').nth(1).click();
       await page.waitForFunction(() => !document.querySelector('.busy'), null, { timeout: 8000 });
@@ -7527,7 +7544,7 @@ async function main() {
       await page.locator(`${autoCardScope} [data-a="relay-find-store"]`).click();
       await page.waitForSelector('#storeName');
       await page.locator('#storeName').fill('하네스김밥');
-      await page.locator('[data-a="relay-search-stores"]').click();
+      await storeSearchNameOnly(page, 'modal');
       await page.waitForSelector('[data-a="relay-pick-store"]');
       await page.waitForSelector('.badge-soft.mine', { timeout: 8000 });
       const rows = await page.evaluate(() => [...document.querySelectorAll('[data-a="relay-pick-store"]')].map(b => {
@@ -7772,10 +7789,13 @@ async function main() {
         `결제구분=${c.pm} must point at that record only (got ${JSON.stringify(rv.message)})`);
       await assert((await readDb(page)).transactions.length === txBefore, 'cancelling the 결제구분 review must leave the ledger untouched');
     }
-    // 카드결제면 입금자명이 비어 있는 것이 정상 — 그 사실을 폴백 문구로 알려야 한다.
+    // (beta.64) 담당자 양식에서 입금자명 칸을 뺐다 — 입금자명이 없는 명단에는 그 줄을 아예 보이지 않는다("명단에 없음" 안내를 매번 띄우지 않는다).
+    //   적어 보낸 명단은 지금처럼 보인다(위 직접 전달 검사: '결제자·입금자명: 김서무').
     const cardReview = dialogs.filter(d => d.type === 'confirm' && d.message.includes('결제 방식: 카드결제')).pop();
-    await assert(cardReview.message.includes('결제자·입금자명: (명단에 없음 — 카드결제면 비어 있을 수 있어요)'),
-      `an empty payer must be explained as normal for card payments (got ${JSON.stringify(cardReview.message)})`);
+    await assert(!cardReview.message.includes('결제자·입금자명') && !cardReview.message.includes('명단에 없음'),
+      `a roster without a payer must not show the payer line at all (got ${JSON.stringify(cardReview.message)})`);
+    await assert(/^받으실 금액 .*\n기관·부서: /.test(cardReview.message) && cardReview.message.includes('실제로 받으셨는지 확인하셨으면 [확인]'),
+      `the review must still open with 받으실 금액·기관/부서 and end with the payment check line (got ${JSON.stringify(cardReview.message)})`);
     confirmAnswer = true;
 
     // 레거시(합성 dept, org 없음) 직원을 심어 표시 결과가 신규 저장 방식과 동일함을 확인한다.
@@ -8465,6 +8485,11 @@ async function main() {
     const resetConfirms = resetDialogs.filter(d => d.type === 'confirm');
     await assert(resetConfirms.length === 2, `reset from lock screen should use exactly two confirm() dialogs, got ${resetConfirms.length}`);
     await assert(!resetDialogs.some(d => d.type === 'prompt'), 'reset from lock screen must not require a typed-text prompt');
+    // (beta.64) 이 컨텍스트는 홈 화면 아이콘으로 열지 않은 안드로이드 크롬이다 — 초기화 뒤 빈 장부에서는 설치 안내가 먼저 서고(장부가 비어 옮기기 가장 쉬운 때),
+    //   지나가면 예전처럼 1/3이다. 인사·설치 안내 말고 다른 화면(홈·잠금)으로 가지 않는다. 설치된 앱·PC는 곧장 1/3(install.e2e ⑥).
+    await assert(await count(page, '.setup-welcome #installBox') === 1 && await count(page, '#setupStoreName') === 0, 'after lock-screen reset a not-installed phone must show the install guidance first');
+    await page.locator('[data-a="setup-welcome-start"]').first().click();
+    await page.waitForSelector('#setupStoreName');
     await assert(await count(page, '#setupStoreName') === 1, 'app should return to setup (1/3 store search) after lock-screen reset');
     const wiped = await readDb(page);
     await assert(wiped.employees.length === 0 && wiped.transactions.length === 0, 'lock-screen reset should wipe local data');

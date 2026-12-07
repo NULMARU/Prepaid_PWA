@@ -254,6 +254,14 @@ const readDb = page => page.evaluate(() => new Promise((resolve, reject) => {
   };
 }));
 const putMeta = (page, kv) => page.evaluate(kv2 => new Promise((res, rej) => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const t = r.result.transaction('meta', 'readwrite'); Object.entries(kv2).forEach(([k, v]) => t.objectStore('meta').put({ key: k, value: v })); t.oncomplete = () => res(true); t.onerror = () => rej(t.error); }; }), kv);
+// 지역 칸을 비운 채 [가게 찾기]/[검색]을 누르면 서버로 곧장 가지 않고 "지역 칸에 구·군을 적어 주세요" 안내 + 글씨 버튼이 뜬다.
+//   이 하니스의 가게 찾기는 이름만으로 찾으므로, 그 글씨 버튼(예전 이름 검색 그대로)을 눌러 같은 검색을 잇는다.
+async function searchNameOnly(page, kind = 'setup') {
+  const old = `#dongBlock-${kind} .idx-block[data-state="need-region"] [data-a="idx-old"]`;
+  await page.click(kind === 'setup' ? '[data-a="setup-store-search"]' : '[data-a="relay-search-stores"]');
+  await page.waitForSelector(old, { timeout: 8000 });
+  await page.click(old);
+}
 const pick = async (page, v) => { await page.locator(`.choice-modal [data-a="choice-pick"][data-val="${v}"]`).click(); await sleep(250); };
 const choiceTitle = async page => (await page.locator('#choiceTitle').innerText().catch(() => '')).trim();
 const homeTxt = async page => (await page.locator('.app').innerText().catch(() => '')).replace(/\s+/g, ' ');
@@ -279,7 +287,7 @@ async function setupWithSearch(d) {
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
   await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
-  await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]');
+  await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); await sleep(600);
   await page.locator('[data-a="setup-store-pick"]').first().click();
   await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
@@ -413,7 +421,7 @@ await scenario('A', async () => {
   };
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
-  await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]');
+  await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 });
   const nameNode = await page.evaluateHandle(() => document.getElementById('setupStoreName'));
   ok((await page.locator('.setup-restore-callout').count()) === 0, '등록 여부 답이 오기 전에는 경고 카드가 없다');
@@ -438,7 +446,7 @@ await scenario('A', async () => {
     '등록 안 된 가게를 고른 확인 화면: 진한 [다음], 경고 카드·되찾기 없음(예전 그대로)');
   await page.click('[data-a="setup-store-again"]');
   await page.waitForSelector('#setupStoreName');
-  if (!(await page.locator('[data-a="setup-store-pick"]').count())) { await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]'); await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); }
+  if (!(await page.locator('[data-a="setup-store-pick"]').count())) { await page.fill('#setupStoreName', SHOP); await searchNameOnly(page); await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); }
   await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).catch(() => {});
   const dBefore = d.dialogs.length;
   await page.locator('[data-a="setup-store-pick"]').first().click();
@@ -538,7 +546,7 @@ await scenario('B', async () => {
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
   await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
-  await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]');
+  await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 });
   const callout = await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).then(() => true, () => false);
   if (!callout) await page.waitForSelector('#setupRestoreSlot [data-a="welcome-restore"]', { timeout: 5000 }).catch(() => {});
@@ -820,7 +828,7 @@ await scenario('H', async () => {
   regFail = false;
   await goSettings(page); await openCard(page, 'enroll-auto');
   await page.click('[data-a="relay-find-store"]'); await page.waitForSelector('#storeName');
-  await page.fill('#storeName', SHOP); await page.click('[data-a="relay-search-stores"]');
+  await page.fill('#storeName', SHOP); await searchNameOnly(page, 'modal');
   await page.waitForSelector(`[data-a="relay-pick-store"][data-id="${RID_FREE}"]`);
   rH.st.registerHook = b => (String(b.restaurant_id) === RID_FREE ? { delay: 2500, status: 503, body: { error: 'register_failed' } } : null);
   const i0 = rH.st.log.length;
@@ -873,7 +881,7 @@ await scenario('K', async () => {
   const { page } = d;
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
-  await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]');
+  await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]'); await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).catch(() => {});
   await page.locator('[data-a="setup-store-pick"]').first().click();
   await page.waitForSelector('.setup-selected');
@@ -891,7 +899,7 @@ await scenario('L', async () => {
   const { page } = d;
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
-  await page.fill('#setupStoreName', SHOP); await page.click('[data-a="setup-store-search"]');
+  await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]'); await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).catch(() => {});
   await page.locator('[data-a="setup-store-pick"]').first().click();
   await page.waitForSelector('.setup-selected'); await sleep(500);

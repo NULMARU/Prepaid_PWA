@@ -435,6 +435,101 @@ for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w
   await ctx.close();
 }
 
+// ── ⑥ 설치 먼저 — 설정을 마치기 전에는 열 때마다 (현장 보고 2026-12, 아이폰 사파리) ─────────────────────────
+// 예전: 설치 안내는 환영 화면(meta.welcomeSeen 전)에 한 번뿐 — 한 번 지나갔거나 전체 초기화(welcomeSeen:true)를 한 브라우저는 곧장 가게 찾기였다.
+//   사장님이 사파리 탭에서 가게를 등록하고 명단까지 받은 뒤에야 "백업 파일로 옮기세요" 배너를 만났다.
+// 계약: 설정 전 + 홈 화면 아이콘으로 열지 않은 폰·태블릿이면 **열 때마다** 설치 안내가 먼저. 지나가기는 이번 실행 동안만. 설치된 앱·PC는 예전 그대로.
+async function seedMeta(page, meta) {
+  await page.evaluate(meta => new Promise((res, rej) => {
+    const r = indexedDB.open('prepaid-ledger-db');
+    r.onsuccess = () => { const tx = r.result.transaction(['meta'], 'readwrite'); const ms = tx.objectStore('meta');
+      Object.entries(meta).forEach(([key, value]) => ms.put({ key, value }));
+      tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error); };
+    r.onerror = () => rej(r.error);
+  }), meta);
+}
+const firstScreen = page => page.waitForSelector('.setup-welcome, #setupStoreName', { timeout: 8000 }).then(() => page.evaluate(() => document.querySelector('.setup-welcome') ? 'welcome' : 'step1'));
+for (const [tag, opt, title, skipSel] of [
+  ['아이폰 사파리', { ua: UA.iphoneSafari }, '먼저 홈 화면에 추가해 주세요', '.install-skip [data-a="setup-welcome-start"]'],
+  ['아이패드 사파리(가로)', { ua: UA.ipadMac, mtp: 5, w: 1180, h: 820 }, '먼저 홈 화면에 추가해 주세요', '.install-skip [data-a="setup-welcome-start"]'],
+  ['아이폰 크롬', { ua: UA.iphoneChrome }, '먼저 홈 화면에 추가해 주세요', '.install-skip [data-a="setup-welcome-start"]'],
+  ['안드로이드 크롬', { ua: UA.androidChrome }, '먼저 홈 화면에 추가해 주세요', '#welcomeInstall [data-a="setup-welcome-start"]'],
+  ['삼성 인터넷', { ua: UA.samsung }, '크롬으로 열어서 설치하는 것을 권해요', '.install-skip [data-a="setup-welcome-start"]'],
+  ['카카오톡(아이폰)', { ua: UA.kakaoIos }, '사파리로 열어 주세요', '.install-skip [data-a="setup-welcome-start"]']
+]) {
+  const { ctx, page, problems, dialogs } = await makeCtx(opt);
+  try {
+  // (가) 예전에 환영 화면을 지나간 브라우저(또는 전체 초기화 뒤) — 설정은 아직
+  await page.goto(base); await page.waitForSelector('#app');
+  await seedMeta(page, { welcomeSeen: true }); await page.reload();
+  let scr = await firstScreen(page);
+  let t = await welcomeText(page);
+  ok(scr === 'welcome' && (await page.locator('#installBox').count()) === 1 && t.includes(title), `⑥ ${tag}: 환영 화면을 이미 지나간 브라우저도 설정 전이면 설치 안내가 먼저 (got ${scr} / ${t.slice(0, 120)})`);
+  ok((await page.locator('#setupStoreName').count()) === 0, `⑥ ${tag}: 가게 찾기(1/3)는 아직 화면에 없다`);
+  await fits(page, `⑥ ${tag} 다시 연 화면 ${opt.w || 360}×${opt.h || 640}`);
+  // (나) 지나가면 1/3 — 그 뒤 다시 그려져도 설치 안내로 튕기지 않는다(입력 보존)
+  await page.locator(skipSel).first().click();
+  await page.waitForSelector('#setupStoreName', { timeout: 5000 }).catch(() => {});
+  ok((await page.locator('#setupStoreName').count()) === 1 && (await page.locator('.setup-welcome').count()) === 0, `⑥ ${tag}: 지나가면 가게 찾기(1/3)`);
+  await page.click('#setupStoreName'); await page.keyboard.type('시험식당');
+  await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+  await page.waitForTimeout(250);
+  ok((await page.locator('#setupStoreName').count()) === 1 && (await page.locator('.setup-welcome').count()) === 0 && (await page.inputValue('#setupStoreName')) === '시험식당', `⑥ ${tag}: 화면이 다시 그려져도 1/3 그대로·입력 유지 (이번 실행 동안 지나감)`);
+  // (다) 설정을 마치지 않고 닫았다 다시 열면 — 또 설치 안내가 먼저
+  await page.reload();
+  scr = await firstScreen(page);
+  ok(scr === 'welcome' && (await page.locator('#installBox').count()) === 1, `⑥ ${tag}: 설정을 마치지 않고 다시 열면 또 설치 안내가 먼저 (got ${scr})`);
+  ok(await page.evaluate(() => new Promise(res => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const q = r.result.transaction(['meta'], 'readonly').objectStore('meta').getAllKeys(); q.onsuccess = () => res(!q.result.some(k => /installGate/i.test(String(k)))); q.onerror = () => res(false); }; r.onerror = () => res(false); })), `⑥ ${tag}: 지나간 기록을 기기에 남기지 않는다(새 저장 값 없음)`);
+  ok(problems.length === 0 && dialogs.length === 0, `⑥ ${tag}: 콘솔 오류·기본 팝업 0 (${problems.concat(dialogs).join(' | ')})`);
+  } catch (e) { ok(false, `⑥ ${tag}: 시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
+  await ctx.close();
+}
+// 설치된 앱·PC: 환영 화면을 지나간 뒤에는 예전처럼 곧장 1/3 (화면 변화 0)
+for (const [tag, opt] of [['설치된 앱(아이폰 홈 화면)', { ua: UA.iphoneSafari, navStandalone: true }], ['설치된 앱(안드로이드)', { ua: UA.androidChrome, standalone: true }], ['설치된 앱(태블릿 가로)', { ua: UA.androidChrome, standalone: true, w: 1280, h: 800 }], ['PC', { w: 1280, h: 900 }]]) {
+  const { ctx, page, problems, dialogs } = await makeCtx(opt);
+  try {
+  await page.goto(base); await page.waitForSelector('#app');
+  await seedMeta(page, { welcomeSeen: true }); await page.reload();
+  const scr = await firstScreen(page);
+  ok(scr === 'step1' && (await page.locator('.setup-welcome, #installBox').count()) === 0, `⑥ ${tag}: 환영 화면을 지나간 뒤에는 예전처럼 곧장 1/3 (got ${scr})`);
+  ok(problems.length === 0 && dialogs.length === 0, `⑥ ${tag}: 콘솔 오류·기본 팝업 0 (${problems.concat(dialogs).join(' | ')})`);
+  } catch (e) { ok(false, `⑥ ${tag}: 시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
+  await ctx.close();
+}
+// 설정을 마친 기기는 설치 안내 화면이 아니라 홈(배너) — ④가 맡는다. 여기서는 "설정 화면으로 되돌아가지 않는다"만 본다.
+{
+  const tag = '아이폰 사파리(설정 마침)';
+  const { ctx, page, problems, dialogs } = await makeCtx({ ua: UA.iphoneSafari, w: 390, h: 844 });
+  try {
+  await page.goto(base); await page.waitForSelector('#app');
+  await seedLedger(page); await page.reload(); await unlock(page);
+  ok((await page.locator('.setup-welcome, #setupStoreName').count()) === 0 && (await page.locator('#installBanner').count()) === 1, `⑥ ${tag}: 설치 안내 화면이 아니라 홈 + 배너`);
+  ok(problems.length === 0 && dialogs.length === 0, `⑥ ${tag}: 콘솔 오류·기본 팝업 0 (${problems.concat(dialogs).join(' | ')})`);
+  } catch (e) { ok(false, `⑥ ${tag}: 시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
+  await ctx.close();
+}
+// 전체 초기화 직후(같은 실행 안) — 설치 안 된 폰은 설치 안내부터, 설치된 앱은 예전처럼 곧장 1/3
+for (const [tag, opt, want] of [['아이폰 사파리', { ua: UA.iphoneSafari, w: 390, h: 844 }, 'welcome'], ['설치된 앱(아이폰 홈 화면)', { ua: UA.iphoneSafari, navStandalone: true, w: 390, h: 844 }, 'step1']]) {
+  const { ctx, page, problems } = await makeCtx(opt);
+  try {
+  await page.goto(base); await page.waitForSelector('#app');
+  // 처음 연 화면을 지나가 둔다(이번 실행에서 이미 '지나감' 상태) → 장부를 심고 → 같은 실행에서 전체 초기화
+  await page.locator('[data-a="setup-welcome-start"]').first().click(); await page.waitForSelector('#setupStoreName');
+  await seedLedger(page, { storeRegisterPending: false }); await page.reload(); await unlock(page);
+  page.removeAllListeners('dialog'); page.on('dialog', d => d.accept().catch(() => {}));
+  await page.locator('[data-a="screen"][data-screen="settings"]').click();
+  const det = page.locator('details', { hasText: '위험 작업' }).first();
+  if (!(await det.evaluate(e => e.open))) await det.locator('summary').click();
+  await page.locator('[data-a="full-reset"]').click();
+  const scr = await firstScreen(page);
+  ok(scr === want && (await page.locator('#installBox').count()) === (want === 'welcome' ? 1 : 0), `⑥ ${tag}: 전체 초기화 직후 ${want === 'welcome' ? '설치 안내가 먼저' : '예전처럼 곧장 1/3'} (got ${scr})`);
+  const left = await page.evaluate(() => new Promise(res => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const q = r.result.transaction(['employees'], 'readonly').objectStore('employees').count(); q.onsuccess = () => res(q.result); q.onerror = () => res(-1); }; r.onerror = () => res(-1); }));
+  ok(left === 0, `⑥ ${tag}: 초기화는 예전대로 장부를 비웠다 (직원 ${left})`);
+  ok(problems.length === 0, `⑥ ${tag}: 콘솔 오류 0 (${problems.join(' | ')})`);
+  } catch (e) { ok(false, `⑥ ${tag}: 시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
+  await ctx.close();
+}
+
 await browser.close(); srv.close();
 console.log(`\n${fail ? '❌' : '✅'} 설치 안내 하니스: ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

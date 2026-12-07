@@ -3,7 +3,12 @@
 import { chromium } from 'playwright';
 import fs from 'fs';
 import crypto from 'crypto';
-const SPKI=crypto.generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({type:'spki',format:'der'}).toString('base64');
+const KP=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+const SPKI=KP.publicKey.export({type:'spki',format:'der'}).toString('base64');
+// 담당자 웹이 실제로 보낸 암호문을 음식점처럼 연다(RSA-OAEP-SHA256으로 AES 열쇠 → AES-256-GCM, 끝 16바이트가 태그).
+function openBlob(c){const key=crypto.privateDecrypt({key:KP.privateKey,padding:crypto.constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},Buffer.from(c.encKey,'base64'));
+  const ct=Buffer.from(c.ct,'base64'),d=crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(c.iv,'base64'));d.setAuthTag(ct.subarray(ct.length-16));
+  return JSON.parse(Buffer.concat([d.update(ct.subarray(0,ct.length-16)),d.final()]).toString('utf8'))}
 const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',import.meta.url),'utf8')
   .replace("const S={","const S=window.__S={")
   .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);function validateAndRenderCsv(){");
@@ -31,14 +36,14 @@ const st=()=>p.evaluate(()=>{const S=window.__S;return{fmt:S.csvFormat,valid:S.v
 // 1 1식 단가 칸: 처음 값 9,000
 ok(await p.$eval('#unitPrice',e=>e.value)==='9,000','1 단가 기본값');
 // 2 급량개수만 적으면 개수 × 단가, 금액만 적은 줄은 그대로, '10식'·'5개'도 허용, 표에 계산식
-await up('a.csv',H+`${R1},광진구청,보건의료과,김진표,10,,보건의료과,제로페이\n${R1},광진구청,보건의료과,배유정,5개,,,\n${R2},광진구청,보건의료과,홍길동,,27000,,카드\n${R2},광진구청,보건의료과,이몽룡,3식,27000,,\n`);
+await up('a.csv',H+`${R1},광진구청,보건의료과,김가람,10,,보건의료과,제로페이\n${R1},광진구청,보건의료과,배하늘,5개,,,\n${R2},광진구청,보건의료과,홍길동,,27000,,카드\n${R2},광진구청,보건의료과,이몽룡,3식,27000,,\n`);
 let s=await st();
 ok(s.fmt==='meal'&&s.valid,'2 급량 양식 인식 '+JSON.stringify(s));
-ok(s.rows.join('/')==='김진표|90000|/배유정|45000|/홍길동|27000|/이몽룡|27000|','2 계산 '+JSON.stringify(s.rows));
+ok(s.rows.join('/')==='김가람|90000|/배하늘|45000|/홍길동|27000|/이몽룡|27000|','2 계산 '+JSON.stringify(s.rows));
 ok(/10식 × 9,000/.test(s.text),'2 계산식 표시');
 // 3 단가를 바꾸면 이미 올린 명단도 다시 계산 — 금액과 개수를 함께 적은 줄이 안 맞으면 막는다
 await p.fill('#unitPrice','8000');await p.waitForTimeout(100);s=await st();
-ok(s.rows[0]==='김진표|80000|'&&/급량개수 × 1식 단가와 달라요/.test(s.rows[3])&&!s.valid,'3 단가 변경·불일치 '+JSON.stringify(s.rows));
+ok(s.rows[0]==='김가람|80000|'&&/급량개수 × 1식 단가와 달라요/.test(s.rows[3])&&!s.valid,'3 단가 변경·불일치 '+JSON.stringify(s.rows));
 ok(await p.evaluate(()=>localStorage.getItem('agency-unit-price'))==='8000','3 단가 기억');
 // 4 단가를 비우면 급량개수 줄은 진행 불가(금액만 적은 줄은 그대로)
 await p.fill('#unitPrice','');await p.waitForTimeout(100);s=await st();
@@ -46,11 +51,11 @@ ok(/1식 단가/.test(s.rows[0])&&s.rows[2]==='홍길동|27000|'&&!s.valid,'4 �
 // 5 잘못된 급량개수·둘 다 빈 줄
 await p.fill('#unitPrice','9000');
 await p.click('#csvResult button[data-csv="clear"]');
-await up('b.csv',H+`${R1},광진구청,보건의료과,김진표,열개,,,\n${R1},광진구청,보건의료과,배유정,,,보건의료과,\n`);s=await st();
+await up('b.csv',H+`${R1},광진구청,보건의료과,김가람,열개,,,\n${R1},광진구청,보건의료과,배하늘,,,보건의료과,\n`);s=await st();
 ok(/급량개수는 숫자만/.test(s.rows[0])&&/급량개수 또는 선금금액/.test(s.rows[1]),'5 오류 문구 '+JSON.stringify(s.rows));
 // 6 정상 명단으로 바로 보내기 → 완료 창 + 버튼 잠금
 await p.click('#csvResult button[data-csv="clear"]');
-await up('c.csv',H+`${R1},광진구청,보건의료과,김진표,10,,보건의료과,제로페이\n${R2},광진구청,보건의료과,홍길동,3,,,\n`);
+await up('c.csv',H+`${R1},광진구청,보건의료과,김가람,10,,보건의료과,제로페이\n${R2},광진구청,보건의료과,홍길동,3,,,\n`);
 await p.click('.mode-card[data-mode="relay"]');
 const send=async()=>{await p.click('#submitBtn');await p.check('#agree');await p.click('#okC');await p.waitForSelector('#sentTitle',{timeout:20000}).catch(async e=>{console.log('DBG',await p.$eval('#log',x=>x.textContent),await p.$eval('#sendResult',x=>x.innerText),submits);throw e})};
 await send();
@@ -77,7 +82,7 @@ await send();await p.click('#sentOk');
 ok(submits===4&&(await btn()).d,'8 재전송 후 다시 잠김 '+submits);
 // 9 명단을 바꾸면(새 파일) 잠금이 저절로 풀린다
 await p.evaluate(()=>window.__sv(3));
-await p.setInputFiles('#csv',{name:'d.csv',mimeType:'text/csv',buffer:Buffer.from('﻿'+H+`${R1},광진구청,보건의료과,김진표,11,,,\n${R2},광진구청,보건의료과,홍길동,3,,,\n`)});
+await p.setInputFiles('#csv',{name:'d.csv',mimeType:'text/csv',buffer:Buffer.from('﻿'+H+`${R1},광진구청,보건의료과,김가람,11,,,\n${R2},광진구청,보건의료과,홍길동,3,,,\n`)});
 await p.waitForTimeout(200);await p.click('#csvResult button[data-csv="replace"]');await p.waitForTimeout(100);
 await p.click('.mode-card[data-mode="relay"]');
 bt=await btn();
@@ -99,7 +104,7 @@ async function mkPage(m){
     if(/\/api\/agency\/verify-otp$/.test(u))return r.fulfill({contentType:'application/json',body:JSON.stringify({token:'T2'})});
     if(/\/api\/submit$/.test(u)){
       const body=JSON.parse(r.request().postData()),tok=r.request().headers()['x-agency-token']||'';
-      const rec={rid:body.summary.restaurant_id,sid:body.summary.submission_id,ym:body.summary.year_month,tok};m.subs.push(rec);
+      const rec={rid:body.summary.restaurant_id,sid:body.summary.submission_id,ym:body.summary.year_month,tok,bh:body.summary.batch_hash,blob:body.blob&&body.blob.ciphertext};m.subs.push(rec);
       if(m.hold)await m.hold;
       const res=m.submit?m.submit(rec,m.subs.length):null;
       return r.fulfill({status:(res&&res.status)||200,contentType:'application/json',body:JSON.stringify((res&&res.json)||{summary_id:'s'+m.subs.length})});
@@ -315,9 +320,33 @@ const safe=async(f,label)=>{try{return await f()}catch(e){console.log('  ('+labe
   ok(/소속기관, 부서, 직원 이름, 선금 금액/.test(t)&&/결제구분/.test(t)&&!/입금자명/.test(t)&&/전화번호는 보내지 않아요/.test(t),'W9-1 제공 항목 = 실제 실려 가는 항목 '+t.slice(0,300));
   ok(/음식점의 선입금 장부 기록으로 보관/.test(t)&&/잔액 확인·정산 증빙/.test(t)&&!/정산 종료 시까지/.test(t),'W9-2 보관 = 음식점 장부 기록(정산 종료 시까지 아님)');
   ok(/서버는 내용을 볼 수 없고/.test(t),'W9-3 바로 보내기의 전달 방식');
-  await upq(q,H+`${NAMES.r1},광진구청,보건의료과,김진표,,9000,보건의료과,\n${NAMES.r2},광진구청,보건의료과,배유정,,9000,,\n`); // 입금자명 있음·결제구분 없음
+  await upq(q,H+`${NAMES.r1},광진구청,보건의료과,김가람,,9000,보건의료과,\n${NAMES.r2},광진구청,보건의료과,배하늘,,9000,,\n`); // 입금자명 있음·결제구분 없음
   t=await consentText('direct');
   ok(/결제자·입금자명/.test(t)&&!/결제구분/.test(t)&&/서버를 거치지 않아요/.test(t),'W9-4 입금자명 있는 명단·직접 전달 '+t.slice(0,300));
+  await q.context().close();
+}
+// ── 2026-12: 양식 6열(입금자명·결제구분 없음) — 실제 암호문을 풀어 실려 간 항목을 본다. 예전 8열 파일의 값은 예전처럼 실려 간다 ──
+//   W12-1~3은 수정 전 코드에서 실패한다(6열 첫 줄을 받지 않음). W12-4는 예전 양식 회귀 확인.
+{
+  const m={};const q=await mkPage(m);await setup(q,['r1','r2'],false);
+  const H6N='음식점명,소속기관,부서명,직원명,급량개수,선금금액\n';
+  const canonHash=items=>crypto.createHash('sha256').update(items.map(i=>i.name+'|'+i.dept+'|'+i.amount).sort().join('\n')).digest('hex');
+  const sendRead=async()=>{const n0=m.subs.length;let t='';
+    await safe(async()=>{await q.click('.mode-card[data-mode="relay"]',{timeout:3000});await q.click('#submitBtn',{timeout:3000});t=await q.$eval('#consentBody',e=>e.innerText);
+      await q.check('#agree');await q.click('#okC');await settle(q);await q.waitForTimeout(200)},'6열 보내기');
+    return{t,subs:m.subs.slice(n0).map(x=>({rid:x.rid,bh:x.bh,doc:x.blob?openBlob(x.blob):null}))}};
+  await upq(q,H6N+`${NAMES.r1},광진구청,보건의료과,김가람,10,\n${NAMES.r1},광진구청,보건의료과,,,\n${NAMES.r2},광진구청,보건의료과,배하늘,,27000\n`);
+  let r=await sendRead();
+  const all=r.subs.flatMap(x=>(x.doc&&x.doc.items)||[]);
+  ok(r.subs.length===2&&r.subs.every(x=>x.doc&&x.doc.v===1)&&all.map(i=>i.name+':'+i.amount).sort().join()==='김가람:90000,배하늘:27000','W12-1 6열 명단 전송 — 급량개수 × 단가로 실려 감 '+JSON.stringify(r.subs));
+  ok(all.length===2&&all.every(i=>i.payer===''&&!('payMethod' in i)&&i.org==='광진구청'&&i.dept==='보건의료과'),'W12-2 6열 명단 항목에 입금자명은 빈 값·결제구분 없음 '+JSON.stringify(all));
+  ok(r.subs.length===2&&r.subs.every(x=>x.doc&&x.bh===canonHash(x.doc.items))&&/소속기관, 부서, 직원 이름, 선금 금액/.test(r.t)&&!/입금자명|결제구분/.test(r.t),'W12-3 확인값 산식 그대로·동의창에 입금자명·결제구분 없음 '+r.t.slice(0,200));
+  await closeModal(q);
+  // 금액이 같으면 '같은 명단'이라 보내기 완료 잠금이 걸린다 — 금액을 바꾼 다른 명단으로 보낸다.
+  await upq(q,H+`${NAMES.r1},광진구청,보건의료과,김가람,11,,보건의료과,제로페이\n${NAMES.r2},광진구청,보건의료과,배하늘,,18000,,카드\n`);
+  r=await sendRead();
+  const it=n=>r.subs.flatMap(x=>(x.doc&&x.doc.items)||[]).find(i=>i.name===n)||{};
+  ok(r.subs.length===2&&it('김가람').payer==='보건의료과'&&it('김가람').payMethod==='제로페이'&&it('김가람').amount===99000&&it('배하늘').payer===''&&it('배하늘').payMethod==='카드'&&/결제자·입금자명/.test(r.t)&&/결제구분/.test(r.t),'W12-4 예전 8열 파일의 입금자명·결제구분은 그대로 실려 감 '+JSON.stringify(r.subs.map(x=>x.doc)));
   await q.context().close();
 }
 ok(dialogs===0,'전 과정 기본 팝업 0회');

@@ -35,6 +35,20 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('✅ ' + m); } else { fail++; console.log('❌ ' + m); } };
 const cors = { 'Access-Control-Allow-Origin': '*' };
 
+// 지역 칸을 비운 채 [가게 찾기]/[검색]을 누르면 서버(공공데이터, 느림)로 곧장 가지 않고, 결과 자리에
+//   "지역 칸에 구·군을 적어 주세요" 안내 + 글씨 버튼 [지역을 모르겠어요 — 이름만으로 찾기]가 뜬다(시나리오 R).
+//   이름만으로 서버 검색을 하던 예전 시나리오는 그 글씨 버튼(예전 길 그대로)을 눌러 같은 검색을 잇는다.
+const NEED_REGION_MSG = '지역 칸에 구·군을 적어 주세요 (예: 광진구 구의동). 적으면 바로 찾아요.';
+const NEED_REGION_BTN = '지역을 모르겠어요 — 이름만으로 찾기 (느릴 수 있어요)';
+const STORE_HELP_LINE = '지역 칸에 구·군을 적으면 바로 찾아요. 동 이름까지 적으면 우리 동네 가게가 앞에 나와요.';
+const searchBtnOf = kind => (kind === 'setup' ? '[data-a="setup-store-search"]' : '[data-a="relay-search-stores"]');
+const needRegionSel = kind => `#dongBlock-${kind} .idx-block[data-state="need-region"]`;
+async function searchNameOnly(page, kind = 'setup') {
+  await page.click(searchBtnOf(kind));
+  await page.waitForSelector(needRegionSel(kind) + ' [data-a="idx-old"]', { timeout: 8000 });
+  await page.click(needRegionSel(kind) + ' [data-a="idx-old"]');
+}
+
 async function newPage(ctx, calls, respond, opts = {}) {
   // 안전망: 목이 없는 중계 API 호출은 전부 500으로 끊는다(라이브 서버에 닿지 않게). 나중에 건 라우트가 이기므로 맨 먼저 건다.
   await ctx.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"harness: no mock"}' }));
@@ -101,7 +115,7 @@ const browser = await chromium.launch();
 
   // 이름만 검색(한글 장애 재현: 0건) → 지역(구·군+동) 안내가 뜬다(지역이 기본, 우편번호는 보조)
   await page.fill('#setupStoreName', '도쿄오므라이스');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);   // 지역 빈 칸 → 안내 → [이름만으로 찾기](예전 길)
   await page.waitForSelector('.empty', { timeout: 8000 });
   ok(await page.locator('[data-a="dong-scan"]').count() === 0, '지역 칸이 비면 동 검색이 시작되지 않는다');
   ok((await page.textContent('.setup')).includes('지역 칸에 "광진구 구의동"처럼 구·군과 동을 적고 다시 검색해 주세요'), '지역이 비었으면 "입력이 필요하다"는 안내가 뜬다');
@@ -109,7 +123,7 @@ const browser = await chromium.launch();
   // 지역에 구만 적으면(동 없음) — "동까지 붙여 달라"고 입력 내용을 짚어 안내한다
   await page.fill('#setupStoreRegion', '광진구');
   await page.click('[data-a="setup-store-search"]');
-  await page.waitForFunction(() => /동\(읍·면\) 이름까지/.test(document.body.textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => /동\(읍·면\) 이름까지/.test(document.querySelector('.setup').innerText), null, { timeout: 8000 });   // body.textContent에는 인라인 스크립트 원문도 들어 있어 늘 참이 된다
   ok((await page.textContent('.setup')).includes('"광진구" 뒤에 동(읍·면) 이름까지'), '구만 적으면 그 입력을 짚어 "동까지 붙여 달라"고 안내한다');
   // beta.60b: 입력 칸은 [가게 이름]·[지역 (구·군과 동)] 두 개뿐 — 우편번호 칸·우편번호 안내문은 사장님 눈에 없다(내부 구역 순회는 그대로).
   const labels = await page.$$eval('.setup label', els => els.map(e => e.textContent.trim()));
@@ -117,7 +131,7 @@ const browser = await chromium.launch();
   ok(JSON.stringify(labels) === JSON.stringify(['가게 이름', '지역 (구·군과 동)']) && JSON.stringify(setupInputs) === JSON.stringify(['setupStoreName', 'setupStoreRegion']),
     '1/3 입력 칸은 가게 이름·지역 두 개뿐(우편번호 칸 없음) — ' + JSON.stringify({ labels, setupInputs }));
   const setupVisible = await page.evaluate(() => document.querySelector('.setup').innerText);
-  ok(!/우편번호/.test(setupVisible) && setupVisible.includes('이름으로 안 나오면 지역(구·군과 동)을 함께 적어 주세요 — 동네 전체에서 자동으로 찾아봐요.'),
+  ok(!/우편번호/.test(setupVisible) && setupVisible.includes(STORE_HELP_LINE),
     '1/3 화면 글자에 "우편번호"가 없고 도움말은 계약 문장 그대로다');
 
   // 동만 적으면(구의동) 자동 검색이 시작돼도 전국을 뒤지지 않고, 안내가 화면에 남는다(토스트 아님)
@@ -140,7 +154,8 @@ const browser = await chromium.launch();
   ok(scanCalls.every(c => c.q === '도쿄오므라이스'), '가게 이름 조건을 유지한 채 구역만 바꾼다');
   const rowText = await page.textContent('.setup');
   ok(rowText.includes('도쿄오므라이스 구의점') && rowText.includes('구역에서 1곳'), '찾은 가게가 기존 선택 목록에 실린다');
-  ok(!rowText.includes('지역 칸에'), '동네 검색이 이미 돌았으면 "지역 칸에 적으세요"류 안내를 다시 보여주지 않는다');
+  // 입력 칸 아래 도움말(STORE_HELP_LINE)도 "지역 칸에"로 시작하므로 그 한 줄은 빼고 본다 — 지키려는 것은 0건 안내·지역 안내가 다시 뜨지 않는 것.
+  ok(!rowText.replace(STORE_HELP_LINE, '').includes('지역 칸에') && !rowText.includes('지역 칸의'), '동네 검색이 이미 돌았으면 "지역 칸에 적으세요"류 안내를 다시 보여주지 않는다');
 
   ok(errors.length === 0, 'A: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
   await ctx.close();
@@ -185,7 +200,7 @@ const browser = await chromium.launch();
   await page.waitForSelector('[data-a="dong-scan"][data-resume="1"]', { timeout: 10000 });
   const t = await page.textContent('.setup');
   ok(/검색 결과가 없습니다\./.test(t) && /남은 구역을 더 찾아보시겠습니까\?/.test(t), '중단하면 "검색 결과가 없습니다. 남은 구역을 더 찾아보시겠습니까?"로 잇는다');
-  ok(!t.includes('지역 칸에'), '중단 안내와 "지역 칸에 적으세요" 안내가 겹쳐 나오지 않는다');
+  ok(!t.replace(STORE_HELP_LINE, '').includes('지역 칸에') && !t.includes('지역 칸의'), '중단 안내와 "지역 칸에 적으세요" 안내가 겹쳐 나오지 않는다');
   const stoppedAt = calls.filter(c => c.zip).length;
   ok(stoppedAt < GUUI_ZIPS.length, '[그만 찾기]가 실제로 순회를 멈춘다 (' + stoppedAt + '/' + GUUI_ZIPS.length + ')');
 
@@ -336,7 +351,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const setupText = () => page.evaluate(() => document.querySelector('.setup').innerText);
   ok((await page.locator('.store-search-err').count()) === 0, 'H: 검색 전(온라인)에는 실패 안내가 없다');
   await page.fill('#setupStoreName', '느린날식당');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('.store-search-err', { timeout: 8000 });
   let t = await setupText();
   ok(t.includes('가게 목록을 불러오지 못했어요') && t.includes('와이파이(인터넷)를 확인하고 다시 눌러 주세요') && t.includes('[직접 입력할게요]로 먼저 시작하세요'),
@@ -348,11 +363,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     'H: 안내는 4초 뒤에도 화면에 남아 있고 입력한 가게 이름도 그대로다');
   ok(await page.locator('[data-a="setup-manual-toggle"]').isVisible(), 'H: [직접 입력할게요] 버튼이 함께 보인다(막다른 길 아님)');
   mode = 'busy';
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('.store-search-err[data-code="busy"]', { timeout: 8000 });
   ok((await setupText()).includes('검색 요청이 잠시 몰렸어요'), 'H: 429는 "요청이 몰렸어요 · 30초쯤 뒤" 안내');
   mode = 'ok';
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
   ok((await page.locator('.store-search-err').count()) === 0 && (await setupText()).includes('느린날식당'), 'H: 다시 눌러 성공하면 안내는 사라지고 결과가 보인다');
   ok(errors.length === 0, 'H: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
@@ -439,17 +454,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // 분당 한도(429)는 다시 해도 같으므로 재시도하지 않는다
   calls.length = 0; plan = ['busy', 'ok'];
   await page.fill('#setupStoreRegion', '');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('.store-search-err[data-code="busy"]', { timeout: 5000 }).catch(() => {});
   await sleep(1200);
   ok(nameCalls() === 1 && (await page.locator('.store-search-err[data-code="busy"]').count()) === 1, 'J: 429(요청 몰림)는 재시도하지 않고 바로 안내한다 — 이름 ' + nameCalls() + '회');
   // 다시 찾는 중에 [가게 찾기]를 또 누르면 앞선 검색은 물러난다(늦게 온 옛 응답이 화면을 덮지 않음)
   calls.length = 0; plan = ['t', 'ok', 't', 't', 't'];
   await page.fill('#setupStoreName', '옛검색');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await sleep(150);
   await page.fill('#setupStoreName', '서울김밥');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);   // 새로 누른 [가게 찾기]가 곧 새 검색 번호다 — 안내가 뜨는 순간 옛 검색은 이미 물러난다
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 }).catch(() => {});
   await sleep(1800);
   ok(calls.filter(c => c.q === '옛검색').length === 1 && (await page.locator('[data-a="setup-store-pick"]').count()) === 1 && (await page.locator('.store-search-err').count()) === 0 && (await page.locator('.store-search-busy').count()) === 0,
@@ -476,7 +491,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.waitForSelector('#setupStoreName');
   ok((await page.locator('[data-a="welcome-restore"]').count()) === 0, 'K: 1/3 검색 전에는 되찾기 글씨가 없다');
   await page.fill('#setupStoreName', '서울김밥');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]');
   await sleep(900);
   ok((await page.locator('[data-a="welcome-restore"]').count()) === 0, 'K: 결과에 등록된 가게가 없으면 되찾기 글씨가 없다');
@@ -485,7 +500,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok((await page.locator('[data-a="welcome-restore"]').count()) === 0, 'K: 등록 안 된 가게를 고른 확인 화면에도 없다');
   await page.click('[data-a="setup-store-again"]');
   taken = true;
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForFunction(() => !document.querySelector('.store-search-busy') && document.querySelector('[data-a="setup-store-pick"]'), null, { timeout: 8000 });   // 검색이 끝나 결과가 그려진 뒤
   await page.evaluate(() => { window.__nameNode = document.getElementById('setupStoreName'); });   // 등록 여부 응답(0.4초 뒤)이 오기 전의 노드
   const shown = await page.waitForSelector('#setupRestoreSlot [data-a="welcome-restore"]', { timeout: 5000 }).then(() => true, () => false);
@@ -531,7 +546,7 @@ const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을
   const setupText = () => page.evaluate(() => document.querySelector('.setup').innerText);
   ok(await page.evaluate(() => { const f = window.__prepaidTestHooks && window.__prepaidTestHooks.storeStopDefaultMs; return typeof f === 'function' ? f() : 0; }) === 15000, 'L: 배포본 기준 시간은 15초다(STORE_STOP_AFTER_MS)');
   await page.fill('#setupStoreName', '서울');
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('.store-search-busy', { timeout: 3000 });
   await page.click('#setupStoreName');
   await page.keyboard.press('End');
@@ -559,7 +574,7 @@ const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을
   ok(calls.filter(c => !c.zip).length === nameCallsAtStop, 'L: 시간이 더 지나도 그만둔 검색은 다시 묻지 않는다');
   // 다시 찾으면 안내는 사라지고 결과가 나온다
   mode = 'fast';
-  await page.click('[data-a="setup-store-search"]');
+  await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 5000 }).catch(() => {});
   ok(await page.locator('.store-search-err').count() === 0 && (await setupText()).includes('서울김밥'), 'L: 다시 찾으면 그만둔 안내는 사라지고 결과가 나온다');
   await sleep(1800);
@@ -617,11 +632,14 @@ const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을
   const mtext = await page.evaluate(() => document.querySelector('.modal').innerText);
   ok(JSON.stringify(mlabels) === JSON.stringify(['가게 이름', '지역 (구·군과 동)']) && await page.locator('#storeZip').count() === 0 && !/우편번호/.test(mtext),
     'L3: 설정의 가게 찾기 창도 칸은 가게 이름·지역 두 개, "우편번호" 글자 없음 — ' + JSON.stringify(mlabels));
-  ok(mtext.includes('이름으로 안 나오면 지역(구·군과 동)을 함께 적어 주세요 — 동네 전체에서 자동으로 찾아봐요.'), 'L3: 창의 도움말도 계약 문장 그대로');
+  ok(mtext.includes(STORE_HELP_LINE), 'L3: 창의 도움말도 계약 문장 그대로');
   slow = true; calls.length = 0;
   await page.fill('#storeName', '느린가게');
-  const t0 = Date.now();
+  // 지역 빈 칸 → 창 안 안내 → [이름만으로 찾기]. 15초는 실제 검색이 시작되는 그 글씨 버튼을 누른 때부터 잰다.
   await page.click('[data-a="relay-search-stores"]');
+  await page.waitForSelector(needRegionSel('modal') + ' [data-a="idx-old"]', { timeout: 8000 });
+  const t0 = Date.now();
+  await page.click(needRegionSel('modal') + ' [data-a="idx-old"]');
   await page.waitForSelector('#storeBusy-modal .store-search-busy', { timeout: 3000 });
   await sleep(12000);
   ok(await page.locator('[data-a="store-search-stop"]').count() === 0, 'L3: 12초째에도 [그만두기]는 아직 없다(배포본 15초)');
@@ -791,12 +809,15 @@ const IDX_MORE = '찾은 가게가 많아 앞의 50곳만 보여 드려요. 이�
   await page.waitForFunction(() => document.querySelectorAll('[data-a="setup-store-pick"]').length === 3, null, { timeout: 8000 });
   ok(JSON.stringify(await idxRows(page)) === JSON.stringify(['육회 (본점)', '육회바른연어 건대점', '육회바른연어 구의역점']), 'X3: 동을 적지 않으면 가나다순 그대로');
   ok(idxCalls.filter(p => p === 'seoul/05.json').length === 1 && idxCalls.filter(p => p === 'meta.json').length === 1, 'X3: 같은 실행에서는 meta·구 파일을 한 번만 받는다 — ' + JSON.stringify(idxCalls));
-  // 이름만(지역 비움) → 예전 방식: 서버 이름 검색, 색인 요청 없음
+  // 이름만(지역 비움) → 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버·색인 0) → 글씨 버튼을 누르면 예전 방식(서버 이름 검색, 색인 요청 없음)
   const before = idxCalls.length;
   await page.fill('#setupStoreRegion', '');
   await page.click('[data-a="setup-store-search"]');
+  await page.waitForSelector(needRegionSel('setup') + ' [data-a="idx-old"]', { timeout: 8000 });
+  ok(calls.length === 0 && idxCalls.length === before, 'X3: 지역 칸이 비면 먼저 지역 안내만 — 서버 검색 0·색인 요청 0 — 서버 ' + calls.length + ' / 색인 ' + (idxCalls.length - before));
+  await page.click(needRegionSel('setup') + ' [data-a="idx-old"]');
   await page.waitForFunction(() => [...document.querySelectorAll('[data-a="setup-store-pick"]')].some(e => e.dataset.name === '예전방식식당'), null, { timeout: 8000 });
-  ok(calls.length >= 1 && calls[0].q === '육회' && idxCalls.length === before, 'X3: 지역 칸이 비면 예전 방식 그대로(서버 이름 검색, 색인 요청 0)');
+  ok(calls.length >= 1 && calls[0].q === '육회' && idxCalls.length === before, 'X3: 안내의 [이름만으로 찾기]를 누르면 예전 방식 그대로(서버 이름 검색, 색인 요청 0)');
   ok(errors.length === 0, 'X3: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
   } catch (e) { ok(false, '색인 시나리오 예외 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); } finally { await ctx.close().catch(() => {}); }
 }
@@ -1020,6 +1041,177 @@ const NOT_FOUND_MSG = '공공데이터에서 이 가게를 찾지 못했어요. 
   ok(register.length === 2 && !after.dlg && after.toast.includes(NOT_FOUND_MSG) && !after.toast.includes('[공공데이터에서 다시 찾기]'), 'X10: 예전 방식으로 고른 가게의 실패는 예전 한 줄 알림 그대로 — ' + JSON.stringify(after));
   ok(errors.length === 0, 'X10: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
   } catch (e) { ok(false, '색인 시나리오 예외 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); } finally { await ctx.close().catch(() => {}); }
+}
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// 시나리오 R — 지역 칸을 비운 채 찾기: 서버(공공데이터, 느림)로 곧장 보내지 않고 먼저 구·군을 적게 한다.
+//   결과 자리(#dongBlock-*)에 .idx-block[data-state="need-region"] — 계약 문장 + 글씨 버튼 [지역을 모르겠어요 — 이름만으로 찾기].
+//   서버·색인 호출 0, 입력 칸에 초점 없음(키보드가 안내를 가리지 않게). 글씨 버튼은 예전 이름 검색 그대로({old:true}). 오프라인이면 오프라인 안내가 먼저다.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// 안내 묶음과 그 둘레를 한 번에 읽는다 — "보인다"는 화면 글자(innerText) 기준(document.body.textContent 금지: 인라인 스크립트 원문이 섞인다).
+const readNeedRegion = (page, kind) => page.evaluate(k => {
+  const scope = document.querySelector(k === 'setup' ? '.setup' : '.modal');
+  const b = document.querySelector('#dongBlock-' + k + ' .idx-block[data-state="need-region"]');
+  const btn = b && b.querySelector('button[data-a="idx-old"]');
+  const name = document.getElementById(k === 'setup' ? 'setupStoreName' : 'storeName');
+  const region = document.getElementById(k === 'setup' ? 'setupStoreRegion' : 'storeRegion');
+  const r = b && b.getBoundingClientRect();
+  return {
+    blocks: document.querySelectorAll('.idx-block[data-state="need-region"]').length,
+    shown: !!b && r.height > 0 && r.width > 0,
+    msg: b ? (b.querySelector('.idx-need-msg') || {}).innerText : null,
+    btn: btn ? btn.innerText.trim() : null, btnLink: !!btn && btn.classList.contains('link-btn') && btn.dataset.kind === k,
+    text: scope ? scope.innerText : '',
+    focus: document.activeElement && document.activeElement.id,
+    nameVal: name && name.value, regionVal: region && region.value,
+    busy: document.querySelectorAll('.store-search-busy').length, err: document.querySelectorAll('.store-search-err').length,
+    empty: scope ? scope.querySelectorAll('.empty, .idx-block[data-state="empty"]').length : -1,
+    searchLabel: (document.querySelector(k === 'setup' ? '[data-a="setup-store-search"]' : '[data-a="relay-search-stores"]') || {}).innerText
+  };
+}, kind);
+// 안내가 떠 있는 동안 계약을 한꺼번에 단언한다(처음 설정 1/3·설정의 창 공용).
+async function checkNeedRegion(page, kind, tag, calls, idxCalls, nameExpect) {
+  const shown = await page.waitForSelector(needRegionSel(kind), { timeout: 5000 }).then(() => true, () => false);
+  await sleep(700);   // 늦게 나가는 요청이 없는지 잠깐 지켜본다
+  const st = await readNeedRegion(page, kind);
+  ok(shown && st.shown && st.blocks === 1, `${tag}: 지역 칸이 비면 결과 자리에 "지역을 적어 주세요" 묶음이 하나 보인다 — ${JSON.stringify({ shown, vis: st.shown, n: st.blocks })}`);
+  ok(calls.length === 0 && idxCalls.length === 0, `${tag}: 서버 가게 검색(/api/restaurants)도 색인(storeidx/)도 부르지 않는다 — 서버 ${calls.length} / 색인 ${JSON.stringify(idxCalls)}`);
+  ok(st.msg === NEED_REGION_MSG && st.text.includes(NEED_REGION_MSG), `${tag}: 안내 문장은 계약 그대로이고 화면 글자로 보인다 — ${JSON.stringify(st.msg)}`);
+  ok(st.btn === NEED_REGION_BTN && st.btnLink && st.text.includes(NEED_REGION_BTN), `${tag}: 글씨 버튼 문구가 계약 그대로("${NEED_REGION_BTN}") — ${JSON.stringify(st.btn)}`);
+  ok(st.focus !== 'setupStoreRegion' && st.focus !== 'storeRegion' && st.focus !== 'setupStoreName' && st.focus !== 'storeName' && st.regionVal === '', `${tag}: 입력 칸에 초점을 두지 않는다(폰 키보드가 안내와 글씨 버튼을 가리지 않게) — 초점 ${JSON.stringify(st.focus)}`);
+  ok(st.nameVal === nameExpect, `${tag}: 친 가게 이름은 그대로다 — ${JSON.stringify(st.nameVal)}`);
+  ok(!/검색 결과가 없습니다|가게 이름만으로는|찾지 못했어요/.test(st.text) && st.empty === 0 && st.err === 0, `${tag}: "검색 결과가 없습니다"·0건 안내·실패 안내가 없다(아직 찾지 않았다)`);
+  ok(st.busy === 0 && /^(가게 찾기|검색)$/.test(String(st.searchLabel).trim()), `${tag}: 진행 표시(.store-search-busy)가 없고 버튼도 "검색 중…"이 아니다 — ${JSON.stringify(st.searchLabel)}`);
+  return st;
+}
+// 처음 설정을 직접 입력으로 끝내고 홈의 [등록하기]로 설정의 가게 찾기 창을 연다(L3·X8과 같은 길).
+async function openSettingsStoreSearch(page) {
+  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
+  await page.click('[data-a="setup-manual-toggle"]');
+  await page.fill('#setupManualName', '지역안내식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1');
+  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
+  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
+  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
+  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
+  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(800);
+  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  await page.waitForSelector('[data-a="go-register-store"]', { timeout: 8000 });
+  await page.locator('[data-a="go-register-store"]').first().click();
+  await page.waitForSelector('#storeName', { timeout: 8000 });
+}
+
+// ── 시나리오 R1: 처음 설정 1/3 — 안내 → 지역을 적으면 색인으로 바로 → 다시 비우고 [이름만으로 찾기] → 예전 이름 검색 → 연타 ──
+{
+  const ctx = await browser.newContext();
+  try {
+  const calls = [], idxCalls = [];
+  const { page, errors } = await newPage(ctx, calls, async ({ zip }) => { await sleep(30); return { body: zip ? [] : OLD_ROW }; }, { idx: idxServe('ok'), idxCalls });
+  await page.fill('#setupStoreName', '육회');
+  await page.evaluate(() => { window.__r1Name = document.getElementById('setupStoreName'); });
+  await page.click('[data-a="setup-store-search"]');
+  await checkNeedRegion(page, 'setup', 'R1', calls, idxCalls, '육회');
+  // [가게 찾기]를 누르는 순간은 버튼 탭이라 화면을 새로 그린다(예전 검색과 같다). 지킬 것은 "안내가 뜬 뒤 지역을 치는 동안" 입력 노드가 그대로인 것.
+  const nameNodeKeptAcrossClick = await page.evaluate(() => document.getElementById('setupStoreName') === window.__r1Name);
+  console.log('ℹ️ R1: [가게 찾기]를 누른 전후 가게 이름 입력 노드 동일 = ' + nameNodeKeptAcrossClick + ' (버튼 탭 뒤 전체 render — 값은 위에서 확인)');
+  await page.evaluate(() => { window.__r1Name2 = document.getElementById('setupStoreName'); window.__r1Region = document.getElementById('setupStoreRegion'); });
+  await page.click('#setupStoreRegion');   // 안내를 읽고 지역 칸을 누른다(앱이 초점을 대신 주지 않는다)
+  await page.keyboard.type('광진구 구의동', { delay: 40 });
+  const typing = await page.evaluate(() => ({ same: document.getElementById('setupStoreName') === window.__r1Name2 && document.getElementById('setupStoreRegion') === window.__r1Region, focus: document.activeElement === window.__r1Region, v: window.__r1Region.value, name: document.getElementById('setupStoreName').value }));
+  ok(typing.same && typing.focus && typing.v === '광진구 구의동' && typing.name === '육회', 'R1: 안내가 뜬 뒤 지역 칸을 눌러 칠 수 있고, 치는 동안 두 입력 노드·초점이 그대로다 — ' + JSON.stringify(typing));
+  ok(calls.length === 0 && idxCalls.length === 0, 'R1: 지역을 치는 것만으로는 찾지 않는다(서버·색인 0)');
+  // 지역을 적고 다시 찾으면 색인에서 바로 — 안내 묶음은 사라진다
+  await page.click('[data-a="setup-store-search"]');
+  await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
+  ok(JSON.stringify(await idxRows(page)) === JSON.stringify(['육회바른연어 구의역점', '육회 (본점)', '육회바른연어 건대점']) && calls.length === 0 && idxCalls.includes('seoul/05.json'),
+    'R1: 지역을 적고 다시 찾으면 색인 결과가 나온다(서버 0) — ' + JSON.stringify(await idxRows(page)));
+  ok(await page.locator('.idx-block[data-state="need-region"]').count() === 0 && !(await page.evaluate(() => document.querySelector('.setup').innerText)).includes(NEED_REGION_MSG), 'R1: 색인 결과가 나오면 "지역을 적어 주세요" 묶음은 사라진다');
+  // 다시 비우고 찾으면 안내가 다시 — 그 글씨 버튼은 예전 이름 검색(zip 없는 q) 한 번
+  const idxBefore = idxCalls.length;
+  await page.fill('#setupStoreRegion', '');
+  await page.click('[data-a="setup-store-search"]');
+  await page.waitForSelector(needRegionSel('setup') + ' [data-a="idx-old"]', { timeout: 5000 });
+  ok(calls.length === 0 && idxCalls.length === idxBefore && await page.locator('[data-a="setup-store-pick"]').count() === 0, 'R1: 지역을 다시 비우고 찾으면 앞 결과는 걷히고 안내가 다시 뜬다(서버·색인 0)');
+  await page.click(needRegionSel('setup') + ' [data-a="idx-old"]');
+  await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
+  await sleep(400);
+  ok(calls.length === 1 && calls[0].q === '육회' && !calls[0].zip && idxCalls.length === idxBefore, 'R1: [이름만으로 찾기]는 예전 이름 검색을 정확히 한 번 한다(우편번호 없는 q 검색, 색인 0) — ' + JSON.stringify(calls));
+  ok(JSON.stringify(await idxRows(page)) === JSON.stringify(['예전방식식당']) && await page.locator('.idx-block').count() === 0, 'R1: 이름 검색 결과가 그려지고 안내 묶음은 사라진다');
+  // 연타: 지역 빈 채로 두 번 눌러도 서버 호출 0, 안내 묶음은 하나
+  const callsBefore = calls.length;
+  await page.click('[data-a="setup-store-search"]');
+  await page.click('[data-a="setup-store-search"]');
+  await sleep(800);
+  ok(calls.length === callsBefore && idxCalls.length === idxBefore && await page.locator('.idx-block[data-state="need-region"]').count() === 1, 'R1: 지역 빈 채로 [가게 찾기]를 연타해도 서버·색인 호출 0, 안내 묶음은 하나 — 서버 +' + (calls.length - callsBefore));
+  ok(errors.length === 0, 'R1: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
+  } catch (e) { ok(false, 'R1 예외 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); } finally { await ctx.close().catch(() => {}); }
+}
+
+// ── 시나리오 R2: 설정의 가게 찾기 창 — 같은 안내·호출 0 → 지역을 적으면 색인 → [이름만으로 찾기] → 연타 → 오프라인이면 오프라인 안내가 먼저 ──
+{
+  const ctx = await browser.newContext();
+  try {
+  const calls = [], idxCalls = [];
+  const { page, errors } = await newPage(ctx, calls, async ({ zip }) => { await sleep(30); return { body: zip ? [] : OLD_ROW }; }, { idx: idxServe('ok'), idxCalls });
+  page.on('dialog', d => d.accept().catch(() => {}));
+  await openSettingsStoreSearch(page);
+  ok((await page.evaluate(() => document.querySelector('.modal').innerText)).includes(STORE_HELP_LINE), 'R2: 창의 도움말은 새 계약 문장');
+  calls.length = 0; idxCalls.length = 0;
+  await page.fill('#storeName', '육회바른연어');
+  await page.click('[data-a="relay-search-stores"]');
+  await checkNeedRegion(page, 'modal', 'R2', calls, idxCalls, '육회바른연어');
+  await page.click('#storeRegion');
+  await page.keyboard.type('광진구 구의동', { delay: 30 });
+  await page.click('[data-a="relay-search-stores"]');
+  await page.waitForSelector('[data-a="relay-pick-store"]', { timeout: 8000 });
+  const mnames = await page.$$eval('[data-a="relay-pick-store"]', els => els.map(e => e.dataset.name));
+  ok(JSON.stringify(mnames) === JSON.stringify(['육회바른연어 구의역점', '육회바른연어 건대점']) && calls.length === 0 && await page.locator('.idx-block[data-state="need-region"]').count() === 0,
+    'R2: 안내 뒤 지역을 적고 다시 찾으면 창에서도 색인 결과(서버 0), 안내 묶음은 사라진다 — ' + JSON.stringify(mnames));
+  const idxBefore = idxCalls.length;
+  await page.fill('#storeRegion', '');
+  await page.click('[data-a="relay-search-stores"]');
+  await page.waitForSelector(needRegionSel('modal') + ' [data-a="idx-old"]', { timeout: 5000 });
+  await page.click(needRegionSel('modal') + ' [data-a="idx-old"]');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-a="relay-pick-store"]')].some(e => e.dataset.name === '예전방식식당'), null, { timeout: 8000 });
+  await sleep(400);
+  ok(calls.length === 1 && calls[0].q === '육회바른연어' && !calls[0].zip && idxCalls.length === idxBefore && await page.locator('.modal .idx-block').count() === 0,
+    'R2: 창의 [이름만으로 찾기]도 예전 이름 검색을 정확히 한 번 하고 결과를 그린다 — ' + JSON.stringify(calls));
+  const callsBefore = calls.length;
+  await page.click('[data-a="relay-search-stores"]');
+  await page.click('[data-a="relay-search-stores"]');
+  await sleep(800);
+  ok(calls.length === callsBefore && await page.locator('.modal .idx-block[data-state="need-region"]').count() === 1, 'R2: 창에서 연타해도 서버 호출 0, 안내 묶음은 하나 — 서버 +' + (calls.length - callsBefore));
+  // 오프라인 + 지역 빈 칸: 오프라인 안내가 먼저이고 "지역을 적어 주세요" 묶음은 없다
+  await page.evaluate(() => { const a = document.activeElement; if (a && a.blur) a.blur(); });
+  await ctx.setOffline(true);
+  await sleep(300);
+  await page.click('[data-a="relay-search-stores"]');
+  await page.waitForSelector('.modal .store-search-err[data-code="offline"]', { timeout: 5000 }).catch(() => {});
+  const off = await readNeedRegion(page, 'modal');
+  ok(off.err === 1 && off.blocks === 0 && !off.text.includes(NEED_REGION_MSG) && calls.length === callsBefore, 'R2: 오프라인이면 창 안에 와이파이 안내가 뜨고 "지역을 적어 주세요" 묶음은 없다(서버 0) — ' + JSON.stringify({ err: off.err, blocks: off.blocks }));
+  await ctx.setOffline(false);
+  ok(errors.length === 0, 'R2: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
+  } catch (e) { ok(false, 'R2 예외 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); } finally { await ctx.close().catch(() => {}); }
+}
+
+// ── 시나리오 R3: 처음 설정 1/3 — 오프라인 + 지역 빈 칸이면 오프라인 안내가 먼저(지역 안내 묶음 없음, 서버·색인 0) ──
+{
+  const ctx = await browser.newContext();
+  try {
+  const calls = [], idxCalls = [];
+  const { page, errors } = await newPage(ctx, calls, async () => ({ body: OLD_ROW }), { idx: idxServe('ok'), idxCalls });
+  await page.fill('#setupStoreName', '오프라인식당');
+  await page.evaluate(() => { const a = document.activeElement; if (a && a.blur) a.blur(); });
+  await ctx.setOffline(true);
+  await page.waitForSelector('.store-search-err[data-code="offline"]', { timeout: 8000 }).catch(() => {});
+  await page.click('[data-a="setup-store-search"]');
+  await sleep(600);
+  const st = await readNeedRegion(page, 'setup');
+  ok(st.err === 1 && (await page.locator('.store-search-err[data-code="offline"]').count()) === 1 && st.text.includes('와이파이(인터넷)에 연결해야 가게를 찾을 수 있어요'), 'R3: 오프라인 + 지역 빈 칸 → 와이파이 안내가 뜬다');
+  ok(st.blocks === 0 && !st.text.includes(NEED_REGION_MSG) && !st.text.includes(NEED_REGION_BTN), 'R3: 그때 "지역을 적어 주세요" 묶음·글씨 버튼은 없다(오프라인 안내가 먼저)');
+  ok(calls.length === 0 && idxCalls.length === 0 && st.nameVal === '오프라인식당', 'R3: 서버·색인 호출 0, 가게 이름 그대로');
+  await ctx.setOffline(false);
+  ok(errors.length === 0, 'R3: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
+  } catch (e) { ok(false, 'R3 예외 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); } finally { await ctx.close().catch(() => {}); }
 }
 
 await browser.close();

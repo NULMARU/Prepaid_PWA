@@ -268,6 +268,12 @@ async function drawSignature(page) {
     // 1/3 가게 검색 → 선택
     await page.locator('#setupStoreName').fill('업그레이드식당');
     await page.locator('[data-a="setup-store-search"]').click();
+    // 새 앱은 지역 칸이 비면 서버로 곧장 가지 않고 "지역 칸에 구·군을 적어 주세요" 안내 + 글씨 버튼(예전 이름 검색)을 띄운다.
+    //   구버전(라이브 태그)에는 그 안내가 없다 — 안내가 뜰 때만 글씨 버튼을 눌러 같은 이름 검색을 잇는다.
+    await page.waitForSelector('[data-a="setup-store-pick"], #dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 10000 });
+    if (!(await page.locator('[data-a="setup-store-pick"]').count()) && await page.locator('#dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]').count()) {
+      await page.locator('#dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]').click();
+    }
     await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 10000 });
     await page.locator('[data-a="setup-store-pick"]').nth(1).click();
     await page.waitForSelector('[data-a="setup-next"]', { timeout: 8000 });

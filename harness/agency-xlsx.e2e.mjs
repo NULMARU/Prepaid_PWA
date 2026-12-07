@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',import.meta.url),'utf8')
   .replace("const S={","const S=window.__S={")
-  .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);function validateAndRenderCsv(){");
+  .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);window.__bg=()=>buildGroups();window.__rc=()=>renderConfirm();function validateAndRenderCsv(){");
 let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'agxlsx-'));
 // 엑셀이 실제로 저장하는 모양(deflate 압축 · sharedStrings · 숫자 칸 · 행 번호 r)을 흉내 낸 파일
@@ -50,7 +50,8 @@ ok(/\[Content_Types\]\.xml/.test(listing)&&/xl\/worksheets\/sheet1\.xml/.test(li
 execFileSync('unzip',['-tq',xf]); // CRC 오류면 예외
 const sx=execFileSync('unzip',['-p',xf,'xl/worksheets/sheet1.xml']).toString();
 const cells=[...sx.matchAll(/<row r="(\d+)">(.*?)<\/row>/g)].map(m=>[...m[2].matchAll(/<t xml:space="preserve">(.*?)<\/t>/g)].map(x=>x[1]));
-ok(cells[0].join()==='음식점명,소속기관,부서명,직원명,급량개수,선금금액,입금자명,결제구분','1 첫 줄 '+cells[0]);
+ok(cells[0].join()==='음식점명,소속기관,부서명,직원명,급량개수,선금금액','1 첫 줄(6열 — 입금자명·결제구분 없음, 2026-12) '+cells[0]);
+ok((sx.match(/<col /g)||[]).length===6&&cells.every(r=>r.length<=6),'1 열 너비·칸도 6열까지 '+(sx.match(/<col /g)||[]).length);
 ok(cells.length===7&&cells.slice(1,4).every(r=>r.join()===R2+',광진구청,위생과')&&cells.slice(4).every(r=>r.join()===R1+',광진구청,위생과'),'1 미리 채운 줄 '+JSON.stringify(cells));
 ok(/state="frozen"/.test(sx),'1 첫 줄 고정');
 const up=async(name,buf,mime)=>{await p.setInputFiles('#csv',{name,mimeType:mime||'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:buf});await p.waitForTimeout(300)};
@@ -61,14 +62,14 @@ await up('t.xlsx',fs.readFileSync(xf));let s=await st();
 ok(s.rows.length===0&&/데이터 행이 없습니다/.test(s.err),'2 빈 양식 업로드 '+JSON.stringify(s));
 // 3 (예전 7열 첫 줄 — 급량개수 없음도 그대로) 엑셀이 저장한 모양의 파일: deflate·sharedStrings(서식 조각+윗주)·숫자 금액·빈 줄 끼움·미리 채운 줄 남김
 const filled=excelLike([['음식점명','소속기관','부서명','직원명','선금금액','입금자명','결제구분'],
-  [R2,'광진구청','위생과','김진표',72000,'배유정','카드'],
+  [R2,'광진구청','위생과','김가람',72000,'배하늘','카드'],
   null,
-  [R2,'광진구청','위생과','배유정','27,000','',''],
+  [R2,'광진구청','위생과','배하늘','27,000','',''],
   [R2,'광진구청','위생과','','','',''],
   [R1,'광진구청','위생과','홍길동',9000,'','계좌이체'],
   [R1,'광진구청','위생과','','','',''],[R1,'광진구청','위생과','','','','']]);
 await up('명단.xlsx',filled);s=await st();
-ok(s.rows.join('/')===[R2+'|광진구청|위생과|김진표|72000|배유정|카드|2',R2+'|광진구청|위생과|배유정|27000|||4',R1+'|광진구청|위생과|홍길동|9000||계좌이체|6'].join('/'),'3 읽은 행·행 번호 '+JSON.stringify(s.rows));
+ok(s.rows.join('/')===[R2+'|광진구청|위생과|김가람|72000|배하늘|카드|2',R2+'|광진구청|위생과|배하늘|27000|||4',R1+'|광진구청|위생과|홍길동|9000||계좌이체|6'].join('/'),'3 읽은 행·행 번호 '+JSON.stringify(s.rows));
 ok(s.fmt==='pay'&&s.valid,'3 결제 양식으로 인식·진행 가능 '+JSON.stringify({fmt:s.fmt,valid:s.valid,err:s.err}));
 ok(/빈 줄/.test(s.warn)&&/3개/.test(s.warn),'3 건너뛴 빈 줄 3개 안내 '+s.warn);
 // 4 CSV 양식 링크 — BOM·첫 줄·미리 채운 줄, 그 파일에 적어 올리면 그대로 읽힘
@@ -77,10 +78,10 @@ await p.click('#csvResult button[data-csv="clear"]');
 const cf=path.join(tmp,'t.csv');await dl.saveAs(cf);const cb=fs.readFileSync(cf);
 ok(cb[0]===0xEF&&cb[1]===0xBB&&cb[2]===0xBF,'4 CSV BOM');
 const ct=cb.toString('utf8').slice(1).split('\r\n');
-ok(ct[0]==='음식점명,소속기관,부서명,직원명,급량개수,선금금액,입금자명,결제구분'&&ct[1]===R2+',광진구청,위생과,,,,,'&&ct.length===8,'4 CSV 내용 '+JSON.stringify(ct));
-ct[1]=R2+',광진구청,위생과,김진표,,10000,,';
+ok(ct[0]==='음식점명,소속기관,부서명,직원명,급량개수,선금금액'&&ct[1]===R2+',광진구청,위생과,,,'&&ct.length===8,'4 CSV 내용 '+JSON.stringify(ct));
+ct[1]=R2+',광진구청,위생과,김가람,,10000';
 await up('t.csv',Buffer.from('﻿'+ct.join('\r\n')),'text/csv');s=await st();
-ok(s.rows.length===1&&s.valid&&/5개/.test(s.warn),'4 CSV 적어 올리기 '+JSON.stringify(s));
+ok(s.rows.length===1&&s.valid&&/5개/.test(s.warn)&&s.fmt==='meal6','4 CSV 적어 올리기(6열 양식으로 인식) '+JSON.stringify(s));
 // 5 예전 엑셀(.xls)·한셀 같은 OLE 파일 → 저장 방법 안내, 기존 명단 유지
 await up('옛.xls',Buffer.from([0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1,0,0,0,0]),'application/vnd.ms-excel');s=await st();
 ok(s.rows.length===1&&/\.xlsx/.test(s.text)&&/반영되지 않았어요/.test(s.text),'5 .xls 안내·기존 유지 '+JSON.stringify(s.text.slice(0,200)));
@@ -89,7 +90,7 @@ await up('깨짐.xlsx',Buffer.from('PK\x03\x04garbage'));s=await st();
 ok(s.rows.length===1&&/엑셀 파일을 읽지 못했어요/.test(s.text),'6 깨진 엑셀 '+JSON.stringify(s.text.slice(0,200)));
 // 7 예전 첫 줄('소속')·5열 CSV도 그대로
 await p.click('#csvResult button[data-csv="clear"]');
-await up('옛.csv',Buffer.from('음식점명,소속,부서명,직원명,선금금액,입금자명\n'+R1+',광진구청,위생과,김진표,5000,\n'),'text/csv');s=await st();
+await up('옛.csv',Buffer.from('음식점명,소속,부서명,직원명,선금금액,입금자명\n'+R1+',광진구청,위생과,김가람,5000,\n'),'text/csv');s=await st();
 ok(s.rows.length===1&&s.fmt==='org'&&s.valid,'7 예전 소속 첫 줄 '+JSON.stringify(s));
 ok(await p.$eval('#csv',e=>e.accept)==='.xlsx,.csv','8 파일 선택 허용 형식');
 // ── beta.55 (D-4·D-5·D-8) — 아래 단언은 전부 수정 전 코드에서 실패한다 ──
@@ -107,7 +108,7 @@ await csvUp('b.csv','음식점명,소속기관,부서명,직원명,급량개수,
 rr=await rowsOf();
 ok(!by('천만').err&&/1,000만 원/.test(by('초과').err||'')&&/1,000만 원/.test(by('급량초과').err||''),'10 1인 상한 '+JSON.stringify(rr));
 // 11 따옴표 없는 10,000: 칸이 넘치면 '쉼표·따옴표' 원인을 말하고, 넘치지 않아도(입금자명 칸에 000) 잡는다
-await csvUp('c.csv',H5+`${R1},광진구청,위생과,넘침,10,000,배유정\n`);rr=await rowsOf();
+await csvUp('c.csv',H5+`${R1},광진구청,위생과,넘침,10,000,배하늘\n`);rr=await rowsOf();
 ok(/칸 수가 첫 줄보다 많아요/.test(by('넘침').err||'')&&/따옴표/.test(by('넘침').err||''),'11 칸 넘침 '+JSON.stringify(rr));
 await csvUp('d.csv',H5+`${R1},광진구청,위생과,갈라짐,10,000\n`);rr=await rowsOf();
 ok(/쉼표 때문에 칸이 나뉜/.test(by('갈라짐').err||''),'11 쉼표로 갈라진 금액 '+JSON.stringify(rr));
@@ -139,10 +140,10 @@ const gf=path.join(tmp,'g.csv');await dl.saveAs(gf);const gl=fs.readFileSync(gf)
 [dl]=await Promise.all([p.waitForEvent('download'),p.click('#csvTemplateBtn')]);
 const xf2=path.join(tmp,'t2.xlsx');await dl.saveAs(xf2);
 const sx2=execFileSync('unzip',['-p',xf2,'xl/worksheets/sheet1.xml']).toString();
-ok(gl[1]==="'"+AT+',광진구청,위생과,,,,,'&&gl[4]==="'"+EVIL+',광진구청,위생과,,,,,'&&sx2.includes('<t xml:space="preserve">'+EVIL+'</t>')&&!sx2.includes("'"+EVIL),'15 CSV 양식만 머리 따옴표(xlsx는 그대로) '+JSON.stringify(gl.slice(0,5)));
-gl[1]="'"+AT+',광진구청,위생과,김진표,,9000,,';gl[4]="'"+EVIL+',광진구청,위생과,배유정,,9000,,';
+ok(gl[1]==="'"+AT+',광진구청,위생과,,,'&&gl[4]==="'"+EVIL+',광진구청,위생과,,,'&&sx2.includes('<t xml:space="preserve">'+EVIL+'</t>')&&!sx2.includes("'"+EVIL),'15 CSV 양식만 머리 따옴표(xlsx는 그대로) '+JSON.stringify(gl.slice(0,5)));
+gl[1]="'"+AT+',광진구청,위생과,김가람,,9000';gl[4]="'"+EVIL+',광진구청,위생과,배하늘,,9000';
 await up('g.csv',Buffer.from('﻿'+gl.join('\r\n')),'text/csv');rr=await rowsOf();
-ok(rr.length===2&&rr.every(r=>!r.skip&&!r.err)&&by('김진표').rest===AT&&by('배유정').rest===EVIL,'15 올릴 때 따옴표 떼고 가게와 맞춤 '+JSON.stringify(rr));
+ok(rr.length===2&&rr.every(r=>!r.skip&&!r.err)&&by('김가람').rest===AT&&by('배하늘').rest===EVIL,'15 올릴 때 따옴표 떼고 가게와 맞춤 '+JSON.stringify(rr));
 // ── beta.60 (W-6·W-13) — 아래 단언은 전부 수정 전 코드에서 실패한다 ──
 await p.evaluate(R1=>{const S=window.__S;S.restaurants=[{name:R1,restaurant_id:'r1'}];window.__v()},R1);
 // 16 받는 음식점 앱과 같은 제한(앱 validateRosterItems: 이름 40자·소속/부서 60자·한 명단 3,000명, 보이지 않는 문자를 뗀 이름이 비면 거부)
@@ -180,6 +181,59 @@ await p.click('#csvResult button[data-csv="clear"]').catch(()=>{});
 await up('수동.xlsx',fx('<calcPr calcId="191029" calcMode="manual"/>',frow(2,'수동수식','<c r="E2"><f>20*9000</f><v>90000</v></c>')+frow(3,'수동보통','<c r="E3"><v>9000</v></c>')));
 rr=await rowsOf();
 ok(/수동 계산/.test(by('수동수식').err||'')&&!by('수동보통').err,'17 수동 계산 파일의 수식 칸은 막음(일반 칸은 그대로) '+JSON.stringify(rr));
+// ── 2026-12: 양식에서 입금자명·결제구분을 뺀 6열 — 아래 단언(18~)은 수정 전 코드에서 실패한다(18d는 예전 양식 회귀 확인) ──
+await p.evaluate(([R1,R2])=>{const S=window.__S;S.restaurants=[{name:R1,restaurant_id:'r1'},{name:R2,restaurant_id:'r2'}];window.__v()},[R1,R2]);
+const H6N='음식점명,소속기관,부서명,직원명,급량개수,선금금액\n';
+const thsOf=sel=>p.$$eval(sel+' table thead th',ths=>ths.map(t=>t.innerText.replace(/\s+/g,' ').trim())).catch(()=>[]);
+const groupsOf=()=>p.evaluate(()=>[...window.__bg().values()].map(g=>({rid:g.restaurant_id,dept:g.department,items:g.items})));
+const confirmOf=()=>p.evaluate(()=>{window.__rc();const t=document.querySelector('#confirmBox table');if(!t)return{th:[],spans:[]};
+  return{th:[...t.querySelectorAll('thead th')].map(x=>x.innerText.replace(/\s+/g,' ').trim()),spans:[...t.querySelectorAll('tbody tr')].map(tr=>[...tr.children].reduce((a,c)=>a+(+c.getAttribute('colspan')||1),0)),text:t.innerText}});
+// 18a 6열 CSV — 급량개수 × 1식 단가, 둘 다 적었는데 다르면 오류, 둘 다 비면 오류, 미리 채운 빈 줄은 건너뛰고 센다
+await csvUp('n6a.csv',H6N+[`${R1},광진구청,위생과,김가람,10,`,`${R1},광진구청,위생과,배하늘,,27000`,`${R2},광진구청,위생과,홍길동,3식,27000`,
+  `${R2},광진구청,위생과,이몽룡,3,30000`,`${R2},광진구청,위생과,빈칸,,`,`${R2},광진구청,위생과,,,`,`${R1},광진구청,위생과,,,`].join('\n')+'\n');
+s=await st();rr=await rowsOf();
+ok(s.fmt==='meal6'&&!s.err,'18a 6열 첫 줄을 현재 양식으로 인식 '+JSON.stringify({fmt:s.fmt,err:s.err}));
+ok(by('김가람').amount===90000&&!by('김가람').err&&by('배하늘').amount===27000&&!by('배하늘').err&&by('홍길동').amount===27000&&!by('홍길동').err,'18a 급량개수 × 단가 '+JSON.stringify(rr));
+ok(/급량개수 × 1식 단가와 달라요/.test(by('이몽룡').err||'')&&/급량개수 또는 선금금액/.test(by('빈칸').err||'')&&!s.valid,'18a 불일치·둘 다 빈 줄은 오류 '+JSON.stringify(rr));
+ok(rr.length===5&&/빈 줄/.test(s.warn)&&/2개/.test(s.warn),'18a 미리 채운 빈 줄 2개 건너뜀·안내 '+s.warn);
+ok(await p.evaluate(()=>{const rs=window.__S.rawRows||[];return rs.length>0&&rs.every(r=>r.payer===''&&r.payMethod==='')}),'18a 입금자명·결제구분은 빈 값');
+let th=await thsOf('#csvResult');
+ok(th.length&&!th.some(h=>/입금자명|결제구분|결제자/.test(h)),'18a 3단계 표에 입금자명·결제구분 열 없음 '+JSON.stringify(th));
+// 18b 정상 6열 명단 → 실제로 실려 갈 항목(buildGroups = 암호문 items)에 입금자명은 빈 값·결제구분은 없음, 4단계 표에도 그 열 없음(소계 줄 칸 수 일치)
+await csvUp('n6b.csv',H6N+`${R1},광진구청,위생과,김가람,10,\n${R1},광진구청,총무과,배하늘,,27000\n${R2},광진구청,위생과,홍길동,2,\n`);
+s=await st();let gs=await groupsOf();
+ok(s.valid&&gs.length===3&&gs.every(g=>g.items.every(i=>i.payer===''&&!('payMethod' in i))),'18b 보낼 항목에 입금자명·결제구분 값 없음 '+JSON.stringify(gs));
+ok(JSON.stringify(gs.map(g=>g.items.map(i=>i.name+':'+i.amount)).flat().sort())===JSON.stringify(['김가람:90000','배하늘:27000','홍길동:18000']),'18b 금액 '+JSON.stringify(gs));
+let cb6=await confirmOf();
+ok(cb6.th.join()==='음식점,부서,인원,선금 합계'&&cb6.spans.every(n=>n===cb6.th.length)&&/가게 소계/.test(cb6.text),'18b 4단계 표에 입금자명 열 없음·소계 줄 칸 수 일치 '+JSON.stringify(cb6));
+// 18c 엑셀(.xlsx) 6열 — 엑셀이 저장한 모양(숫자 칸·sharedStrings), 미리 채운 빈 줄 건너뜀
+await p.click('#csvResult button[data-csv="clear"]').catch(()=>{});
+await up('n6c.xlsx',excelLike([['음식점명','소속기관','부서명','직원명','급량개수','선금금액'],[R1,'광진구청','위생과','김가람',10,''],[R1,'광진구청','위생과','','',''],[R2,'광진구청','위생과','배하늘','',9000]]));
+s=await st();rr=await rowsOf();
+ok(s.fmt==='meal6'&&s.valid&&rr.length===2&&by('김가람').amount===90000&&by('배하늘').amount===9000&&/1개/.test(s.warn),'18c 6열 엑셀 '+JSON.stringify({s,rr}));
+// 18d 예전 8열 양식(입금자명·결제구분 있음)은 그대로 — 값도 예전처럼 음식점에 실려 가고, 표에 그 열이 보인다
+await csvUp('o8.csv','음식점명,소속기관,부서명,직원명,급량개수,선금금액,입금자명,결제구분\n'+`${R1},광진구청,위생과,김가람,10,,보건의료과,제로페이\n${R2},광진구청,위생과,홍길동,,27000,,카드\n${R2},광진구청,총무과,배하늘,,9000,,\n`);
+s=await st();gs=await groupsOf();
+ok(s.fmt==='meal'&&s.valid&&s.rows.join('/')===[R1+'|광진구청|위생과|김가람|NaN|보건의료과|제로페이|2',R2+'|광진구청|위생과|홍길동|27000||카드|3',R2+'|광진구청|총무과|배하늘|9000|||4'].join('/'),'18d 예전 8열 그대로 읽음 '+JSON.stringify(s.rows));
+const itOf=n=>gs.flatMap(g=>g.items).find(i=>i.name===n)||{};
+ok(itOf('김가람').payer==='보건의료과'&&itOf('김가람').payMethod==='제로페이'&&itOf('김가람').amount===90000&&itOf('홍길동').payer===''&&itOf('홍길동').payMethod==='카드'&&itOf('배하늘').payer===''&&!('payMethod' in itOf('배하늘')),'18d 보낼 항목에 입금자명·결제구분 그대로 '+JSON.stringify(gs));
+th=await thsOf('#csvResult');
+ok(th.includes('결제자·입금자명')&&th.includes('결제구분'),'18d 값이 있으면 3단계 표에 두 열 '+JSON.stringify(th));
+cb6=await confirmOf();
+ok(cb6.th.includes('결제자·입금자명 · 결제구분')&&cb6.spans.every(n=>n===cb6.th.length)&&/보건의료과/.test(cb6.text)&&/제로페이/.test(cb6.text),'18d 4단계 표에 열·값 '+JSON.stringify(cb6));
+// 18e 예전 양식이어도 값이 없으면 열을 보이지 않는다 / 결제구분만 있으면 결제구분 열만
+await csvUp('o8b.csv','음식점명,소속기관,부서명,직원명,급량개수,선금금액,입금자명,결제구분\n'+`${R1},광진구청,위생과,김가람,10,,,\n`);
+th=await thsOf('#csvResult');cb6=await confirmOf();
+ok(th.length&&!th.some(h=>/입금자명|결제구분|결제자/.test(h))&&!cb6.th.some(h=>/입금자명|결제구분|결제자/.test(h)),'18e 값 없는 예전 양식 — 열 없음 '+JSON.stringify({th,cb6:cb6.th}));
+await csvUp('o7.csv','음식점명,소속,부서명,직원명,선금금액,입금자명,결제구분\n'+`${R1},광진구청,위생과,김가람,9000,,계좌이체\n`);
+th=await thsOf('#csvResult');cb6=await confirmOf();
+ok(th.includes('결제구분')&&!th.includes('결제자·입금자명')&&cb6.th.includes('결제구분')&&!cb6.th.some(h=>/입금자명/.test(h))&&cb6.spans.every(n=>n===cb6.th.length)&&/계좌이체/.test(cb6.text),'18e 결제구분만 있으면 그 열만 '+JSON.stringify({th,cb6}));
+// 18f 6열 CSV에 따옴표 없는 10,000 → 칸이 첫 줄보다 많아짐(쉼표·따옴표 안내)
+await csvUp('n6f.csv',H6N+`${R1},광진구청,위생과,넘침,,10,000\n${R1},광진구청,위생과,멀쩡,,9000\n`);rr=await rowsOf();
+ok(/칸 수가 첫 줄보다 많아요/.test(by('넘침').err||'')&&/따옴표/.test(by('넘침').err||'')&&!by('멀쩡').err,'18f 6열 쉼표 금액 '+JSON.stringify(rr));
+// 18g 첫 줄이 틀리면 '기대한 첫 줄'로 6열을 보여 주고, 예전 8열도 쓸 수 있다고 말한다
+await csvUp('bad.csv','음식점,부서,이름,금액\n'+`${R1},위생과,김가람,9000\n`);s=await st();
+ok(/기대한 첫 줄: 음식점명,소속기관,부서명,직원명,급량개수,선금금액\n/.test(s.err)&&/급량개수,선금금액,입금자명,결제구분/.test(s.err),'18g 첫 줄 안내 '+s.err);
 ok(dialogs===0,'전 과정 기본 팝업 0회');
 ok(errs.length===0,'페이지 오류 0 '+errs.join('|'));
 console.log(`xlsx: ${pass} pass, ${fail} fail`);await b.close();fs.rmSync(tmp,{recursive:true,force:true});process.exit(fail?1:0);

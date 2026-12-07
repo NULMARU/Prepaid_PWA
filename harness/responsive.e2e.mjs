@@ -197,9 +197,34 @@ async function checkOnboardingStep1(page, label) {
     check(Boolean(r) && r.height >= 44, `${label} 온보딩 1/3: ${nm} 터치 타겟이 44px 미만 (${r ? Math.round(r.height) : '?'}px)`);
   });
 
-  // 검색 결과 — 첫 줄의 [이 가게] 버튼이 접힘 아래로 밀리면 고를 수가 없다.
+  // 지역 칸을 비운 채 [가게 찾기] → 서버로 곧장 가지 않고 결과 자리에 "지역 칸에 구·군을 적어 주세요" 안내 + 글씨 버튼.
+  //   계약: 그 상태에서도 가로 넘침 0, 안내 묶음과 글씨 버튼이 화면 폭 안(가로 스크롤 없이)이고 초기 뷰포트(스크롤 0) 안에서 보이며,
+  //   글씨 버튼은 다른 요소에 가려지지 않고 누를 자리가 40px 이상(색인 [공공데이터에서 다시 찾기]와 같은 기준).
   await page.locator('#setupStoreName').fill('하네스김밥');
+  const NR = '#dongBlock-setup .idx-block[data-state="need-region"]';
   await page.locator('[data-a="setup-store-search"]').click();
+  await page.waitForSelector(NR + ' [data-a="idx-old"]', { timeout: 8000 });
+  await noHorizontalOverflow(page, '온보딩 1/3(지역 안내)', label);
+  const nr = await page.evaluate(sel => {
+    window.scrollTo(0, 0);
+    const vh = window.innerHeight, cw = document.documentElement.clientWidth;
+    const b = document.querySelector(sel), btn = b.querySelector('[data-a="idx-old"]');
+    const over = [b, ...b.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > cw + 1 || r.left < -1 || e.scrollWidth > e.clientWidth + 1); }).map(e => e.className || e.tagName);
+    const bb = b.getBoundingClientRect(), r = btn.getBoundingClientRect();
+    const cy = r.top + r.height / 2, hit = (cy >= 0 && cy <= vh) ? document.elementFromPoint(r.left + r.width / 2, cy) : null;
+    return { vh, cw, scrollY: window.scrollY, over, block: { top: bb.top, bottom: bb.bottom, left: bb.left, right: bb.right }, btn: { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }, own: !!hit && (hit === btn || btn.contains(hit)) };
+  }, NR);
+  check(nr.scrollY === 0, `${label} 온보딩 1/3(지역 안내): 검사는 초기 뷰포트(스크롤 0)에서 이뤄져야 한다`);
+  check(nr.over.length === 0, `${label} 온보딩 1/3(지역 안내): 안내 묶음 안에서 화면 폭을 넘는 요소가 있다 (${JSON.stringify(nr.over)})`);
+  [['안내 묶음', nr.block], ['[이름만으로 찾기] 글씨 버튼', nr.btn]].forEach(([nm, r]) => {
+    check(r.left >= -1 && r.right <= nr.cw + 1, `${label} 온보딩 1/3(지역 안내): ${nm}이(가) 화면 밖으로 나갔다 (${Math.round(r.left)}~${Math.round(r.right)} / 폭 ${nr.cw})`);
+    check(r.top >= -1 && r.bottom <= nr.vh + 1, `${label} 온보딩 1/3(지역 안내): ${nm}이(가) 스크롤 없이 보이지 않는다 (아래로 ${Math.max(0, Math.round(r.bottom - nr.vh))}px 벗어남 / vh ${nr.vh})`);
+  });
+  check(nr.own, `${label} 온보딩 1/3(지역 안내): [이름만으로 찾기] 글씨 버튼이 다른 요소에 가려졌다(가운데 점이 자기 자신이 아님)`);
+  check(nr.btn.height >= 40, `${label} 온보딩 1/3(지역 안내): [이름만으로 찾기] 누를 자리가 40px 미만 (${Math.round(nr.btn.height)}px)`);
+
+  // 검색 결과 — 첫 줄의 [이 가게] 버튼이 접힘 아래로 밀리면 고를 수가 없다. (안내의 글씨 버튼 = 예전 이름 검색)
+  await page.locator(NR + ' [data-a="idx-old"]').click();
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
   await noHorizontalOverflow(page, '온보딩 1/3(결과)', label);
   const found = await measure();

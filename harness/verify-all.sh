@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 RELAY="${RELAY:-https://prepaid-relay.sulsul-plus.workers.dev}"
 PAGES="${PAGES:-https://agency.bapjangbu.com}"
 APP="${APP:-https://app.bapjangbu.com/}"
-pass=0; fail=0
+pass=0; fail=0; noted=0
+note(){ echo "  ⚠️ 참고: $1"; noted=$((noted+1)); }
 ok(){ if [ "$1" = "0" ]; then echo "  ✅ $2"; pass=$((pass+1)); else echo "  ❌ $2"; fail=$((fail+1)); fi; }
 
 echo "=================================================="
@@ -32,21 +33,36 @@ node harness/phase2.live.mjs "$RELAY" >/tmp/v3.log 2>&1; test $? -eq 0; ok $? "p
 # 그래서 생존 확인은 우편번호(ASCII)로 하고, 상호는 서버가 받아온 후보에서 걸러 준다.
 # 공공 API는 가끔 한 번 응답에 30초 넘게 걸리거나 오류를 준다(2026-11-14 배포 직후 실측 — 우리 서버는 정상).
 # 한 번의 지연을 "0건"으로 읽지 않도록 최대 70초를 기다리고, 0건이면 두 번 더 물어본다.
-pubcount() { # <쿼리스트링>
-  local n=0 i
+# 가게 찾기의 주 경로는 가게 색인([3]의 '가게 색인' 항목)이고, 아래 셋은 예전 길(중계 서버가 공공데이터 서버에 직접 묻기)이다.
+# 공공데이터가 느린 날(중계 서버가 503 public_api_timeout)은 우리 결함이 아니므로 '참고'로 적고 실패로 세지 않는다(2026-12-07).
+# 그 밖의 답(500·빈 목록·접속 불가·폐업 포함)은 실패다. 느린 날이어도 중계 서버 자체는 [3]의 '중계 서버' 항목이 따로 본다.
+pubprobe(){ # $1=질의 $2=본문을 남길 파일 → 출력 "<건수> <ok|slow|bad>"
+  local i raw code body n
   for i in 1 2 3; do
-    n=$(curl -s -m 70 "$RELAY/api/restaurants?$1" | python3 -c "import sys,json;d=json.load(sys.stdin);print(len(d) if isinstance(d,list) else 0)" 2>/dev/null)
-    [ "${n:-0}" -gt 0 ] && break
+    raw=$(curl -s -m 70 -w '\n%{http_code}' "$RELAY/api/restaurants?$1"); code="${raw##*$'\n'}"; body="${raw%$'\n'*}"
+    n=$(printf '%s' "$body" | python3 -c "import sys,json;d=json.load(sys.stdin);print(len(d) if isinstance(d,list) else 0)" 2>/dev/null)
+    if [ "${n:-0}" -gt 0 ]; then printf '%s' "$body" > "$2"; echo "$n ok"; return; fi
     sleep 5
   done
-  echo "${n:-0}"
+  if [ "$code" = "503" ] && printf '%s' "$body" | grep -q 'public_api_timeout'; then echo "0 slow"; else echo "0 bad"; fi
 }
-N=$(pubcount "zip=05021")
-test "${N:-0}" -gt 0; ok $? "공공API 실검색(우편번호) — ${N:-0}건"
-NQ=$(pubcount "zip=05021&q=%EB%8F%84%EC%BF%84")
-test "${NQ:-0}" -gt 0; ok $? "공공API 상호 필터(우편번호+상호) — ${NQ:-0}건"
-PE=$(curl -s "$RELAY/api/restaurants?zip=05021" | python3 -c "import sys,json;d=json.load(sys.stdin);print('OK' if not any('폐업' in x['status'] for x in d) else 'BAD')" 2>/dev/null)
-test "$PE" = "OK"; ok $? "폐업 자동 제외"
+pubitem(){ # $1=건수 $2=상태 $3=이름
+  case "$2" in
+    ok) ok 0 "$3 — $1건";;
+    slow) note "$3 — 공공데이터 서버가 느려 확인하지 못함(우리 결함 아님 · 가게 찾기는 색인으로 동작)";;
+    *) ok 1 "$3 — 0건";;
+  esac
+}
+rm -f /tmp/vpub1.json /tmp/vpub2.json
+read -r N NS <<<"$(pubprobe "zip=05021" /tmp/vpub1.json)"
+pubitem "$N" "$NS" "공공API 실검색(우편번호)"
+read -r NQ NQS <<<"$(pubprobe "zip=05021&q=%EB%8F%84%EC%BF%84" /tmp/vpub2.json)"
+pubitem "$NQ" "$NQS" "공공API 상호 필터(우편번호+상호)"
+if [ "$NS" = "ok" ]; then
+  PE=$(python3 -c "import sys,json;d=json.load(open('/tmp/vpub1.json'));print('OK' if not any('폐업' in x['status'] for x in d) else 'BAD')" 2>/dev/null)
+  test "$PE" = "OK"; ok $? "폐업 자동 제외"
+elif [ "$NS" = "slow" ]; then note "폐업 자동 제외 — 공공데이터 서버가 느려 확인하지 못함"
+else ok 1 "폐업 자동 제외"; fi
 curl -s -X POST "$RELAY/api/submit" -H "Content-Type: application/json" -d '{"summary":{},"blob":{"ciphertext":{"items":[1]}}}' | grep -q "형식 오류"; ok $? "평문 개인정보 제출 거부 (불변식 §1.2-1)"
 
 echo; echo "[3] 3개 앱 접속"
@@ -67,7 +83,7 @@ IDXB=$(curl -s -m 20 "${APP}storeidx/meta.json" | python3 -c "import sys,json,da
 case "${IDXB:-none}" in OLD:*|none) false;; *) true;; esac; ok $? "가게 색인 (기준일 ${IDXB:-없음})"
 
 echo; echo "=================================================="
-echo " 결과: $pass 통과 / $fail 실패"
+echo " 결과: $pass 통과 / $fail 실패$( [ "$noted" != "0" ] && echo " / 참고 $noted" )"
 echo "=================================================="
-if [ "$fail" = "0" ]; then echo "🎉 전부 통과 — 시스템 정상"; else echo "⚠️ 실패 항목 로그: /tmp/v1.log ~ /tmp/v9.log (v7 정적 · v8 링크 · v9 갱신 보존)"; fi
+if [ "$fail" = "0" ] && [ "$noted" != "0" ]; then echo "✅ 실패 없음 — 참고 ${noted}건은 공공데이터 서버가 느려 확인하지 못한 항목(다른 날 다시 확인)"; elif [ "$fail" = "0" ]; then echo "🎉 전부 통과 — 시스템 정상"; else echo "⚠️ 실패 항목 로그: /tmp/v1.log ~ /tmp/v9.log (v7 정적 · v8 링크 · v9 갱신 보존)"; fi
 exit $fail

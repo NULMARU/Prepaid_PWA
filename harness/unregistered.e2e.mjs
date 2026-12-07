@@ -117,6 +117,9 @@ async function scenario(tag, offline) {
     apiMode = 'store-found'; expectErrors = true;
     await page.locator('[data-a="relay-find-store"]').click(); await page.waitForSelector('#storeName');
     await page.fill('#storeName', '수동장부식당'); await page.click('[data-a="relay-search-stores"]');
+    // 지역 칸이 비면 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버 호출 없음) — 그 글씨 버튼이 예전 이름 검색이다.
+    await page.waitForSelector('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 8000 });
+    await page.click('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]');
     await page.waitForSelector('[data-a="relay-pick-store"]', { timeout: 8000 });
     await page.click('[data-a="relay-pick-store"]');
     await page.waitForFunction(() => !document.querySelector('.modal') && !document.querySelector('.busy'), null, { timeout: 15000 }).catch(() => {});
