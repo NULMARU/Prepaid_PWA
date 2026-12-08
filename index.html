@@ -172,8 +172,12 @@
 .notice-money{font-size:11.5px;line-height:1.6;color:var(--warn);background:var(--warn-soft);border:1px solid #e8c9a0;border-radius:10px;padding:8px 10px}
 /* 홈 퀵액션(보조 버튼) */
 .quick-actions{display:flex;gap:8px}
-.quick-action{flex:1;min-height:48px;background:#fff;border:1.5px solid var(--line);color:var(--primary);font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px}
+/* beta.65: 버튼이 셋([한 명씩 등록] 추가)이라 폭을 똑같이 셋으로 나누면 360px 폰에서 긴 이름이 두 줄로 꺾인다 →
+   글자 길이만큼 차지하고 남는 폭을 나눠 갖게(1 1 auto) 하고, 한 줄로 고정한다. 좁은 폰(≤400px)은 글자 14px·안쪽 여백을 줄인다. */
+.quick-action{flex:1 1 auto;min-width:0;min-height:48px;padding:0 8px;white-space:nowrap;background:#fff;border:1.5px solid var(--line);color:var(--primary);font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px}
 .quick-action:active{background:var(--primary-soft)}
+@media(max-width:400px){.quick-action{font-size:14px;gap:4px;padding:0 4px}}
+@media(max-width:340px){.quick-action{white-space:normal}}
 
 /* ─── 요약/액션 ─── */
 .actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -231,6 +235,9 @@
 .form{display:grid;gap:12px}
 .quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .quick button{font-size:16px;font-weight:700;background:var(--primary-soft);color:var(--primary);border:1.5px solid #ccdce8}
+/* beta.65: 선금 빠른 금액 — 금액이 길다(100,000원). 숫자가 두 줄로 꺾이지 않게 한 줄 고정, 자리가 모자라면 버튼째 다음 줄로. */
+.quick.dep{display:flex;flex-wrap:wrap}.quick.dep button{flex:1 1 0;min-width:max-content;white-space:nowrap;padding-left:8px;padding-right:8px}
+@media(max-width:400px){.quick.dep button{font-size:15px;padding-left:6px;padding-right:6px}}
 .receipt{display:grid;gap:6px;padding:14px;border:1.5px solid var(--line);border-radius:12px;background:#fafbfd;margin-bottom:12px}
 .receipt-row{display:flex;justify-content:space-between;gap:12px;font-size:15px}
 .signature{width:100%;height:180px;display:block;background:#fff;touch-action:none}
@@ -729,7 +736,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 'use strict';
 // beta.60b(이름): 화면에 보이는 대표 이름은 BRAND('밥장부'). APP('선입금대장')은 백업 파일 **안에** 적히는 값(appName)이라 그대로 둔다 —
 //   파일 형식 불변(예전 파일·새 파일 모두 같은 값). 복원·되찾기는 appName을 검사하지 않는다(값을 지나 보낼 뿐). 화면 문구에 APP를 쓰지 말 것.
-const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.64',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
+const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.65',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
 // 네이버 지도 검색 딥링크(참고·안내용) — 상호+주소 앞 3토큰(시도·시군구·도로명)으로 검색을 좁힌다.
 // 스킴·호스트 고정 + encodeURIComponent 값 인코딩이라 상호에 어떤 문자가 와도 링크 주입이 안 된다.
 // ⚠️ 이 링크는 편의 기능이다 — 가게 실존·소유 확인은 관리번호 대조·열쇠 지문이 담당한다.
@@ -765,7 +772,7 @@ const COMMON_DEPTS=[...DEFAULT_DEPTS];
 //   custAmount = 작성 중인 금액, pendingAmount·pendingSign = 사장님께 넘긴 요청의 내용.
 //   저장소·서버·백업 어디에도 나가지 않는다(state.data 바깥이라 backupCore/repo.apply의 사정권 밖이다).
 //   "손님은 요청을 만들고, 사장님은 기록을 만든다" — 이 4개는 요청이지 기록이 아니다.
-const state={loaded:false,mode:'준비 중',screen:'home',formDrafts:{},search:'',deptFilter:'',historyTab:'date',historyEmployeeId:'',historyMonth:null,modal:null,toast:'',toastTimer:null,busy:'',expandedDepts:{},expandedEmps:{},homeExpanded:{},settingsOpen:{},pinLocked:true,pinInput:'',pinFails:0,pinMode:'',pinSetup1:'',pinMsg:'',pinRecovery:false,pinRecoveryAt:0,allowLockedRestore:false,recoveryPass:'',pinDelayUntil:0,lockView:'customer',pinContext:'',custQuery:'',custStage:'search',custSelectedId:'',custVerify:null,custAmount:'',pendingCustomerId:'',pendingCustomerAt:0,pendingAmount:0,pendingSign:'',pendingExpired:false,backupConfirmed:false,setupStep:1,setupSelected:null,setupDepts:[],setupGuide:false,setupTermsAgreed:false,setupManualMode:false,setupManualDraft:{name:'',addr:'',tel:''},setupPickedStore:null,setupStoreQ:'',setupStoreRegion:'',setupStoreResults:[],setupStoreRegisteredIds:[],setupStoreSearching:false,setupStoreSearched:false,setupStoreFilteredOut:false,setupStoreUsedZip:false,inboxCount:null,storeBannerDismissed:false,keyBackupBannerDismissed:false,backupReminderDismissed:false,guardBannerDismissed:false,pendingOwnHasKey:false,agencyData:null,agencyError:'',regionSelected:'',agencySelected:'',deptCache:{},qrAvailable:false,data:{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[...DEFAULT_DEPTS]}}};
+const state={loaded:false,mode:'준비 중',screen:'home',formDrafts:{},search:'',deptFilter:'',historyTab:'date',historyEmployeeId:'',historyMonth:null,modal:null,toast:'',toastTimer:null,busy:'',expandedDepts:{},expandedEmps:{},homeExpanded:{},homeFilterClosed:{},homeFilterSig:'',settingsOpen:{},pinLocked:true,pinInput:'',pinFails:0,pinMode:'',pinSetup1:'',pinMsg:'',pinRecovery:false,pinRecoveryAt:0,allowLockedRestore:false,recoveryPass:'',pinDelayUntil:0,lockView:'customer',pinContext:'',custQuery:'',custStage:'search',custSelectedId:'',custVerify:null,custAmount:'',pendingCustomerId:'',pendingCustomerAt:0,pendingAmount:0,pendingSign:'',pendingExpired:false,backupConfirmed:false,setupStep:1,setupSelected:null,setupDepts:[],setupGuide:false,setupTermsAgreed:false,setupManualMode:false,setupManualDraft:{name:'',addr:'',tel:''},setupPickedStore:null,setupStoreQ:'',setupStoreRegion:'',setupStoreResults:[],setupStoreRegisteredIds:[],setupStoreSearching:false,setupStoreSearched:false,setupStoreFilteredOut:false,setupStoreUsedZip:false,inboxCount:null,storeBannerDismissed:false,keyBackupBannerDismissed:false,backupReminderDismissed:false,guardBannerDismissed:false,pendingOwnHasKey:false,agencyData:null,agencyError:'',regionSelected:'',agencySelected:'',deptCache:{},qrAvailable:false,data:{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[...DEFAULT_DEPTS]}}};
 // lastInputAt = 마지막 **사용자 조작** 시각. 유휴 만료의 유일한 기준이다(렌더는 이 값을 건드리지 못한다).
 //   init()이 첫 render를 부르기 전에 반드시 초기화돼 있어야 하므로 선언을 여기(최상단 상태 묶음)에 둔다.
 let lastInputAt=Date.now();
@@ -843,6 +850,8 @@ verifyChain,verifyBalanceFor,chainTip,
 assignDuplicateSuffix,isCsvTotalRow,
 // beta.63: 손님 검색 순위(순수 계산 — 이름과 검색어 두 글자열만 받는다).
 custNameRank,custQueryCanMid,custAutoPick:(rows,q)=>custAutoPick(rows,q),
+// beta.65: '한 명씩 등록'의 빠른 금액(순수 계산 — 넘겨 준 거래 배열만 센다, 저장·전송 없음).
+depositQuickAmounts:(txs)=>depositQuickAmounts(txs),
 deptMoveCandidates:(rows,patches,skip)=>deptMoveCandidates(rows,patches,skip?new Set(skip):null).map(c=>({i:c.i,empId:c.emp.id,fromDept:c.fromDept,toDept:c.toDept})),txClock:()=>num(__txClock),txOrder:list=>sortTxAsc(list||state.data.transactions).map(t=>t.id),
 lockState:()=>({locked:!!state.pinLocked,lockView:state.lockView,pinContext:str(state.pinContext),pinRecovery:!!state.pinRecovery,recoveryLeft:recoveryLeft(),allowLockedRestore:!!state.allowLockedRestore,pinMode:str(state.pinMode),recoveryPassHeld:!!state.recoveryPass,pinFails:num(state.pinFails),pinDelayLeft:pinDelayLeft(),pendingCustomerId:str(state.pendingCustomerId),custQuery:str(state.custQuery),custStage:str(state.custStage),
 // B단계 요청(휘발성)의 관측점. 서명은 **길이만** 내보낸다(그림 자체는 훅으로도 꺼내지 않는다) —
@@ -3901,6 +3910,22 @@ const stat=new Map();uses.forEach((t,i)=>{const a=num(t.amount);const v=stat.get
 const top=[...stat.entries()].sort((x,y)=>(y[1].n-x[1].n)||(y[1].last-x[1].last)).slice(0,3).map(x=>x[0]);
 for(const f of CUST_QUICK_FALLBACK){if(top.length>=3)break;if(!top.includes(f))top.push(f)}
 return top.slice(0,3).sort((a,b)=>a-b)}
+// ── 선금 빠른 금액 (beta.65) ─────────────────────────────────────────────────
+// '한 명씩 등록' 창의 빠른 금액은 예전에 9,000/18,000/27,000원 고정이었다(한 끼 값 — 선금으로는 거의 쓰이지 않는 금액).
+//   이제 이 가게에서 **사장님이 손으로 올린 선금**(한 명씩 등록·빠른 등록·추가 충전, 취소된 것 제외) 최근 200건에서
+//   두 번 넘게 나온 금액만, 많이 나온 순으로 3개까지(같은 횟수면 더 최근 것) → 오름차순으로 보여 준다.
+//   **명단으로 한꺼번에 들어온 선금은 세지 않는다**(사용자 결정 2026-12-08) — 공공기관 신청 승인·직접 전달(BATCH_REASONS)과 엑셀 명단(CSV).
+//   명단 한 장이 수십 건이라, 넣으면 손으로 올리는 손님(개인·회사)의 금액이 밀려난다.
+//   두 번 넘게 나온 금액이 없으면(새 가게·금액이 제각각인 가게) **버튼 줄 자체를 그리지 않는다** — 맞지 않는 금액을 권하지 않는다.
+//   저장하지 않는다(새 meta 키 없음) — 장부에서 그때그때 센다.
+const DEPOSIT_LIST_REASONS={'CSV 임포트':1,'CSV 추가 충전':1};
+function depositQuickAmounts(list){const txs=Array.isArray(list)?list:((state.data&&state.data.transactions)||[]);
+const off=new Set(txs.filter(t=>(t.type==='void'||t.type==='adjust')&&t.targetTransactionId).map(t=>str(t.targetTransactionId)));
+const deps=sortTxAsc(txs.filter(t=>(t.type==='open'||t.type==='topup')&&!off.has(str(t.id))&&num(t.amount)>0&&!BATCH_REASONS[str(t.reason)]&&!DEPOSIT_LIST_REASONS[str(t.reason)])).slice(-200);
+const stat=new Map();deps.forEach((t,i)=>{const a=num(t.amount);const v=stat.get(a)||{n:0,last:-1};v.n+=1;v.last=i;stat.set(a,v)});
+return [...stat.entries()].filter(x=>x[1].n>=2).sort((x,y)=>(y[1].n-x[1].n)||(y[1].last-x[1].last)).slice(0,3).map(x=>x[0]).sort((a,b)=>a-b)}
+function depositQuickHtml(){const q=depositQuickAmounts();if(!q.length)return '';
+return `<div class="field" id="empQuick"><label>자주 받은 금액</label><div class="quick dep">${q.map(v=>`<button data-a="fill-open" data-amount="${v}">${esc(money(v))}</button>`).join('')}</div></div>`}
 function custComposeActive(){return !!(lockScreenActive()&&state.lockView==='customer'&&customerViewAllowed()&&state.custStage==='compose')}
 // "손님이 지금 뭔가 적어 두었는가" — 금액(state)이든 서명 획(캔버스)이든 하나라도 있으면 참.
 //   ⚠️ 서명은 state가 아니라 캔버스에만 산다(사본 없음 = '요청은 휘발성'). 그래서 여기서도 캔버스를
@@ -4452,7 +4477,9 @@ function statusPillsHtml(){const pills=[];const reg=relayRegistered();if(!naviga
 if(reg)pills.push(serverRegGone()?`<span class="pill pill-alert-soft">공공기관 명단 받기: 등록이 해제되어 있어요</span>`:`<span class="pill pill-relay">공공기관 명단 받는 중</span>`);
 else pills.push(storeBlocked()?`<span class="pill pill-alert-soft">공공기관 명단 받기: 다른 기기에 등록됨</span>`:`<span class="pill pill-muted">공공기관 명단 받기: 등록 안 됨</span>`);
 const n=num(state.inboxCount);if(reg&&n>0&&!serverRegGone())/* beta.63: 등록이 풀려 있으면 예전에 센 건수로 "눌러서 확인"을 권하지 않는다 */pills.push(`<button class="pill pill-alert" data-a="relay-inbox">📩 새 명단 신청 ${n}건 — ${navigator.onLine?'눌러서 확인':'인터넷 연결 후 확인'}</button>`);return pills.length?`<div class="pill-row">${pills.join('')}</div>`:''}
-function quickActionsHtml(){return `<div class="quick-actions"><button class="quick-action" data-a="quick-find-emp"><span aria-hidden="true">👤</span> 직원 찾기</button><button class="quick-action" data-a="quick-history"><span aria-hidden="true">🕐</span> 이력 보기</button></div>`}
+// beta.65(사용자 요청): 한두 명을 그때그때 올리는 일은 홈에서 바로 — [한 명씩 등록]은 설정 > 수동 등록의 그 창을 그대로 연다(같은 저장 길).
+//   액션 이름을 따로 둔다(home-add-employee) — 설정의 add-employee와 섞이지 않게. 검색 결과 한 명 확대 화면(손님에게 보여 주는 화면)에는 넣지 않는다.
+function quickActionsHtml(withAdd){return `<div class="quick-actions"><button class="quick-action" data-a="quick-find-emp"><span aria-hidden="true">👤</span> 직원 찾기</button><button class="quick-action" data-a="quick-history"><span aria-hidden="true">🕐</span> 이력 보기</button>${withAdd?'<button class="quick-action" data-a="home-add-employee"><span aria-hidden="true">＋</span> 한 명씩 등록</button>':''}</div>`}
 // 빈 화면은 "안내"로 끝내지 않고 바로 누를 수 있는 다음 행동(CTA)을 준다.
 // beta.53 — 홈 그룹이 하나뿐일 때 자동으로 펼치는 최대 인원. 작은 가게(몇 명뿐)는 지금처럼 탭 없이 바로 보이고,
 //   한 그룹에 사람이 많은 가게(예: 소속 '개인' 손님 20명)는 접힌 헤더(인원·잔액 소계)로 시작해 홈이 끝없이 길어지지 않는다.
@@ -4460,17 +4487,25 @@ function quickActionsHtml(){return `<div class="quick-actions"><button class="qu
 const HOME_SINGLE_GROUP_AUTO_OPEN_MAX=8;
 function homeHtml(d){const pills=statusPillsHtml();if(!d.filtered.length)return `${pills}<div class="card empty">${(state.search.trim()||state.deptFilter)?'검색 결과가 없습니다.<br><button class="btn" data-a="reset-filter" style="margin-top:12px">초기화</button>':'아직 올린 직원이 없어요.<br>공공기관에서 받거나 직접 올릴 수 있어요.<br><button class="btn-primary" data-a="guide-add-employee" style="margin-top:14px;min-height:56px;padding:0 22px;font-size:16px;font-weight:700">＋ 한 명씩 올리기</button>'}</div>`;const todayUse=state.data.transactions.filter(t=>t.type==='use'&&sameDay(txDispTime(t),now())&&!d.voided.has(t.id)).reduce((s,t)=>s+num(t.amount),0);
 // 그룹 헤더는 접힘/펼침 아코디언(설정의 toggle-dept와 같은 조작감, 상태는 홈 전용 키 state.homeExpanded).
-// 자동 펼침: 그룹이 1개뿐(단, 인원 HOME_SINGLE_GROUP_AUTO_OPEN_MAX 이하) / 검색어·부서 필터가 켜져 있을 때(검색이 "안 되는 것처럼" 보이지 않게).
-// beta.53: 그룹이 1개라도 인원이 많으면(개인 손님 20명 등) 접힌 채 시작하고 다른 그룹처럼 탭으로 펼치고 접는다(data-forced 없음).
-const forceOpen=!!(state.search.trim()||state.deptFilter)||(d.homeGroups.length===1&&num(d.homeGroups[0].count)<=HOME_SINGLE_GROUP_AUTO_OPEN_MAX);
-const groupsHtml=d.homeGroups.map(g=>{const open=forceOpen||!!state.homeExpanded[g.key];const balCls=g.totalBalance<0?'negative':g.totalBalance===0?'zero':'';
+// 처음부터 펼쳐 두는 경우: 그룹이 1개뿐(단, 인원 HOME_SINGLE_GROUP_AUTO_OPEN_MAX 이하) / 검색어·부서 필터가 켜져 있을 때(검색이 "안 되는 것처럼" 보이지 않게).
+// beta.53: 그룹이 1개라도 인원이 많으면(개인 손님 20명 등) 접힌 채 시작하고 다른 그룹처럼 탭으로 펼치고 접는다.
+// beta.65(현장 보고 — "토글이 접히지 않는다"): **그룹 머리는 언제 눌러도 접히고 펴진다.** 예전에는 자동으로 펼친 상태(그룹 1개·8명 이하, 검색·소속 필터)에서
+//   머리를 눌러도 아무 일이 없었다(▼ 화살표는 보이는데 눌러도 그대로 — 고장으로 읽힌다). 자동 펼침은 "처음 모습"일 뿐 잠금이 아니다.
+//   ① 평소: 열림 = state.homeExpanded[key]. 그룹이 1개·8명 이하이고 아직 누른 적이 없으면 열림으로 적어 둔다(그 뒤로는 보통 그룹과 같다 —
+//      홈에서 다른 소속의 사람을 올려 그룹이 둘이 되어도 보고 있던 목록이 저절로 접히지 않는다).
+//   ② 검색·소속 필터 중: 전부 펼친 채 시작하고, 접은 그룹만 state.homeFilterClosed에 적는다. 검색어·필터가 바뀌면 비운다 —
+//      접어 둔 표시가 다음 검색 결과를 가리지 않고, 평소 상태(homeExpanded)를 건드리지 않는다(검색 중의 탭이 검색을 지운 뒤에 남지 않는다).
+const filterOn=!!(state.search.trim()||state.deptFilter);const fsig=state.search.trim()+'\u0001'+state.deptFilter;
+if(state.homeFilterSig!==fsig){state.homeFilterSig=fsig;state.homeFilterClosed={}}
+if(!filterOn&&d.homeGroups.length===1&&num(d.homeGroups[0].count)<=HOME_SINGLE_GROUP_AUTO_OPEN_MAX&&state.homeExpanded[d.homeGroups[0].key]===undefined)state.homeExpanded[d.homeGroups[0].key]=true;
+const groupsHtml=d.homeGroups.map(g=>{const open=filterOn?!state.homeFilterClosed[g.key]:!!state.homeExpanded[g.key];const balCls=g.totalBalance<0?'negative':g.totalBalance===0?'zero':'';
 const body=!open?'':(g.subs?g.subs.map(s=>`${s.dept?`<div class="group-sub">${esc(s.dept)}</div>`:''}${s.items.map(empCard).join('')}`).join(''):g.items.map(empCard).join(''));
-return `<div class="card group"><div class="group-head" data-a="toggle-home-group" data-g="${esc(g.key)}"${forceOpen?' data-forced="1"':''} role="button" tabindex="0" aria-expanded="${open?'true':'false'}"><div class="group-headline"><span class="group-toggle" aria-hidden="true">${open?'▼':'▶'}</span><div><div class="group-title">${esc(g.label)}</div><div class="group-meta">직원 ${g.count}명</div></div></div><div class="bal ${balCls}">${money(g.totalBalance)}</div></div>${body}</div>`}).join('');
+return `<div class="card group"><div class="group-head" data-a="toggle-home-group" data-g="${esc(g.key)}"${filterOn?' data-filter="1"':''} role="button" tabindex="0" aria-expanded="${open?'true':'false'}"><div class="group-headline"><span class="group-toggle" aria-hidden="true">${open?'▼':'▶'}</span><div><div class="group-title">${esc(g.label)}</div><div class="group-meta">직원 ${g.count}명</div></div></div><div class="bal ${balCls}">${money(g.totalBalance)}</div></div>${body}</div>`}).join('');
 const summary=`<div class="card summary"><div>오늘 사용 ${money(todayUse)}</div><div class="v">전체 잔액 ${money(d.total)}</div></div>`;
 // 검색 결과가 딱 1명이면 그룹 헤더 없이 그 한 명만 크게 보여준다(손님 앞에서 동료 정보가 함께 보이지 않게).
 // 이 화면은 손님에게 그대로 보여주는 용도이므로 가게 매출이 드러나는 요약 카드(오늘 사용·전체 잔액)도 함께 감춘다.
-if(state.search.trim()&&d.filtered.length===1)return `${pills}${quickActionsHtml()}${soloEmpCard(d.filtered[0])}`;
-return `${pills}${summary}${quickActionsHtml()}${groupsHtml}`}
+if(state.search.trim()&&d.filtered.length===1)return `${pills}${quickActionsHtml(false)}${soloEmpCard(d.filtered[0])}`;
+return `${pills}${summary}${quickActionsHtml(true)}${groupsHtml}`}
 // 확대 카드 — empCard와 같은 조작(사용·증표·이력)을 그대로 두고 크기만 키운다(크기는 .card.employee.solo CSS).
 function soloEmpCard(e){const c=e.balance<0?'negative':e.balance===0?'zero':'';const initial=esc(Array.from(str(e.name))[0]||'?');return `<div class="card employee solo" style="display:flex;align-items:center;gap:12px"><div class="emp-avatar" aria-hidden="true">${initial}</div><div class="employee-main" data-a="history-for" data-id="${esc(e.id)}"><div class="name">${esc(e.name)}</div><div class="dept">${esc(orgDeptLabel(e)||'부서 없음')}${e.note?' · '+esc(e.note):''}</div></div><div class="bal ${c}" style="margin:0;white-space:nowrap">${money(e.balance)}</div><button class="small" data-a="receipt" data-id="${esc(e.id)}" aria-label="${esc(e.name)} 잔액증표 보기" title="잔액증표(명함)" style="flex:0 0 auto;min-width:48px;font-size:20px">🧾<span class="rcpt-label">증표</span></button><button class="btn-primary" data-a="use" data-id="${esc(e.id)}" style="flex:0 0 auto">사용</button></div>`}
 function empCard(e){const c=e.balance<0?'negative':e.balance===0?'zero':'';const initial=esc(Array.from(str(e.name))[0]||'?');return `<div class="card employee" style="display:flex;align-items:center;gap:12px"><div class="emp-avatar" aria-hidden="true">${initial}</div><div class="employee-main" data-a="history-for" data-id="${esc(e.id)}"><div class="name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div><div class="dept" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(orgDeptLabel(e)||'부서 없음')}${e.note?' · '+esc(e.note):''}</div></div><div class="bal ${c}" style="margin:0;white-space:nowrap;font-size:20px">${money(e.balance)}</div><button class="small" data-a="receipt" data-id="${esc(e.id)}" aria-label="${esc(e.name)} 잔액증표 보기" title="잔액증표(명함)" style="flex:0 0 auto;min-width:44px;font-size:18px">🧾<span class="rcpt-label">증표</span></button><button class="btn-primary" data-a="use" data-id="${esc(e.id)}" style="min-width:auto;padding:10px 16px;flex:0 0 auto">사용</button></div>`}
@@ -4537,7 +4572,7 @@ function navHtml(){return `<div class="nav"><button class="${state.screen==='hom
 // ── 모달 HTML ──
 function modalHtml(d){if(!state.modal)return '';
 if(state.modal.type==='terms'){return `<div class="modal-back"><div class="modal"><h2>약관 동의</h2><p class="help">서비스를 계속 이용하려면 약관에 동의해 주세요. 한 번만 확인하면 됩니다.</p>${termsAgreeBlockHtml('terms-toggle','termsChk',false)}<div class="modal-actions"><button class="btn-primary" id="termsAgreeBtn" data-a="terms-agree">동의하고 시작</button></div></div></div>`}
-if(state.modal.type==='employee'){const edit=state.modal.mode==='edit',e=edit?d.empMap.get(state.modal.id):null;return `<div class="modal-back"><div class="modal"><h2>${edit?'직원 정보 수정':'한 명씩 등록'}</h2><p class="help">${edit?'직원 기본 정보만 바뀝니다.':'초기 선입금액은 첫 거래로 등록됩니다.'}</p>${edit?'<p class="help emp-move-note">부서를 바꿔도 지난 기록과 잔액은 그대로 따라가요.</p>':''}<div class="form">${orgField('empOrg',e?e.org:'')}${deptField('empDept','부서명',e?e.dept:'','예: 거래처A')}${field('empName','직원명',e?e.name:'','예: 홍길동','text','data-modal-focus')}${!edit?`<div class="field"><label>빠른 금액</label><div class="quick"><button data-a="fill-open" data-amount="9000">9,000원</button><button data-a="fill-open" data-amount="18000">18,000원</button><button data-a="fill-open" data-amount="27000">27,000원</button></div></div>${field('empOpen','초기 선입금액','','예: 9000','number')}`:''}${field('empNote','메모',e?e.note:'','비고')}</div><div class="modal-actions"><button class="btn" data-a="close-modal">취소</button><button class="btn-primary" data-a="save-employee">${edit?'수정 저장':'직원 저장'}</button></div></div></div>`}
+if(state.modal.type==='employee'){const edit=state.modal.mode==='edit',e=edit?d.empMap.get(state.modal.id):null;return `<div class="modal-back"><div class="modal"><h2>${edit?'직원 정보 수정':'한 명씩 등록'}</h2><p class="help">${edit?'직원 기본 정보만 바뀝니다.':'초기 선입금액은 첫 거래로 등록됩니다.'}</p>${edit?'<p class="help emp-move-note">부서를 바꿔도 지난 기록과 잔액은 그대로 따라가요.</p>':''}<div class="form">${orgField('empOrg',e?e.org:'')}${deptField('empDept','부서명',e?e.dept:'','예: 거래처A')}${field('empName','직원명',e?e.name:'','예: 홍길동','text','data-modal-focus')}${!edit?`${depositQuickHtml()}${field('empOpen','초기 선입금액','','예: 100000','number')}`:''}${field('empNote','메모',e?e.note:'','비고')}</div><div class="modal-actions"><button class="btn" data-a="close-modal">취소</button><button class="btn-primary" data-a="save-employee">${edit?'수정 저장':'직원 저장'}</button></div></div></div>`}
 if(state.modal.type==='topup'){const e=d.empMap.get(state.modal.id);if(!e)return '';return `<div class="modal-back"><div class="modal"><h2>추가 충전</h2><p class="help">${esc(e.name)} · 현재 잔액 ${money(e.balance)}</p><div class="form">${field('topupAmount','충전 금액','9000','예: 9000','number')}${field('topupReason','사유','','예: 추가 선입금')}${txDateField('topupDate')}</div><div class="modal-actions"><button class="btn" data-a="close-modal">취소</button><button class="btn-primary" data-a="save-topup">충전 저장</button></div></div></div>`}
 if(state.modal.type==='adjust'){const e=d.empMap.get(state.modal.id);if(!e)return '';return `<div class="modal-back"><div class="modal"><h2>잔액 조정</h2><p class="help">현재 잔액은 ${money(e.balance)}입니다.</p><div class="form">${field('adjustBalance','새 잔액',String(e.balance),'예: 27000','number')}${field('adjustReason','조정 사유','','예: 장부 확인 후 정정')}${txDateField('adjustDate')}</div><div class="modal-actions"><button class="btn" data-a="close-modal">취소</button><button class="btn-warn" data-a="save-adjust">조정 저장</button></div></div></div>`}
 if(state.modal.type==='usage'){const e=d.empMap.get(state.modal.id);if(!e)return '';const smsPhone=state.modal.smsPhone||'';const smsBox=smsPhone?`<div class="field"><label>문자 안내 (선택)</label><div class="meta">${esc(formatPhone(smsPhone))} — 저장하면 증표 화면에 <b>[문자 안내 보내기]</b>가 나와요.<br>누르면 문자 앱이 열리고, <b>보내기</b>를 눌러 주세요(자동 발송은 되지 않습니다).</div></div>`:'';
@@ -4716,6 +4751,7 @@ const clickActions={
 'quick-history':()=>{state.screen='history';state.historyEmployeeId='';render()},
 'screen':(el)=>{state.screen=el.dataset.screen||'home';if(state.screen!=='history')state.historyEmployeeId='';render()},
 'add-employee':()=>{state.modal={type:'employee',mode:'add'};render()},
+'home-add-employee':()=>{state.modal={type:'employee',mode:'add'};render()},
 'edit-employee':(el)=>{state.modal={type:'employee',mode:'edit',id:el.dataset.id};render()},
 'topup':(el)=>{state.modal={type:'topup',id:el.dataset.id};render()},
 'adjust':(el)=>{state.modal={type:'adjust',id:el.dataset.id};render()},
@@ -4731,6 +4767,7 @@ const clickActions={
 // beta.55(C6): 증표 닫기 — 손님 요청에서 온 증표면 손님 화면(잠금)으로, 아니면 홈으로.
 'receipt-close':()=>{closeReceiptModal()},
 // 빠른 금액 — 한 번 눌러 채우고, 그대로 직접 수정할 수 있다('한 명씩 등록' 모달의 초기 선입금액 칸).
+//   beta.65: 버튼의 금액은 고정값이 아니라 depositQuickAmounts()가 장부에서 센 것이다(없으면 버튼도 없다).
 //   사용 등록 모달의 fill-use는 beta.44에서 버튼과 함께 제거했다(손님 요청 금액을 한 번 눌러 덮어쓰는
 //   경로를 없애는 것이 목적이었으므로, 액션 핸들러도 남겨 두지 않는다).
 'fill-open':(el)=>{const i=qs('empOpen');if(i)i.value=el.dataset.amount||''},
@@ -4824,9 +4861,9 @@ try{await navigator.clipboard.writeText(u);toast('네이버 지도 링크를 복
 //   키보드로 연 사장님이 자리를 잃지 않게 같은 직원의 토글에 포커스를 되돌린다(스크롤은 움직이지 않음).
 'toggle-emp':(el)=>{const id=el.dataset.id;if(!id)return;state.expandedEmps[id]=!state.expandedEmps[id];render();const b=[...document.querySelectorAll('[data-a="toggle-emp"]')].find(x=>x.dataset.id===id);if(b){try{b.focus({preventScroll:true})}catch(_){}}},
 // 홈 그룹 아코디언 — 설정의 toggle-dept와 같은 패턴, 상태만 홈 전용(state.homeExpanded, 세션 내 유지·영속화 없음)
-// 자동 펼침(그룹 1개·검색·필터)으로 강제 펼쳐진 그룹은 탭해도 아무 상태를 기록하지 않는다(data-forced).
-//   기록하면 "지금은 접히지 않는" 탭이 몰래 상태를 뒤집어, 검색을 지운 뒤 엉뚱하게 펼쳐지거나 접혀 보인다.
-'toggle-home-group':(el)=>{if(el.dataset.forced==='1')return;const k=el.dataset.g;state.homeExpanded[k]=!state.homeExpanded[k];render()},
+// beta.65: 머리는 언제 눌러도 접히고 펴진다. 검색·소속 필터 중(data-filter)의 탭은 그 검색 동안만 쓰는 표시(homeFilterClosed)에 적어, 평소 상태(homeExpanded)를 건드리지 않는다.
+//   (한 곳에 적으면 검색 중의 탭이 검색을 지운 뒤에도 남아, 엉뚱하게 펼쳐지거나 접혀 보인다 — beta.14 적대 검증의 '유령 토글'.)
+'toggle-home-group':(el)=>{const k=el.dataset.g;if(el.dataset.filter==='1')state.homeFilterClosed[k]=!state.homeFilterClosed[k];else state.homeExpanded[k]=!state.homeExpanded[k];render()},
 // 설정 카드 아코디언 — 세션 내 유지(state.settingsOpen). 영속화하지 않는다: 다음 실행에는 다시 접힌 상태로
 //   돌아가는 것이 이 기능의 목적이다(설정 화면을 열 때마다 7화면짜리 벽이 서지 않게).
 'toggle-settings-card':(el)=>{const k=str(el.dataset.card);if(!k)return;state.settingsOpen[k]=!state.settingsOpen[k];render()},
@@ -5059,6 +5096,9 @@ if(e.target.id==='agencySelectSetup'||e.target.id==='agencySelectSettings'){stat
 // ── CRUD ──
 // 동일인 판정 키는 empMatchKey = "소속·부서 표시 라벨|이름"(돈이 어긋나는 유일한 경로 — 절대 좁히지 말 것).
 // 화면에서 같아 보이는 직원 = 같은 직원. 레거시(org='', dept='기관명 부서명')와 신규 분리 저장은 라벨이 같아 동일인으로 묶인다.
+// beta.65: 홈에서 [한 명씩 등록]으로 올린 사람이 **바로 보이게** 한다 — 그 사람의 그룹을 펼치고, 지금 켜 둔 검색어·소속 필터에 걸리지 않으면 필터를 지운다
+//   (접힌 그룹 안이나 필터 밖에 들어가면 "등록이 안 된 것처럼" 보인다). 설정에서 올릴 때는 아무것도 하지 않는다. 화면 상태만 바꾼다(저장 값 없음).
+function homeRevealEmp(e){if(state.screen!=='home'||!e)return;const k=homeGroupKey(e),kw=state.search.trim();if((state.deptFilter&&state.deptFilter!==k)||(kw&&!nameMatches(e.name,kw))){state.search='';state.deptFilter=''}state.homeExpanded[k]=true;delete state.homeFilterClosed[k]}
 async function saveEmployee(){return withTxLock(async()=>{const org=str(qs('empOrg')&&qs('empOrg').value),dept=str(qs('empDept')&&qs('empDept').value),name=str(qs('empName')&&qs('empName').value),note=str(qs('empNote')&&qs('empNote').value),t=now();if(!name){toast('직원명을 입력하세요.');return}if(state.modal.mode==='edit'){const old=state.data.employees.find(v=>v.id===state.modal.id);if(!old){toast('직원을 찾을 수 없습니다.');return}const key=empMatchKey({org,dept,name});const dup=state.data.employees.find(v=>v.id!==old.id&&!v.isDeleted&&empMatchKey(v)===key);if(dup){toast('같은 이름과 소속·부서의 활성 직원이 이미 있습니다.');return}const next={...old,org,dept,name,note,updatedAt:t};
 // 소속·부서를 바꾸면 홈 그룹 분류 표식(orgKind)도 따라가야 한다 — 소속을 '개인'으로 바꿨는데 공공기관 부서 그룹에
 //   그대로 남으면 사장님이 옮길 방법이 없다. 소속·부서가 그대로면 표식을 유지한다(자동 등록 이력 보존).
@@ -5066,7 +5106,7 @@ async function saveEmployee(){return withTxLock(async()=>{const org=str(qs('empO
 //   공공기관 직원(orgKind:'public')이 다른 과로 옮기면 public을 잃고 홈에서 회사 그룹으로 넘어갔다. 소속을 바꿨을 때의 재분류는 그대로.
 if(str(old.org)!==org||(!org&&str(old.dept)!==dept))next.orgKind=orgKindFor(org);setBusy('저장 중입니다.');try{await repo.apply({employees:[next]});upsertEmp(next);state.modal=null;clearBusy();toast('직원 정보를 수정했습니다.')}catch(err){console.error(err);clearBusy();toast('직원 정보를 저장하지 못했어요. 다시 해 주세요.')}}else{const key=empMatchKey({org,dept,name});
 // beta.54: 삭제한(숨긴) 같은 이름은 등록을 막지 않는다 — 예전에는 활성 직원보다 먼저 걸려 "복원하세요"로 막혔다(되돌리기·삭제 뒤 같은 부서를 다시 쓰면 반드시 부딪힌다).
-const dup=state.data.employees.find(v=>!v.isDeleted&&empMatchKey(v)===key);const rawOpen=qs('empOpen')&&qs('empOpen').value;const open=rawOpen?parseWon(rawOpen):0;if(rawOpen&&isNaN(open)){toast('초기 선입금액은 정수(원 단위)만 입력할 수 있습니다.');return}if(open<0){toast('초기 선입금액은 0원 이상이어야 합니다.');return}if(wonTooBig(open)){toast(WON_MAX_MSG);return}if(dup){if(open<=0){toast('이미 등록된 직원입니다. 충전할 금액을 입력하세요.');return}const curBal=balanceOf(dup.id);if(!window.confirm(`"${name}" (${orgDeptLabel({org,dept})||'부서 없음'})은 이미 등록되어 있습니다.\n현재 잔액: ${money(curBal)}\n\n${money(open)}을 추가 충전하시겠습니까?`))return;setBusy('저장 중입니다.');const before=curBal;const tx=await makeTx({employeeId:dup.id,type:'topup',amount:open,beforeBalance:before,afterBalance:before+open,reason:'한 명씩 등록 추가 충전',note:note||'',createdAt:t});try{await repo.apply({transactions:[tx]});upsertTx(tx);state.modal=null;clearBusy();toast(`${name} ${money(open)} 추가 충전 완료`)}catch(err){console.error(err);clearBusy();toast('충전을 저장하지 못했어요. 다시 해 주세요.')}return}setBusy('저장 중입니다.');const emp={id:uid(),org,dept,name,note,orgKind:orgKindFor(org),isDeleted:false,phone:'',phoneConsent:false,yearMonth:'',createdAt:t,updatedAt:t};const txs=open>0?[await makeTx({employeeId:emp.id,type:'open',amount:open,beforeBalance:0,afterBalance:open,reason:'초기 선입금 등록',note:'',createdAt:t})]:[];try{await repo.apply({employees:[emp],transactions:txs});upsertEmp(emp);txs.forEach(upsertTx);state.modal=null;clearBusy();toast('직원을 등록했습니다.')}catch(err){console.error(err);clearBusy();toast('직원을 등록하지 못했어요. 다시 해 주세요.')}}})}
+const dup=state.data.employees.find(v=>!v.isDeleted&&empMatchKey(v)===key);const rawOpen=qs('empOpen')&&qs('empOpen').value;const open=rawOpen?parseWon(rawOpen):0;if(rawOpen&&isNaN(open)){toast('초기 선입금액은 정수(원 단위)만 입력할 수 있습니다.');return}if(open<0){toast('초기 선입금액은 0원 이상이어야 합니다.');return}if(wonTooBig(open)){toast(WON_MAX_MSG);return}if(dup){if(open<=0){toast('이미 등록된 직원입니다. 충전할 금액을 입력하세요.');return}const curBal=balanceOf(dup.id);if(!window.confirm(`"${name}" (${orgDeptLabel({org,dept})||'부서 없음'})은 이미 등록되어 있습니다.\n현재 잔액: ${money(curBal)}\n\n${money(open)}을 추가 충전하시겠습니까?`))return;setBusy('저장 중입니다.');const before=curBal;const tx=await makeTx({employeeId:dup.id,type:'topup',amount:open,beforeBalance:before,afterBalance:before+open,reason:'한 명씩 등록 추가 충전',note:note||'',createdAt:t});try{await repo.apply({transactions:[tx]});upsertTx(tx);homeRevealEmp(dup);state.modal=null;clearBusy();toast(`${name} ${money(open)} 추가 충전 완료`)}catch(err){console.error(err);clearBusy();toast('충전을 저장하지 못했어요. 다시 해 주세요.')}return}setBusy('저장 중입니다.');const emp={id:uid(),org,dept,name,note,orgKind:orgKindFor(org),isDeleted:false,phone:'',phoneConsent:false,yearMonth:'',createdAt:t,updatedAt:t};const txs=open>0?[await makeTx({employeeId:emp.id,type:'open',amount:open,beforeBalance:0,afterBalance:open,reason:'초기 선입금 등록',note:'',createdAt:t})]:[];try{await repo.apply({employees:[emp],transactions:txs});upsertEmp(emp);txs.forEach(upsertTx);homeRevealEmp(emp);state.modal=null;clearBusy();toast('직원을 등록했습니다.')}catch(err){console.error(err);clearBusy();toast('직원을 등록하지 못했어요. 다시 해 주세요.')}}})}
 // ── 날짜(실제 사용일) 입력 — 사용·충전·조정 모달 공용 (beta.42) ─────────────────
 // 수기 대장을 소급 입력할 때 쓴다. 오늘(기본값)이면 ts=0 → 기존 동작과 100% 동일.
 //   과거 날짜는 그 날 **정오** 시각으로 고정한다(자정 경계·시간대 흔들림 방지). createdAt이 아니라
@@ -5542,7 +5582,7 @@ await repo.apply({employees:renamePatches.concat(emps,movePatches),transactions:
 //   다만 홈 화면 아이콘으로 열지 않은 폰·태블릿에서는 설치 안내가 먼저 선다(installGateDue) — 장부가 비어 있는 지금이 옮기기에 가장 쉬운 때다.
 function emptyAppData(){return{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[],setupComplete:false,welcomeSeen:true}}}
 async function clearAppCachesAndWorker(){if('caches' in window){try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){console.warn('cache clear:',e)}}if('serviceWorker' in navigator){try{const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()))}catch(e){console.warn('sw unregister:',e)}}}
-function resetUiAfterWipe(emptyData){state.data=emptyData;state.pinLocked=true;state.pinInput='';state.pinSetup1='';state.pinMode='';state.pinFails=0;state.pinMsg='';state.pinDelayUntil=0;state.lockView='customer';state.pinContext='';leaveRecovery();stopPinDelayTick();resetCustomerState();state.screen='home';state.search='';state.deptFilter='';state.historyEmployeeId='';state.historyMonth=null;state.modal=null;state.choiceDialog=null;state.expandedDepts={};state.expandedEmps={};state.homeExpanded={};state.settingsOpen={};state.setupStep=1;state.installGatePassed=false;state.setupSelected=null;state.setupDepts=[];state.setupGuide=false;
+function resetUiAfterWipe(emptyData){state.data=emptyData;state.pinLocked=true;state.pinInput='';state.pinSetup1='';state.pinMode='';state.pinFails=0;state.pinMsg='';state.pinDelayUntil=0;state.lockView='customer';state.pinContext='';leaveRecovery();stopPinDelayTick();resetCustomerState();state.screen='home';state.search='';state.deptFilter='';state.historyEmployeeId='';state.historyMonth=null;state.modal=null;state.choiceDialog=null;state.expandedDepts={};state.expandedEmps={};state.homeExpanded={};state.homeFilterClosed={};state.homeFilterSig='';state.settingsOpen={};state.setupStep=1;state.installGatePassed=false;state.setupSelected=null;state.setupDepts=[];state.setupGuide=false;
 // 초기화 후 온보딩/수신 상태 누수 방지(S4) — 이전 사용자의 가게 선택·검색 결과·동의·신청 건수가 남으면 안 된다.
 state.setupPickedStore=null;state.setupManualMode=false;state.setupManualDraft={name:'',addr:'',tel:''};state.setupStoreQ='';state.setupStoreRegion='';state.setupStoreResults=[];state.setupStoreRegisteredIds=[];state.setupStoreSearching=false;state.setupStoreTry=0;state.setupStoreStopReady=false;state.setupSearchSeq=num(state.setupSearchSeq)+1;state.setupStoreSearched=false;state.setupStoreErr='';state.setupStoreFilteredOut=false;state.setupStoreUsedZip=false;state.setupIdx=null;state.setupStoreIdxBusy=false;state.inboxCount=null;state.setupTermsAgreed=false;state.storeBannerDismissed=false;state.keyBackupBannerDismissed=false;state.backupReminderDismissed=false;state.guardBannerDismissed=false;state.passDialog=null;state.textDialog=null}
 async function wipeLocalData(){const empty=emptyAppData();await repo.replaceAll(empty);await clearAppCachesAndWorker();resetUiAfterWipe(empty);return empty}

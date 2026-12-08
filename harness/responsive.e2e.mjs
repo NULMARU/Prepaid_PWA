@@ -450,6 +450,22 @@ async function runViewport(context, url, w, h) {
   await page.locator('.filter-row [data-a="reset-filter"]').click();
   await page.waitForTimeout(150);
 
+  // beta.65: 홈 빠른 버튼 줄은 셋(직원 찾기 · 이력 보기 · 한 명씩 등록) — 좁은 폰에서도 한 줄 높이로, 글자가 두 줄로 꺾이거나 버튼 밖으로 넘치지 않는다.
+  //   (처음에는 폭을 똑같이 셋으로 나눠 360px에서 "한 명씩 등 / 록"으로 꺾였다 — 화면을 직접 보고 고침.)
+  const quickRow = await page.evaluate(() => [...document.querySelectorAll('.quick-actions .quick-action')].map(b => {
+    const r = b.getBoundingClientRect(), cs = getComputedStyle(b), rg = document.createRange(); rg.selectNodeContents(b);
+    return { a: b.dataset.a, text: b.innerText.replace(/\s+/g, ' ').trim(), height: r.height, left: r.left, right: r.right,
+      slack: b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - rg.getBoundingClientRect().width, lineEm: rg.getBoundingClientRect().height / parseFloat(cs.fontSize) };
+  }));
+  check(quickRow.map(q => q.a).join(',') === 'quick-find-emp,quick-history,home-add-employee', `${w}px 홈: 빠른 버튼은 직원 찾기 · 이력 보기 · 한 명씩 등록 순서 ${JSON.stringify(quickRow.map(q => q.a))}`);
+  check(quickRow.length === 3 && quickRow[2].text.includes('한 명씩 등록'), `${w}px 홈: 셋째 빠른 버튼 이름은 "한 명씩 등록" ${JSON.stringify(quickRow.map(q => q.text))}`);
+  quickRow.forEach(q => {
+    check(q.height >= 44 && q.height <= 50, `${w}px 홈: 빠른 버튼 "${q.text}"은 한 줄 높이(44~50px)여야 한다 (${Math.round(q.height)}px)`);
+    check(q.lineEm < 1.9 && q.slack >= 0, `${w}px 홈: 빠른 버튼 "${q.text}"의 글자가 버튼 안에 한 줄로 들어가야 한다 (글자 높이 ${q.lineEm.toFixed(2)}줄분 · 여유 ${Math.round(q.slack)}px)`);
+    check(q.left >= -1 && q.right <= clientW + 1, `${w}px 홈: 빠른 버튼 "${q.text}"이 화면 밖으로 나갔다`);
+  });
+  check(new Set(quickRow.map(q => Math.round(q.height))).size === 1, `${w}px 홈: 빠른 버튼 세 개의 높이가 같아야 한다 ${JSON.stringify(quickRow.map(q => Math.round(q.height)))}`);
+
   const heads = await page.evaluate(() => [...document.querySelectorAll('.group-head')].map(h => {
     const r = h.getBoundingClientRect();
     return { text: h.innerText.replace(/\n/g, ' ').trim(), height: r.height, left: r.left, right: r.right };

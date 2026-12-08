@@ -8763,7 +8763,8 @@ async function main() {
     await assert(await count(page, '.card.employee') === 0, 'Space on a focused group header must collapse it again');
     await assert(await page.evaluate(y0 => window.scrollY <= y0, yBeforeSpace), 'Space must not scroll the page when it activates a group header');
 
-    // (6) 자동 펼침(강제 펼침) 상태의 헤더 탭은 상태를 오염시키지 않아야 한다 — 검색을 지우면 원래대로 접혀 있어야 한다.
+    // (6) 검색 중(전부 펼친 채 시작)의 헤더 탭은 **그 그룹을 접되**(beta.65 — 예전에는 눌러도 아무 일이 없었다), 평소 상태를 오염시키지 않아야 한다 —
+    //     검색을 지우면 원래대로 접혀 있어야 하고, 다시 검색하면 다시 전부 펼쳐져 있어야 한다.
     //     검색 결과가 2건이므로 그룹 구조(헤더)가 유지된다 — 1건이면 확대 카드로 바뀌어 이 회귀를 볼 수 없다.
     await page.locator('#searchInput').fill('갑');
     await page.waitForTimeout(200);
@@ -8771,12 +8772,39 @@ async function main() {
     await assert(await count(page, '.group-head') === 2 && await count(page, '.card.employee') === 2, 'a search should leave the matching groups, auto-expanded');
     await page.locator('.group-head').first().click();
     await page.waitForTimeout(200);
-    await assert(await count(page, '.card.employee') === 2, 'tapping a force-expanded header must be ignored (it cannot be collapsed right now)');
-    await assert((await page.locator('.group-head').first().getAttribute('aria-expanded')) === 'true', 'a force-expanded header must keep reporting aria-expanded=true');
+    await assert(await count(page, '.card.employee') === 1, `beta.65: tapping a header during a search must collapse that group (got ${await count(page, '.card.employee')} cards)`);
+    await assert((await page.locator('.group-head').first().getAttribute('aria-expanded')) === 'false', 'beta.65: a group collapsed during a search must report aria-expanded=false');
+    await assert(await count(page, '.group-head[aria-expanded="true"]') === 1, 'the other matching group must stay expanded');
+    await page.locator('.group-head').first().click();
+    await page.waitForTimeout(200);
+    await assert(await count(page, '.card.employee') === 2, 'beta.65: tapping it again during the search must expand it again');
+    await page.locator('.group-head').first().click();
+    await page.waitForTimeout(200);
     await page.locator('#searchInput').fill('');
     await page.waitForTimeout(200);
-    await assert(await count(page, '.card.employee') === 0, 'clearing the search must return every group to collapsed — a ghost tap must not have recorded state');
+    await assert(await count(page, '.card.employee') === 0, 'clearing the search must return every group to collapsed — a tap during the search must not have recorded state');
     await assert(await count(page, '.group-head[aria-expanded="true"]') === 0, 'no group should linger expanded after the search is cleared');
+    await page.locator('#searchInput').fill('갑');
+    await page.waitForTimeout(200);
+    await assert(await count(page, '.card.employee') === 2, 'beta.65: a new search must start fully expanded again (a group collapsed in the previous search must not hide results)');
+    await page.locator('#searchInput').fill('');
+    await page.waitForTimeout(200);
+    // 소속 필터로 한 그룹만 남겼을 때도 머리를 눌러 접고 펼 수 있다
+    await page.locator('#deptFilterSelect').selectOption({ index: 1 });
+    await page.waitForTimeout(200);
+    const filteredCards = await count(page, '.card.employee');
+    await assert(await count(page, '.group-head') === 1 && filteredCards >= 1, 'picking a 소속 filter must leave that group, expanded');
+    await page.locator('.group-head').click();
+    await page.waitForTimeout(200);
+    await assert(await count(page, '.card.employee') === 0, 'beta.65: the group left by a 소속 filter must collapse on tap');
+    await page.locator('.group-head').click();
+    await page.waitForTimeout(200);
+    await assert(await count(page, '.card.employee') === filteredCards, 'beta.65: and expand again on the next tap');
+    await page.locator('.group-head').click();
+    await page.waitForTimeout(200);
+    await page.locator('#deptFilterSelect').selectOption({ index: 0 });
+    await page.waitForTimeout(200);
+    await assert(await count(page, '.group-head') === 2 && await count(page, '.card.employee') === 0, 'clearing the 소속 filter must return to the normal state (both collapsed)');
 
     // ───────────────────────────────────────────────────────────────
     // (6-b) beta.53 현장 보고: 개인 손님 20명(소속 '개인' 한 그룹)을 수동 등록하자 설정 > 직원 목록 관리가 끝없이 길어지고,
@@ -8787,11 +8815,11 @@ async function main() {
     {
       const solo20 = Array.from({ length: 20 }, (_, i) => ({ id: `p-${String(i + 1).padStart(2, '0')}`, org: '개인', orgKind: '', dept: '', name: `개인손님${String(i + 1).padStart(2, '0')}`, amount: 10000 + i * 1000 }));
       await seedHome(solo20);
-      // ② 홈: 그룹 1개 · 20명 → 접힘, data-forced 없음, 탭 → 열림, 다시 탭 → 닫힘
+      // ② 홈: 그룹 1개 · 20명 → 접힘, 탭 → 열림, 다시 탭 → 닫힘
       await assert(await count(page, '.group-head') === 1, `20 개인 손님 must form exactly one home group (got ${await count(page, '.group-head')})`);
       await assert(await count(page, '.card.employee') === 0, 'beta.53: a single home group with 20 members must start collapsed (it used to be force-opened)');
       await assert((await page.locator('.group-head').getAttribute('aria-expanded')) === 'false', 'a collapsed single big group must report aria-expanded=false');
-      await assert((await page.locator('.group-head').getAttribute('data-forced')) === null, 'a single group with 9+ members must not be data-forced (otherwise it can never be collapsed)');
+      await assert((await page.locator('.group-head').getAttribute('data-filter')) === null, 'with no search or filter the header must not be in filter mode');
       await assert((await page.locator('.group-head').innerText()).includes('직원 20명'), 'the collapsed header must still show the member count');
       await page.locator('.group-head').click();
       await page.waitForTimeout(150);
@@ -8799,10 +8827,10 @@ async function main() {
       await page.locator('.group-head').click();
       await page.waitForTimeout(150);
       await assert(await count(page, '.card.employee') === 0, 'tapping it again must collapse it (a single big group is a normal toggleable group)');
-      // 검색의 강제 펼침은 그대로 — 여러 명이 걸리면 펼쳐져 있고 탭으로 접히지 않는다
+      // 검색하면 접혀 있던 그룹도 펼쳐진 채 보인다(검색이 "안 되는 것처럼" 보이지 않게)
       await page.locator('#searchInput').fill('개인손님1');
       await page.waitForTimeout(200);
-      await assert(await count(page, '.card.employee') === 10 && (await page.locator('.group-head').getAttribute('data-forced')) === '1', `a search must still force the matching group open (got ${await count(page, '.card.employee')} cards)`);
+      await assert(await count(page, '.card.employee') === 10 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'true', `a search must still open the matching group (got ${await count(page, '.card.employee')} cards)`);
       await page.locator('#searchInput').fill('');
       await page.waitForTimeout(200);
       await assert(await count(page, '.card.employee') === 0, 'clearing the search must return the big single group to collapsed');
@@ -8960,11 +8988,117 @@ async function main() {
       await page.locator('.modal-actions [data-a="close-modal"]').click();
       await page.waitForTimeout(150);
 
-      // 홈: 8명이면 예전처럼 자동 펼침(data-forced), 9명이면 접힘
+      // 홈: 8명이면 예전처럼 펼쳐진 채 시작, 9명이면 접힘
       await seedHome(solo20.slice(0, 8));
-      await assert(await count(page, '.card.employee') === 8 && (await page.locator('.group-head').getAttribute('data-forced')) === '1', `a single group of 8 must still auto-open (got ${await count(page, '.card.employee')} cards)`);
+      await assert(await count(page, '.card.employee') === 8 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'true', `a single group of 8 must still start expanded (got ${await count(page, '.card.employee')} cards)`);
+      // beta.65(현장 보고 — "토글이 접히지 않는다"): 처음부터 펼쳐 둔 작은 그룹도 머리를 누르면 접히고, 다시 누르면 펴진다
+      await page.locator('.group-head').click();
+      await page.waitForTimeout(150);
+      await assert(await count(page, '.card.employee') === 0 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'false', `beta.65: a single small group must collapse on tap (got ${await count(page, '.card.employee')} cards)`);
+      await assert((await page.locator('.group-head').innerText()).includes('▶') && (await page.locator('.group-head').innerText()).includes('직원 8명'), 'the collapsed small group must show ▶ and keep its member count');
+      await page.locator('.group-head').click();
+      await page.waitForTimeout(150);
+      await assert(await count(page, '.card.employee') === 8, 'beta.65: and expand again on the next tap');
       await seedHome(solo20.slice(0, 9));
-      await assert(await count(page, '.card.employee') === 0 && (await page.locator('.group-head').getAttribute('data-forced')) === null, 'a single group of 9 must start collapsed and be toggleable');
+      await assert(await count(page, '.card.employee') === 0 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'false', 'a single group of 9 must start collapsed and be toggleable');
+
+      // ── beta.65(사용자 요청): 홈의 [한 명씩 등록] — 설정 > 수동 등록과 같은 창·같은 저장, 올린 사람이 바로 보인다 ──
+      await seedHome(solo20.slice(0, 3));
+      await assert(await count(page, '.quick-actions [data-a="home-add-employee"]') === 1, 'beta.65: home quick actions must offer [한 명씩 등록]');
+      await assert((await page.locator('[data-a="home-add-employee"]').innerText()).includes('한 명씩 등록'), 'the home button must carry the same name as the settings button');
+      const homeAddDialogs = dialogs.length;
+      const dbBeforeHomeAdd = await readDb(page);
+      await page.locator('[data-a="home-add-employee"]').click();
+      await page.waitForSelector('#empName', { timeout: 5000 });
+      await assert((await page.locator('.modal h2').innerText()).trim() === '한 명씩 등록', 'the home button must open the same 한 명씩 등록 modal');
+      await assert(await count(page, '[data-a="quick-find-emp"]') === 1, 'the modal must open over the home screen (no jump to settings)');
+      // beta.65: 빠른 금액은 고정값(9,000·18,000·27,000원)이 아니라 이 장부에 사장님이 손으로 올린 선금에서 두 번 넘게 나온 금액이다.
+      //   그런 금액이 없으면 버튼 줄 자체가 없다(맞지 않는 금액을 권하지 않는다).
+      {
+        const want = await page.evaluate(() => window.__prepaidTestHooks.depositQuickAmounts().map(v => v.toLocaleString('ko-KR') + '원'));
+        const got = (await page.locator('.modal [data-a="fill-open"]').allInnerTexts()).map(t => t.trim());
+        await assert(JSON.stringify(got) === JSON.stringify(want), `beta.65: the quick amounts in 한 명씩 등록 must be the ledger's frequent hand-entered deposits (want ${JSON.stringify(want)}, got ${JSON.stringify(got)})`);
+        const modalText = await page.locator('.modal').innerText();
+        await assert(!modalText.includes('빠른 금액') && (want.length > 0) === modalText.includes('자주 받은 금액'), 'beta.65: the row is labelled 자주 받은 금액 and is absent when there is nothing to suggest');
+        const pure = await page.evaluate(() => {
+          const mk = (n, type, amount, extra) => Object.assign({ id: 't' + n, employeeId: 'e', type, amount, createdAt: n, reason: '' }, extra || {});
+          const run = txs => window.__prepaidTestHooks.depositQuickAmounts(txs);
+          return {
+            none: run([]),
+            once: run([mk(1, 'open', 100000), mk(2, 'topup', 50000), mk(3, 'open', 30000)]),
+            twice: run([mk(1, 'open', 100000), mk(2, 'topup', 100000), mk(3, 'open', 30000)]),
+            voided: run([mk(1, 'open', 70000), mk(2, 'topup', 70000), mk(3, 'void', 0, { targetTransactionId: 't2' })]),
+            undone: run([mk(1, 'open', 70000), mk(2, 'open', 70000), mk(3, 'adjust', -70000, { targetTransactionId: 't1' }), mk(4, 'open', 20000), mk(5, 'topup', 20000)]),
+            cap: run([10000, 10000, 20000, 20000, 30000, 30000, 40000, 40000, 40000].map((v, i) => mk(i + 1, i % 2 ? 'topup' : 'open', v))),
+            uses: run([mk(1, 'use', 9000), mk(2, 'use', 9000), mk(3, 'use', 9000)]),
+            // 명단으로 한꺼번에 들어온 선금(공공기관 승인·직접 전달·엑셀 명단)은 세지 않는다 — 손으로 올린 것만(사용자 결정 2026-12-08).
+            lists: run([['공공기관 신청 승인', 'open'], ['공공기관 신청 승인', 'open'], ['공공기관 신청 승인 추가 충전', 'topup'], ['직접 전달 등록', 'open'], ['직접 전달 추가 충전', 'topup'], ['CSV 임포트', 'open'], ['CSV 추가 충전', 'topup']].map(([reason, type], i) => mk(i + 1, type, 180000, { reason }))),
+            mixed: run([...Array.from({ length: 30 }, (_, i) => mk(i + 1, 'open', 180000, { reason: '공공기관 신청 승인' })), mk(31, 'open', 50000, { reason: '초기 선입금 등록' }), mk(32, 'topup', 50000, { reason: '추가 선입금' }), mk(33, 'topup', 50000, { reason: '빠른 등록 추가 충전' }), mk(34, 'topup', 70000, { reason: '한 명씩 등록 추가 충전' }), mk(35, 'topup', 70000, { reason: '손님이 적은 사유' })]),
+          };
+        });
+        await assert(JSON.stringify(pure.none) === '[]' && JSON.stringify(pure.once) === '[]', `beta.65: amounts seen only once must not be suggested (${JSON.stringify(pure.once)})`);
+        await assert(JSON.stringify(pure.twice) === '[100000]', `beta.65: an amount seen twice is suggested (${JSON.stringify(pure.twice)})`);
+        await assert(JSON.stringify(pure.voided) === '[]' && JSON.stringify(pure.undone) === '[20000]', `beta.65: voided and undone deposits are not counted (${JSON.stringify(pure.voided)} / ${JSON.stringify(pure.undone)})`);
+        await assert(JSON.stringify(pure.cap) === '[20000,30000,40000]', `beta.65: at most three, most frequent first then most recent, shown ascending (${JSON.stringify(pure.cap)})`);
+        await assert(JSON.stringify(pure.uses) === '[]', 'beta.65: usage amounts are not deposits');
+        await assert(JSON.stringify(pure.lists) === '[]', `beta.65: deposits that arrived as a list (agency approval, direct hand-over, CSV) are not counted (${JSON.stringify(pure.lists)})`);
+        await assert(JSON.stringify(pure.mixed) === '[50000,70000]', `beta.65: only hand-entered deposits are suggested even when a list brought 30 identical amounts (${JSON.stringify(pure.mixed)})`);
+      }
+      await page.locator('.modal-actions [data-a="close-modal"]').click();
+      await page.waitForTimeout(150);
+      await assert(await count(page, '.modal') === 0 && await count(page, '.card.employee') === 3, 'cancel must close the modal and change nothing');
+      await assert(JSON.stringify(await readDb(page)) === JSON.stringify(dbBeforeHomeAdd), 'cancel must not write anything');
+      await page.locator('[data-a="home-add-employee"]').click();
+      await page.waitForSelector('#empName', { timeout: 5000 });
+      await page.locator('#empOrg').fill('한빛상사');
+      await page.locator('#empName').fill('홈등록일');
+      await page.locator('#empOpen').fill('5000');
+      await page.locator('[data-a="save-employee"]').click();
+      await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      await assert(await count(page, '[data-a="quick-find-emp"]') === 1, 'after saving from home the owner must stay on home');
+      await assert(await page.locator('.card.employee', { hasText: '홈등록일' }).count() === 1, 'beta.65: the person just added from home must be visible at once (their group is expanded)');
+      await assert(await count(page, '.group-head') === 2 && await count(page, '.card.employee') === 4, `beta.65: the group the owner was looking at must not fold itself when a second group appears (got ${await count(page, '.card.employee')} cards)`);
+      const dbHomeAdd = await readDb(page);
+      const addedEmp = dbHomeAdd.employees.find(e => e.name === '홈등록일');
+      await assert(addedEmp && addedEmp.org === '한빛상사' && addedEmp.isDeleted === false, 'the home add must store the same employee record as the settings add');
+      const addedTx = dbHomeAdd.transactions.filter(t => t.employeeId === (addedEmp && addedEmp.id));
+      await assert(addedTx.length === 1 && addedTx[0].type === 'open' && addedTx[0].amount === 5000 && addedTx[0].beforeBalance === 0 && addedTx[0].afterBalance === 5000 && addedTx[0].reason === '초기 선입금 등록', `the home add must write exactly one opening transaction (got ${JSON.stringify(addedTx.map(t => [t.type, t.amount]))})`);
+      await assert(dbHomeAdd.employees.length === dbBeforeHomeAdd.employees.length + 1 && dbHomeAdd.transactions.length === dbBeforeHomeAdd.transactions.length + 1, 'the home add must add one employee and one transaction and nothing else');
+      await assert(JSON.stringify(dbHomeAdd.employees.filter(e => e.id !== addedEmp.id)) === JSON.stringify(dbBeforeHomeAdd.employees) && JSON.stringify(dbHomeAdd.transactions.filter(t => t.employeeId !== addedEmp.id)) === JSON.stringify(dbBeforeHomeAdd.transactions), 'existing employees and transactions must be byte-identical after a home add');
+      await assert(dialogs.length === homeAddDialogs, 'a plain home add must not raise a native dialog');
+      // 검색어가 켜진 채 올린 사람이 그 검색에 걸리지 않으면 검색을 지워 보이게 한다
+      await page.locator('#searchInput').fill('개인손님0');
+      await page.waitForTimeout(200);
+      await assert(await count(page, '.card.employee') === 3, 'three 개인손님 should match the search');
+      await page.locator('[data-a="home-add-employee"]').click();
+      await page.waitForSelector('#empName', { timeout: 5000 });
+      await page.locator('#empOrg').fill('개인');
+      await page.locator('#empName').fill('홈등록이');
+      await page.locator('[data-a="save-employee"]').click();
+      await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      await assert((await page.locator('#searchInput').inputValue()) === '', 'beta.65: a search that would hide the person just added must be cleared');
+      await assert(await page.locator('.card.employee', { hasText: '홈등록이' }).count() === 1, 'beta.65: the person added while a search was on must be visible');
+      // 검색어에 걸리는 사람을 올리면 검색은 그대로 둔다
+      await page.locator('#searchInput').fill('홈등록');
+      await page.waitForTimeout(200);
+      await page.locator('[data-a="home-add-employee"]').click();
+      await page.waitForSelector('#empName', { timeout: 5000 });
+      await page.locator('#empOrg').fill('개인');
+      await page.locator('#empName').fill('홈등록삼');
+      await page.locator('[data-a="save-employee"]').click();
+      await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      await assert((await page.locator('#searchInput').inputValue()) === '홈등록' && await page.locator('.card.employee', { hasText: '홈등록삼' }).count() === 1, 'a search that already shows the new person must be kept');
+      // 검색 결과가 한 명인 확대 화면(손님에게 보여 주는 화면)에는 등록 버튼을 두지 않는다
+      await page.locator('#searchInput').fill('홈등록일');
+      await page.waitForTimeout(200);
+      await assert(await count(page, '.card.employee.solo') === 1 && await count(page, '[data-a="home-add-employee"]') === 0, 'beta.65: the solo (customer-facing) card view must not show the add button');
+      await page.locator('#searchInput').fill('');
+      await page.waitForTimeout(200);
+      // 설정의 [한 명씩 등록]은 그대로(화면 상태를 건드리지 않는다)
+      await assert(await page.evaluate(() => window.__prepaidTestHooks.clickActionKeys().includes('add-employee') && window.__prepaidTestHooks.clickActionKeys().includes('home-add-employee') && !window.__prepaidTestHooks.lockAllowed().includes('home-add-employee')), 'the settings action must remain, and the home action must not be allowed while locked');
     }
 
     // ───────────────────────────────────────────────────────────────
