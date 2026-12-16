@@ -73,6 +73,7 @@ tr.sub td{background:#eef2f7;font-weight:700}
 .topbar h1{flex:1 1 240px}
 /* 인증 상태 줄(beta.61): "○○@기관 으로 인증됨 · [로그아웃]"을 화면 위에 늘 보인다(90일 기억 — 누가 인증해 둔 컴퓨터인지 보이게). */
 #authBar{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:13px;color:#1f2937;min-width:0;max-width:100%}
+#authBar.hide{display:none}  /* id 규칙의 display:flex가 .hide를 이겨, 인증 전에도 "으로 인증됨 · 로그아웃"이 보였다(beta.61~65) */
 #authWho{font-weight:700;overflow-wrap:anywhere;min-width:0}
 #logoutBtn{flex:0 0 auto;min-height:34px;font-size:13px;padding:0 12px}
 .banner-danger{background:#fdecea;border:2px solid var(--danger);color:#8e2418;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13px;line-height:1.6}

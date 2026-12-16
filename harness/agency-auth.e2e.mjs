@@ -93,6 +93,9 @@ const isAuthed=p=>p.evaluate(()=>!!(window.__S&&window.__S.authed));
   const m={};const p=await mkPage(m);
   const note=await text(p,'#authKeepNote');
   ok(note==='한 번 인증하면 이 컴퓨터에서 90일 동안 다시 묻지 않아요. 자리를 옮기거나 함께 쓰는 컴퓨터라면 [로그아웃]을 눌러 주세요.','A1-0 인증 화면 안내 한 줄 '+JSON.stringify(note));
+  // 뜻을 직접 본다 — class만 보면 id 규칙(display:flex)에 져서 화면에 보여도 통과한다(beta.61~65에 실제로 보였다)
+  const barPre=await p.$eval('#authBar',e=>({d:getComputedStyle(e).display,h:e.getBoundingClientRect().height}));
+  ok(barPre.d==='none'&&barPre.h===0,'A1-0b 인증 전에는 상태 줄이 화면에 없다(계산된 display) '+JSON.stringify(barPre));
   await authByOtp(p);
   const st=await store(p);
   const saved=(()=>{try{return JSON.parse(st.l)}catch(e){return null}})();
