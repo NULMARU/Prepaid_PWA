@@ -8,6 +8,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import crypto from 'crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ADMIN = path.resolve(process.argv[2] || path.join(ROOT, 'docs/admin.html'));
@@ -130,10 +131,51 @@ const STATS = { restaurants: { current: 7, total: 9 }, institutions_total: 3, de
 const REGISTRY = [{ restaurant_id: '3040000-101-2020-00001', restaurant_name: '만계옥닭갈비', district: '서울특별시 광진구', registered_at: NOW - 40 * DAY,
   verified: 1, pending: 0, has_backup: true, has_contact: false, deregistered_at: null }];
 
+// ═══ 19. 보안 정책(CSP) — 2026-12 보안 점검 16번 ═══
+//   대시보드는 앱과 같은 주소라, 들어간 적 없는 스크립트가 돌지 못하게 meta CSP로 자기 스크립트·스타일 한 덩어리씩만 허용한다.
+//   스크립트나 스타일을 고치고 해시를 안 바꾸면 화면이 통째로 안 그려진다 — 그때 이 검사가 새 값을 알려 준다.
+{
+  const html = fs.readFileSync(ADMIN, 'utf8');
+  const metaM = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i.exec(html);
+  ok(!!metaM, '19 meta CSP가 있음');
+  const dirs = {};
+  for (const part of (metaM ? metaM[1] : '').split(';')) { const w = part.trim().split(/\s+/); if (w[0]) dirs[w[0]] = w.slice(1); }
+  const hashOf = s => "'sha256-" + crypto.createHash('sha256').update(s, 'utf8').digest('base64') + "'";
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => hashOf(m[1]));
+  const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => hashOf(m[1]));
+  const metaAt = metaM ? metaM.index : Infinity;
+  ok(metaAt < html.indexOf('<style>') && metaAt < html.indexOf('<script'), '19 meta CSP가 스타일·스크립트보다 앞에 있음(뒤에 있으면 앞의 것은 정책 밖)');
+  ok(JSON.stringify(dirs['default-src']) === JSON.stringify(["'none'"]), "19 default-src 'none' " + JSON.stringify(dirs['default-src']));
+  ok(scripts.length === 1 && JSON.stringify(dirs['script-src']) === JSON.stringify(scripts),
+    '19 script-src = 스크립트 한 덩어리의 해시만' + (JSON.stringify(dirs['script-src']) === JSON.stringify(scripts) ? '' : ` — CSP 해시가 낡음, 새 값: ${scripts.join(' ')} (지금: ${JSON.stringify(dirs['script-src'])})`));
+  ok(styles.length === 1 && JSON.stringify(dirs['style-src']) === JSON.stringify(styles),
+    '19 style-src = 스타일 한 덩어리의 해시만' + (JSON.stringify(dirs['style-src']) === JSON.stringify(styles) ? '' : ` — CSP 해시가 낡음, 새 값: ${styles.join(' ')} (지금: ${JSON.stringify(dirs['style-src'])})`));
+  ok(!/unsafe-inline|unsafe-eval|unsafe-hashes|\*/.test(metaM ? metaM[1] : '*'), "19 'unsafe-…'·와일드카드 없음");
+  ok(JSON.stringify([...(dirs['connect-src'] || [])].sort()) === JSON.stringify(["'self'", 'https://api.github.com', RELAY].sort()),
+    '19 connect-src = 같은 주소·중계 서버·GitHub 공개 API만 ' + JSON.stringify(dirs['connect-src']));
+  ok(JSON.stringify(dirs['form-action']) === JSON.stringify(["'none'"]) && JSON.stringify(dirs['base-uri']) === JSON.stringify(["'none'"]) && JSON.stringify(dirs['object-src']) === JSON.stringify(["'none'"]),
+    "19 form-action·base-uri·object-src 'none'");
+  // 해시 정책 아래에서는 인라인 이벤트(on…=)·style 속성이 막힌다 — 남아 있으면 그 부분이 조용히 안 듣는다
+  const body = html.replace(/<script>[\s\S]*?<\/script>/g, '').replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  ok(!/\sstyle\s*=/.test(body) && !/\son[a-z]+\s*=/i.test(body) && !/javascript:/i.test(body), '19 마크업에 style 속성·on… 속성·javascript: 없음');
+  // 해시가 낡았으면 스크립트가 아예 돌지 않아 아래 화면 검사가 전부 시간 초과로 오래 걸린다 — 여기서 새 값을 알려 주고 멈춘다.
+  if (JSON.stringify(dirs['script-src']) !== JSON.stringify(scripts) || JSON.stringify(dirs['style-src']) !== JSON.stringify(styles)) {
+    console.log('CSP 해시가 낡아 대시보드가 그려지지 않습니다 — docs/admin.html의 meta CSP를 위 "새 값"으로 바꾼 뒤 다시 돌리세요.');
+    console.log(`admin-dash: ${pass} pass, ${fail} fail (나머지 건너뜀)`);
+    process.exit(1);
+  }
+}
+
 // ── 브라우저 ──
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ timezoneId: 'America/Los_Angeles', locale: 'ko-KR', viewport: { width: 1280, height: 900 } });
+// 보안 정책(CSP) 위반을 모은다 — 막힌 스크립트·스타일·요청이 하나라도 있으면 실패(2026-12 보안 점검 16번).
+//   페이지의 securitypolicyviolation 이벤트와 브라우저가 콘솔에 남기는 "Content Security Policy" 줄을 둘 다 본다.
+await ctx.addInitScript(() => {
+  document.addEventListener('securitypolicyviolation', e => console.error('CSP-VIOLATION ' + e.effectiveDirective + ' ' + (e.blockedURI || 'inline') + ' line ' + e.lineNumber));
+});
 const p = await ctx.newPage();
+const cspViol = []; p.on('console', m => { const t = m.text(); if (/CSP-VIOLATION|Content Security Policy/.test(t)) cspViol.push(t.slice(0, 200)); });
 let dialogs = 0; p.on('dialog', d => { dialogs++; d.dismiss().catch(() => {}); });
 const pageErrs = []; p.on('pageerror', e => pageErrs.push(e.message));
 const reqs = []; p.on('request', r => reqs.push({ url: r.url(), headers: r.headers(), method: r.method() }));
@@ -537,7 +579,8 @@ await step('주의 목록 있음', async () => {
   M.snapshot = snap(T0, {
     stale: [{ id: 'S02', name: '육회바른연어 구의역점', last_backup_at: Date.parse('2026-11-12T03:00:00Z') },
       { id: '3040000-101-2020-00022', name: '<img src=x onerror="window.__xss=1">', last_backup_at: null }],
-    rosters: { pending_over48h: 3 }, agency: { otp_max_day_7d: 60, otp_budget: 80 }, storage: { db_bytes: 400000000, db_limit_bytes: 500000000 },
+    rosters: { pending_over48h: 3 }, agency: { otp_max_day_7d: 60, otp_budget: 80 },
+    storage: { db_bytes: 400000000, db_limit_bytes: 500000000, backup_total_chars: 240000000, backup_total_max_chars: 300000000 },
     feedback: { d7: 2, total: 7 }
   });
   M.idxBuilt = fmtDay(NOW - 15 * DAY);
@@ -552,6 +595,9 @@ await step('주의 목록 있음', async () => {
   ok(/3건/.test(await t('pending48')) && /72시간/.test(await t('pending48')), '5 48시간 대기 ' + await t('pending48'));
   ok(/75%/.test(await t('otp')), '5 인증 메일 75% ' + await t('otp'));
   ok(/80%/.test(await t('db')), '5 DB 80% ' + await t('db'));
+  ok(keys.includes('backuptotal') && /서버 백업 저장 공간 80%/.test(await t('backuptotal')) && /240,000,000자 \/ 300,000,000자/.test(await t('backuptotal')),
+    '20 서버 백업 전체 글자 수 70% 이상이면 지금 볼 것에 한 줄(2026-12 서버 필드) ' + await t('backuptotal'));
+  ok((await txt('#attBody [data-att="backuptotal"] .st')) === (await txt('#attBody [data-att="db"] .st')) && !!(await txt('#attBody [data-att="db"] .st')), '20 80%는 DB 80%와 같은 단계 표식');
   ok(/15일 묵었어요/.test(await t('idx')), '5 가게 색인 15일 ' + await t('idx'));
   ok(/배포가 실패/.test(await t('deploy')), '5 최근 배포 실패');
   ok(/앱 버전을 읽지 못했어요/.test(await t('app')), '5 라이브 앱 버전');
@@ -573,7 +619,7 @@ await step('주의 목록 있음', async () => {
   }
 });
 await step('주의 목록 없음', async () => {
-  M.snapshot = snap(T0, { agency: { otp_max_day_7d: 55, otp_budget: 80 } });   // 68.75% — 70% 미만
+  M.snapshot = snap(T0, { agency: { otp_max_day_7d: 55, otp_budget: 80 }, storage: { backup_total_chars: 209999999, backup_total_max_chars: 300000000 } });   // 68.75%·69.99% — 70% 미만
   M.idxBuilt = fmtDay(NOW - 10 * DAY);   // 10일은 아직 괜찮다(10일 초과부터)
   M.runs = [ghRun('success', 1), ghRun('failure', 3)];   // 실패 뒤 성공했으면 알리지 않는다
   M.app = true;
@@ -920,6 +966,14 @@ await step('묵은 자료 머리·폰 5줄', async () => {
 
 ok(dialogs === 0, '15 기기 기본 팝업 0회 ' + dialogs);
 ok(pageErrs.length === 0, '16 페이지 오류 0 ' + JSON.stringify(pageErrs.slice(0, 3)));
+
+// ═══ 19. 보안 정책(CSP) — 실제로 돌려 본 결과(정적 검사는 맨 앞 19번) ═══
+{
+  ok(cspViol.length === 0, '19 실제로 돌려 본 내내 CSP 위반 0건 ' + JSON.stringify(cspViol.slice(0, 3)));
+  // 운영자 토큰이 나가는 곳은 중계 서버뿐(CSP가 막지 않는 같은 주소 요청에도 싣지 않음 — 위 4번과 같은 계약을 전체 기록으로 다시 본다)
+  const leaked = reqs.filter(r => r.headers['x-admin-token'] && !r.url.startsWith(RELAY + '/')).map(r => r.url);
+  ok(leaked.length === 0, '19 운영자 토큰은 중계 서버 요청에만 ' + JSON.stringify(leaked.slice(0, 3)));
+}
 
 await browser.close();
 srv.close();

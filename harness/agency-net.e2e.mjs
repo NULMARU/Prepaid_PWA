@@ -10,6 +10,8 @@ const FP=(()=>{const h=crypto.createHash('sha256').update(Buffer.from(SPKI,'base
 const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',import.meta.url),'utf8')
   .replace("const S={","const S=window.__S={")
   .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);window.__rs=()=>renderSelected();function validateAndRenderCsv(){");
+// 약관 동의를 미리 해 둔 브라우저로 시작한다 — 저장 값은 이 화면이 받는 약관 판(TERMS_VER, 1.0). 판이 없는 예전 화면이면 아무 값이나 통과한다.
+const TERMS_VER_UNDER_TEST=(src.match(/const TERMS_VER='([^']*)'/)||[])[1]||'1';
 let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
 const INDEX={regions:[{name:'서울특별시',agencies:[{id:1,name:'서울특별시청'},{id:2,name:'광진구청'},{id:3,name:'성동구청'}]}]};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -20,7 +22,8 @@ async function mkPage(m,init){
   const ctx=await b.newContext();const p=await ctx.newPage();
   p.on('dialog',d=>{dialogs++;d.dismiss()});
   const errs=[];p.on('pageerror',e=>{errs.push(e.message);errsAll.push(e.message)});p.errs=errs;
-  await p.addInitScript(init||(()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1');sessionStorage.setItem('agency-token',JSON.stringify({token:'T1',email:'a@gwangjin.go.kr',at:Date.now()}))}catch(e){}}));
+  await p.addInitScript(tv=>{window.__TERMS_VER=tv},TERMS_VER_UNDER_TEST);
+  await p.addInitScript(init||(()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER);sessionStorage.setItem('agency-token',JSON.stringify({token:'T1',email:'a@gwangjin.go.kr',at:Date.now()}))}catch(e){}}));
   m.calls=[];
   await p.route('**/*',async r=>{const u=r.request().url();
     if(u==='https://t.test/')return r.fulfill({contentType:'text/html',body:src});
@@ -81,7 +84,7 @@ const pickAgency=async(p,id)=>{await p.selectOption('#sidoSel','서울특별시'
 {
   let resp={status:429,json:{error:'rate_limited',scope:'ip',retry_after_s:1800}};
   const m={'/api/agency/request-otp':()=>resp};
-  const p=await mkPage(m,()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1')}catch(e){}});
+  const p=await mkPage(m,()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER)}catch(e){}});
   const ask=async()=>{await p.fill('#email','a@gwangjin.go.kr');await p.click('#authBtn');await p.waitForTimeout(250);return text(p,'#authMsg')};
   let t=await ask();
   ok(/같은 사무실 인터넷 주소/.test(t)&&/최대 1시간/.test(t)&&/약 30분/.test(t),'D3-1 IP 제한(scope:ip) 안내 '+t);
@@ -138,7 +141,7 @@ const pickAgency=async(p,id)=>{await p.selectOption('#sidoSel','서울특별시'
   await p.context().close();
 }
 {
-  const p=await mkPage({},()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1');localStorage.setItem('agency-excluded','{깨짐');localStorage.setItem('agency-selection','[1,');}catch(e){}});
+  const p=await mkPage({},()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER);localStorage.setItem('agency-excluded','{깨짐');localStorage.setItem('agency-selection','[1,');}catch(e){}});
   await p.waitForTimeout(300);
   ok(p.errs.length===0&&!(await p.$eval('#authBtn',e=>e.disabled))&&dialogs===0,'D8-5 깨진 저장값에도 오류 없이 시작(전 과정 기본 팝업 0회) '+p.errs.join('|')+' dialogs='+dialogs);
   await p.context().close();

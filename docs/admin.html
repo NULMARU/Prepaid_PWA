@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<!-- 보안 정책(CSP): 이 페이지는 앱과 같은 주소에 있어, 들어간 적 없는 스크립트가 돌지 못하게 스크립트·스타일을 아래 한 덩어리씩만 허용한다.
+     요청은 같은 주소(앱 버전·가게 색인), 중계 서버, GitHub 공개 API(최근 배포)로만 나간다. 폼은 어디로도 보내지 않는다(로그인은 스크립트가 처리).
+     ⚠️ 아래 스타일 덩어리나 스크립트 덩어리를 한 글자라도 고치면 그 덩어리의 sha256 값도 바꿔야 한다 — 안 바꾸면 화면이 그려지지 않는다.
+        node harness/admin-dash.e2e.mjs 가 새 값을 알려 준다("CSP 해시가 낡음 … 새 값"). 액자 넣기 막기(frame-ancestors)는 meta로는 듣지 않는다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-i3zXrgEqYtn8u3qZuYU1rKHqHYFitbB6OZ02igOOTmQ='; style-src 'sha256-mzL71d/4uwwKs38e5k7LB3SCU4Ce37+a/pqH+dfCquE='; connect-src 'self' https://prepaid-relay.sulsul-plus.workers.dev https://api.github.com; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>밥장부 운영 대시보드</title>
 <style>
 /* 색은 역할 이름으로만 쓴다 — 다크 모드는 아래 한 곳에서 같은 역할을 다시 정한다.
@@ -77,6 +82,7 @@ input[type=password]:focus{outline:none;border-color:var(--primary)}
 .alert{border-radius:12px;padding:10px 14px;font-size:13.5px;font-weight:700;margin:0 0 12px;overflow-wrap:anywhere}
 .alert.err{background:var(--err-soft);border:1px solid var(--err-line);color:var(--err)}
 .alert.info{background:var(--primary-soft);border:1px solid var(--line);color:var(--text);font-weight:600}
+.alert .alert-sub{font-weight:400;color:var(--muted)}
 .hide{display:none!important}
 
 /* 구역 카드 */
@@ -372,7 +378,7 @@ html.locked,html.locked body{overflow:hidden}
       <div id="attBody"><p class="empty-note">확인하는 중…</p></div>
     </section>
 
-    <div class="alert info hide" id="notReady">서버를 먼저 배포해야 보여요 <span style="font-weight:400;color:var(--muted)">— 아래 시스템·관리(등록 가게·의견·조치 기록)는 그대로 쓸 수 있어요.</span></div>
+    <div class="alert info hide" id="notReady">서버를 먼저 배포해야 보여요 <span class="alert-sub">— 아래 시스템·관리(등록 가게·의견·조치 기록)는 그대로 쓸 수 있어요.</span></div>
     <div class="alert err hide" id="dashErr" role="alert"></div>
 
     <section aria-labelledby="hCards">
@@ -1004,6 +1010,14 @@ html.locked,html.locked body{overflow:hidden}
           why: "한도에 닿으면 백업·명단 저장이 실패해요",
           next: "[저장 공간]에서 많이 차지하는 표를 보고 정리 기간을 검토하세요" });
       }
+      // 서버 백업 전체 글자 수 상한(2026-12 서버 — BACKUP_TOTAL_MAX_CHARS). 넘으면 서버가 늘어나는 백업을 거절한다. 예전 서버 자료에는 칸이 없어 줄도 없다.
+      var bkR = pct(sg("storage.backup_total_chars"), sg("storage.backup_total_max_chars"));
+      if(bkR != null && bkR >= 0.7){
+        out.push({ lv: bkR >= 0.9 ? "crit" : "warn", k: "backuptotal",
+          what: "서버 백업 저장 공간 " + fmtPct(bkR) + "(" + fmtNum(sg("storage.backup_total_chars")) + "자 / " + fmtNum(sg("storage.backup_total_max_chars")) + "자)",
+          why: "한도에 닿으면 가게들의 서버 백업이 더 늘어나지 못하고 실패해요",
+          next: "[저장 공간]에서 백업·서명 글자 수를 보고 상한(BACKUP_TOTAL_MAX_CHARS)이나 유료 플랜 단계(09 F0)를 검토하세요" });
+      }
       var ta = toMs(D.snap.taken_at);
       if(isFinite(ta) && now - ta > 8 * DAY){
         out.push({ lv: "warn", k: "snapold",
@@ -1413,7 +1427,8 @@ html.locked,html.locked body{overflow:hidden}
 
   // ── 차트(인라인 SVG, 외부 라이브러리 없음) ──
   var SVGNS = "http://www.w3.org/2000/svg";
-  function sv(tag, attrs){ var e = document.createElementNS(SVGNS, tag); for(var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  // style은 속성으로 넣지 않고 CSSOM으로 — 보안 정책(CSP)의 style-src가 style 속성을 막는다(스크립트가 고치는 e.style은 막지 않는다)
+  function sv(tag, attrs){ var e = document.createElementNS(SVGNS, tag); for(var k in attrs){ if(k === "style") e.style.cssText = attrs[k]; else e.setAttribute(k, attrs[k]); } return e; }
   var charts = [];
   // opts: { title, series:[{name, key, cls}], unit, fmt, points?:[{t,kind,v:[]}] } — points가 없으면 주별 history에서 뽑는다
   function trendChart(host, opts){

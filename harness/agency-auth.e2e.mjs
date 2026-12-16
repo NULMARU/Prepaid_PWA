@@ -8,6 +8,8 @@ const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',im
   .replace("const S={","const S=window.__S={")
   .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);function validateAndRenderCsv(){")
   .replace("let sending=false;","let sending=false;window.__setSending=v=>{sending=v;paintEditLock()};");
+// 약관 동의를 미리 해 둔 브라우저로 시작한다 — 저장 값은 이 화면이 받는 약관 판(TERMS_VER, 1.0). 판이 없는 예전 화면이면 아무 값이나 통과한다.
+const TERMS_VER_UNDER_TEST=(src.match(/const TERMS_VER='([^']*)'/)||[])[1]||'1';
 let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const DAY=24*60*60*1000;
@@ -42,7 +44,8 @@ async function mkPage(m,init,ctx){
   ctx=ctx||await b.newContext();const p=await ctx.newPage();
   p.on('dialog',d=>{dialogs++;d.dismiss()});
   const errs=[];p.on('pageerror',e=>{errs.push(e.message);errsAll.push(e.message)});p.errs=errs;
-  if(init!==false)await p.addInitScript(init||(()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1')}catch(e){}}));
+  await p.addInitScript(tv=>{window.__TERMS_VER=tv},TERMS_VER_UNDER_TEST);
+  if(init!==false)await p.addInitScript(init||(()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER)}catch(e){}}));
   m.calls=m.calls||[];
   await ctx.route('**/*',async r=>{const req=r.request(),u=req.url();
     if(u==='https://t.test/')return r.fulfill({contentType:'text/html',body:src});
@@ -75,7 +78,7 @@ async function mkPage(m,init,ctx){
 const text=(p,sel)=>p.$eval(sel,e=>e.innerText).catch(()=>'');
 const shown=(p,sel)=>p.$eval(sel,e=>!e.classList.contains('hide')&&!e.closest('.hide')&&e.offsetParent!==null).catch(()=>false);
 const store=p=>p.evaluate(()=>{let l=null,s=null;try{l=localStorage.getItem('agency-token')}catch(e){l='(막힘)'}try{s=sessionStorage.getItem('agency-token')}catch(e){s='(막힘)'}return{l,s}});
-const tokenInit=(rec,where)=>`(()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1')}catch(e){}try{${where||'localStorage'}.setItem('agency-token',${JSON.stringify(JSON.stringify(rec))}.replace('"__NOW__"',String(Date.now()-(${rec.ago||0}))))}catch(e){}})()`;
+const tokenInit=(rec,where)=>`(()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER)}catch(e){}try{${where||'localStorage'}.setItem('agency-token',${JSON.stringify(JSON.stringify(rec))}.replace('"__NOW__"',String(Date.now()-(${rec.ago||0}))))}catch(e){}})()`;
 const rec=(token,ago)=>({token,email:EMAIL,at:'__NOW__',ago});
 async function authByOtp(p){
   await act(p.fill('#email',EMAIL,T));await act(p.click('#authBtn',T));await p.waitForSelector('#authStep2:not(.hide)',{timeout:3000}).catch(()=>{});

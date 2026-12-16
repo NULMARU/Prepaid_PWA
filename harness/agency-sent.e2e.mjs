@@ -12,6 +12,8 @@ function openBlob(c){const key=crypto.privateDecrypt({key:KP.privateKey,padding:
 const src=fs.readFileSync(process.argv[2]||new URL('../agency-web/index.html',import.meta.url),'utf8')
   .replace("const S={","const S=window.__S={")
   .replace("function validateAndRenderCsv(){","window.__v=()=>validateAndRenderCsv();window.__sv=n=>setView(n);function validateAndRenderCsv(){");
+// 약관 동의를 미리 해 둔 브라우저로 시작한다 — 저장 값은 이 화면이 받는 약관 판(TERMS_VER, 1.0). 판이 없는 예전 화면이면 아무 값이나 통과한다.
+const TERMS_VER_UNDER_TEST=(src.match(/const TERMS_VER='([^']*)'/)||[])[1]||'1';
 let pass=0,fail=0;const ok=(c,m)=>{if(c){pass++}else{fail++;console.log('FAIL',m)}};
 const b=await chromium.launch();const p=await b.newPage();
 let dialogs=0;p.on('dialog',d=>{dialogs++;d.dismiss()});
@@ -24,11 +26,14 @@ await p.route('**/*',r=>{const u=r.request().url();
   return r.fulfill({status:404,body:''});});
 await p.goto('https://t.test/');
 const R1='만계옥닭갈비',R2='가나다 김밥';
-await p.evaluate(([R1,R2])=>{const S=window.__S;S.authed=true;S.agency={name:'광진구청'};S.dept='보건의료과';
+// 열쇠 지문 확인은 이 하니스의 대상이 아니다 — 두 가게 모두 이 부서가 이미 확인한 상태로 시작한다(목 서버가 주는 공개키의 지문).
+//   (예전에는 '지문 기능 없는 옛 서버' 경로(kcUnsupported)로 건너뛰었다 — 1.0 보안 묶음(22번)에서 그 경로를 없앴다.)
+const FP0=(()=>{const h=crypto.createHash('sha256').update(Buffer.from(SPKI,'base64')).digest('hex').slice(0,8).toUpperCase();return h.slice(0,4)+'-'+h.slice(4)})();
+await p.evaluate(([R1,R2,FP0])=>{const S=window.__S;S.authed=true;S.agency={name:'광진구청'};S.dept='보건의료과';
   S.restaurants=[{name:R1,restaurant_id:'r1'},{name:R2,restaurant_id:'r2'}];
-  // 열쇠 지문 확인은 이 하니스의 대상이 아니다 — 구서버(지문 기능 없음) 경로로 통과시킨다. 공개키는 목 서버가 준다.
-  S.kcUnsupported=true;
-  document.getElementById('csvCard').classList.remove('hide');window.__v();window.__sv(3);document.getElementById('modalRoot').innerHTML=''},[R1,R2]);
+  S.kcUnsupported=true; // 예전 화면(수정 전 사본)으로 돌릴 때만 쓰인다
+  S.fps=new Map([['r1',FP0],['r2',FP0]]);S.keychecks=new Map([['r1',{fingerprint:FP0,checked_at:1}],['r2',{fingerprint:FP0,checked_at:1}]]);
+  document.getElementById('csvCard').classList.remove('hide');window.__v();window.__sv(3);document.getElementById('modalRoot').innerHTML=''},[R1,R2,FP0]);
 const H='음식점명,소속기관,부서명,직원명,급량개수,선금금액,입금자명,결제구분\n';
 const up=async(name,txt)=>{await p.setInputFiles('#csv',{name,mimeType:'text/csv',buffer:Buffer.from('﻿'+txt)});await p.waitForTimeout(200)};
 const st=()=>p.evaluate(()=>{const S=window.__S;return{fmt:S.csvFormat,valid:S.valid,
@@ -94,7 +99,8 @@ const RIDS=['r1','r2','r3'],NAMES={r1:R1,r2:R2,r3:'다라마 국밥'};
 async function mkPage(m){
   const ctx=await b.newContext();const q=await ctx.newPage();
   q.on('dialog',d=>{dialogs++;d.dismiss()});q.on('pageerror',e=>errs.push(e.message));
-  await q.addInitScript(()=>{try{localStorage.setItem('bapjangbu_terms_agreed','1')}catch(e){}});
+  await q.addInitScript(tv=>{window.__TERMS_VER=tv},TERMS_VER_UNDER_TEST);
+  await q.addInitScript(()=>{try{localStorage.setItem('bapjangbu_terms_agreed',window.__TERMS_VER)}catch(e){}});
   m.subs=[];
   await q.route('**/*',async r=>{const u=r.request().url();
     if(u==='https://t.test/')return r.fulfill({contentType:'text/html',body:src});
@@ -117,7 +123,9 @@ async function setup(q,rids,kc){
   await q.evaluate(([rids,NAMES,FP,kc])=>{const S=window.__S;S.authed=true;S.token='T1';S.otpMode='server';S.email='a@gwangjin.go.kr';
     S.agency={name:'광진구청',sido:'서울특별시',id:2};S.dept='보건의료과';
     S.restaurants=rids.map(id=>({name:NAMES[id],restaurant_id:id}));
-    if(kc){S.kcUnsupported=false;S.fps=new Map(rids.map(id=>[id,FP]));S.keychecks=new Map(rids.map(id=>[id,{fingerprint:FP,checked_at:1}]))}else S.kcUnsupported=true;
+    // kc=false: 지문 확인은 그 검사의 대상이 아니다 — 확인한 상태로 둔다(예전 화면 사본에서는 kcUnsupported로 건너뛴다).
+    if(kc){S.kcUnsupported=false;S.fps=new Map(rids.map(id=>[id,FP]));S.keychecks=new Map(rids.map(id=>[id,{fingerprint:FP,checked_at:1}]))}
+    else{S.kcUnsupported=true;S.fps=new Map(rids.map(id=>[id,FP]));S.keychecks=new Map(rids.map(id=>[id,{fingerprint:FP,checked_at:1}]))}
     document.getElementById('csvCard').classList.remove('hide');document.getElementById('logoutBtn').classList.remove('hide');{const ab=document.getElementById('authBar');if(ab)ab.classList.remove('hide')}
     window.__v();window.__sv(3);document.getElementById('modalRoot').innerHTML=''},[rids,NAMES,FP,kc]);
 }
