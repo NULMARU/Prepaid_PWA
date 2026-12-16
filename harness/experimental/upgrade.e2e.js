@@ -573,7 +573,12 @@ async function drawSignature(page) {
     //   장부는 동의 전에 읽었다(snapB — 동의가 장부를 바꾸지 않는지 비교의 기준). 동의하고 이어 간다 — 동의 뒤의 비교는 snapBT를 기준으로.
     let snapBT = snapB;
     {
-      const expectsTerms = fs.readFileSync(NEW_FILE, 'utf8').includes('termsAgreedVer');
+      // 창은 "옛 앱이 동의한 판 ≠ 새 앱의 판"일 때만 뜬다 — 옛 앱이 약관 판을 모르던 때(beta.65 이전)도 다른 판이다.
+      //   같은 판끼리(예: live-beta66 → 작업 트리)는 뜨지 않아야 한다(판마다 한 번) — 그 경우는 T1b로 "뜨지 않음"을 본다.
+      const termsVerOf = f => { const m = fs.readFileSync(f, 'utf8').match(/const TERMS_VER='([^']*)'/); return m ? m[1] : null; };
+      const newTermsVer = termsVerOf(NEW_FILE), oldTermsVer = termsVerOf(OLD_FILE);
+      const newHasTerms = fs.readFileSync(NEW_FILE, 'utf8').includes('termsAgreedVer');
+      const expectsTerms = newHasTerms && oldTermsVer !== newTermsVer;
       const shown = (await page.waitForSelector('#termsAgreeBtn', { timeout: expectsTerms ? 5000 : 800 }).then(() => true, () => false));
       // 1.0(I4, §6 · R4 · B-1): 다시 동의 창은 막지 않는다 — [나중에 할게요]를 먼저 눌러 장부가 바이트까지 그대로이고 창이 다시 저절로 뜨지 않는지 본 뒤,
       //   홈 칩(또는 [앱 정보] 줄)로 창을 다시 열어 동의하고 이어 간다(뒤의 서버 백업 비교는 동의한 상태가 기준).
@@ -599,6 +604,7 @@ async function drawSignature(page) {
       const reopened = (await page.locator('#termsAgreeBtn').count()) > 0;
       if (reopened) { await page.locator('#termsChk').check(); await page.locator('#termsAgreeBtn').click(); await page.waitForTimeout(900); }
       const again = await page.locator('#termsAgreeBtn').count();
+      if (newHasTerms && !expectsTerms) check('T1b', '옛 앱과 새 앱의 약관 판이 같으면 동의 창이 다시 뜨지 않는다(판마다 한 번)', !shown && !reopened, `판 ${oldTermsVer}→${newTermsVer}, 창=${shown}`);
       if (expectsTerms) check('T1', '새 앱이 약관 동의 창을 한 번 띄우고, 동의하면 닫힌다(약관 판은 기기 전용)', shown && reopened && again === 0, `창=${shown}, 다시 연 창=${reopened}, 동의 뒤 남은 창=${again}`);
       if (shown) snapBT = await readDb(page);
     }
