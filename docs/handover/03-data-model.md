@@ -44,6 +44,7 @@ const APP='선입금대장', APP_VERSION='1.0.0-beta.NN', DB='prepaid-ledger-db'
 | `phoneConsent` | boolean | 문자 안내 동의 | `setPhone()`/`setPhoneConsent()` |
 | `yearMonth` | `'YYYY-MM'` | 배치 귀속 연월 | 자동 등록(`summary.year_month`), CSV(현재 월). 수동은 `''` |
 | `createdAt` / `updatedAt` | number(ms) | | 자동 |
+| `code` | `'0000'`~`'9999'`(4자리 문자열) — **선택 필드** | **1.0(PN) 확인 번호** — '바쁠 때 임시 저장'에서 손님 본인 확인용. 없는 직원(켜지 않은 가게 = 지금 모든 가게)은 키 자체가 없다(`norm()`이 4자리일 때만 남긴다). 손님 화면 어디에도 나오지 않는다 | 켤 때 `holdEnable()`이 활성 직원 전원에게, 그 뒤 새로 쓰는 활성 직원은 `repo.apply` 감싸개(`holdTagEmployees`)가 자동으로. [새 번호 받기] `holdNewCode()`. 쉬운 번호(같은 숫자 4개·차례 4자리·흔한 번호)와 `holdCodesUsed`의 번호는 주지 않는다 |
 
 - **`balance` 필드는 저장하지 않는다**(§3 참조).
 - 동일인 판정: `empMatchKey(e)` = `orgDeptLabel(e) + '|' + name` — **"화면에서 같아 보이는 직원 = 같은 직원"** 원칙. 레거시 결합 `dept`와 신규 분리 `org`/`dept`가 섞여도 충전이 정확히 붙는다. 인덱스 빌더는 `activeEmployeeIndex()`.
@@ -129,7 +130,7 @@ employeeId | amount | afterBalance | prevHash | createdAt
 
 **포함**: 숨김 직원 포함 전 직원, 전 거래(**`signatureData` data URL 그대로** — 백업 용량의 지배적 요인), `meta.pubKey`, **암호화된 `phone`·`phoneConsent`**, 그리고 **"이미 받았다/이미 반영했다" 기록 4종**(`receivedBatchLog`·`receivedBatchHashes`·`receivedTransferLog`·`approvedSummaryLog`)과 미통보 대기열 `pendingNotify`.
 → 이 기록들이 백업에서 빠지면 **복원한 기기가 같은 명단을 중복 경고 없이 다시 받아들인다**(선금 이중 반영). 기기 전용이라 일부러 빼는 값(`inboxCountCache`)과 혼동하지 말 것 — 판단 기준은 "다른 기기에서 되살아나야 하는 사실인가"다.
-**제외**(`backupCore()`가 구조분해로 제거): `deviceSecret`, `privKeyWrapped`, `pinHash`, `pinFails`, `pinDelayUntil`, `inboxCountCache`, **`backupPassCheck`·`cloudBackupState`**(beta.55, 기기 전용).
+**제외**(`backupCore()`가 구조분해로 제거): `deviceSecret`, `privKeyWrapped`, `pinHash`, `pinFails`, `pinDelayUntil`, `inboxCountCache`, **`backupPassCheck`·`cloudBackupState`**(beta.55, 기기 전용), `backupPassKeep`·`ownBackupWhere`·`installHintOff`, **`termsAgreedVer`·`serverEnded`·`termsLaterVer`·`backupNag`**(1.0 시험판, 기기 전용 — §5 표), **`holdFails`**(1.0 PN, 기기 전용). `holdEnabled`·`holdQueue`·`holdCodesUsed`는 **포함**된다.
 → `deviceSecret`이 빠지므로 **다른 기기에서 복원하면 `phone` 암호문은 복호화 불가**(설계상 안전 동작).
 
 ### schemaVersion 정책 (`parseBackupPayload()`)
@@ -219,17 +220,50 @@ employeeId | amount | afterBalance | prevHash | createdAt
 | `receivedTransferLog` | **beta.48** `[{id, at}]` 최근 300. 직접 전달 파일·QR의 `transfer_id` 처리 기록 |
 | `approvedSummaryLog` | **beta.48** `[{sid, h, at}]` 최근 300. 서버 승인으로 **장부에 반영한** `summary_id` |
 | `pendingNotify` | **beta.48** `[{sid, at}]`. 장부에는 반영했으나 서버에 `APPROVED` 통보가 아직 성공하지 못한 건(상한 없음 — 통보가 성공하면 즉시 빠진다) |
-| `inboxCountCache` | 마지막으로 확인한 📩 배지 개수. **기기 전용**(backupCore 제외) |
+| `inboxCountCache` | 마지막으로 확인한 📩 배지 개수. **기기 전용**(backupCore 제외). **1.0 시험판에서 모양을 넓혔다(새 키 아님)**: `{n, at}`(건수·마지막으로 서버 답을 받은 시각 — "하루 한 번" 규칙의 기준) + 서버가 등록 풀림을 알려 준 경우 `{…, gone:true, rid}`(그 가게 번호일 때만 부팅 때 `gone` 상태를 되살린다). 옛 판이 남긴 **숫자 하나**도 그대로 읽는다(`inboxCacheN`·`inboxCacheAt`). 그 밖의 모양은 `normMeta`가 버린다. 서버 기능 종료(`serverEnded`)가 서는 순간 `null` |
 | `backupPassCheck` | **beta.55** 백업 암호 검증자 `{v,it,salt,hash}`. 암호 자체는 없다. **기기 전용**(backupCore 제외, 복원 시 이 기기 값 유지 — 단 암호 건 파일을 되찾았고 기기에 없으면 그 암호로 새로 만든다) |
 | `cloudBackupState` | **beta.55** 서버 백업 v2 기기 상태 `{v,mode,gen,segSize,segs:{n:ph},counts,bh,txCount,fp,headAt,lastOkAt,lastTryAt,failSince,lastError,pendingGen,pendingSegSize}` + beta.62 서명 조각 상태 `{sigRaw,sigSegs:{n:ph},sigCnt,sigBh,sigLeft,sigWhy,sigErr,sigCap}`(새 meta 키가 아니라 이 값 안의 필드). **기기 전용**, 복원·초기화·서버 백업 지우기 때 `null` |
 | `lastBackupAt` | (뜻 변경) beta.55부터 **"내 보관 백업"** 시각 — 사장님이 보냈다/보인다고 확인한 때만 갱신. 전체 초기화 최종본·안전 사본은 갱신하지 않는다 |
 | `myKeyBackedUpAt` | (뜻 변경) **가게 열쇠가 든 암호 건 내 보관 백업**을 한 때(예전 「내 열쇠 백업」 시각도 그대로 인정). 비어 있고 등록됐으면 `keyBackupUrgent()` → "⚠ 가게 열쇠가 이 기기에만 있어요" |
 | `lastCloudBackupAt` · `autoCloudBackup` | 서버 백업 마지막 성공 시각 · 자동 백업 켜짐(`!== false`). 주기는 **월말 → 주 1회**(`cloudAutoDue()`) |
 | `chainTip` / `txCount` | 해시 체인 꼬리 앵커(§2) |
+| `storeRegisterPending` | (기존 키, 백업에 실림·`REG_META_KEYS`) **1.0 시험판에서 뜻이 셋으로 나뉜다**: `true` = 등록 대기(`pending`), **`false` = '등록 없이 이 기기에서만 쓰기'를 고름(`local`)**, `undefined` = 아직 정하지 않음. ⚠️ `false`는 **반드시 명시 저장**한다 — 부팅 마이그레이션(설정 완료 + 미등록 + `undefined` → `true`)이 빠진 값을 등록 대기로 되살린다. 백업 파일로 옮기면 `false`가 따라가 새 기기도 `local` |
+| `termsAgreedVer` | **1.0 시험판** 이 기기가 마지막으로 동의한 약관 판(`TERMS_VER`, 예 `'2026-12'`). 문자열 ≤ 20자, 아니면 버림. 값이 `TERMS_VER`와 다르면 `serverState()==='terms'` → 서버 기능만 멈춘다. `termsAgreedAt`과 **같은 `repo.apply`**로 저장. **기기 전용**(`META_DEVICE_KEYS`·backupCore 제외·PIN 분실 복구(forgotPin) 유지 목록) — 새 기기에서 되찾으면 없으므로 다시 동의 창이 한 번 뜬다(의도). 전체 초기화 때 지움 |
+| `termsLaterVer` | **1.0 시험판** 다시 동의 창에서 [나중에 할게요](또는 Esc·안드로이드 뒤로 가기)를 누른 약관 판. 이 값이 `TERMS_VER`와 같으면 창이 **저절로는** 다시 뜨지 않는다(판마다 한 번 — `termsAutoDue()`). 칩·카드·서버 버튼으로 여는 창(`openTermsWindow()`)은 이 값과 상관없다. 창이 떠 있는 채 자동 잠금으로 닫히면 저장하지 않는다(답이 없었으므로). 기기 전용·전체 초기화 때 지움 |
+| `serverEnded` | **1.0 시험판** 서버가 `410 {"error":"service_ended"}`(PROTOCOL §10)로 답해 세운 종료 표지 `{at:ms, on:'YYYY-MM-DD', checkedAt:ms}`. 모양이 틀리면 `normServerEnded`가 버린다. 서면 `relayFetch` 입구가 네트워크 없이 `service_ended`를 던진다. 앱 판 상수 `SERVER_END.end`가 지나지 않았으면 `checkedAt`에서 7일 뒤 `GET /api/registered?ids=__diag_alive`로 한 번 다시 묻고 200 배열이면 지운다(잘못 나간 410 한 번이 영구 종료가 되지 않게). 기기 전용. **전체 초기화 때 넘겨받는다**(`emptyAppData`가 이어받음 — 장부가 아니라 서버 사실) |
+| `backupNag` | **1.0 시험판** `{told:true|없음, snoozeUntil:ms|없음}`. `told` = 서버 사본이 없는 가게(`on`이 아닌 모든 상태)의 첫 기록 알림을 이미 했음(창을 띄우기 **전에** 저장 — 떠 있는 동안 앱을 닫아도 1회). `snoozeUntil` = 백업 알림 홈 배너의 ✕ = 7일 미룸(`BACKUP_REMIND_MS`). 백업하면 `snoozeUntil`을 비운다. 기기 전용·전체 초기화 때 지움 |
+
+| `holdEnabled` | **1.0(PN)** '바쁠 때 임시 저장'을 켰는가(불리언, 없으면 꺼짐). 백업에 실림. 전체 스위치 `HOLD_FEATURE`가 거짓이면 값과 상관없이 화면에 없다 |
+| `holdQueue` | **1.0(PN)** 사장님 확인을 기다리는 손님 임시 저장 `[{id, employeeId, amount, sig(1비트 PNG dataURL), at:ms, day:'YYYY-MM-DD'}]`, 가게 30건·손님당 3건 상한. **원장이 아니다** — 거래·사슬은 사장님 [그대로 확인](`holdConfirm` → `makeUseTx`, 사용 등록과 같은 함수) 때만 생긴다. 모양이 틀린 건은 `normHoldItem`이 버린다. 백업(파일·서버 머리)에 서명과 함께 실림 — 30건 × 약 1.7천 자 ≈ 5만 자(머리 상한 100만 자 안). `guardStatus`의 '새 기록'과 `ledgerFp`(서버 백업 다시 올림 판정)에 들어간다(큐가 있을 때만) |
+| `holdCodesUsed` | **1.0(PN)** 한 번이라도 준 확인 번호 전부(지운 손님 것 포함) — 다시 주지 않는다. 백업에 실림 |
+| `holdFails` | **1.0(PN)** 오늘 틀린 횟수 `{day:'YYYY-MM-DD', n:{직원id:횟수}}` — 5번이면 그 손님은 그날 임시 저장이 막힌다(날짜가 바뀌거나 [새 번호 받기]로 풀림). **기기 전용**(`META_DEVICE_KEYS`·backupCore 제외·forgotPin 유지 목록) |
+
+잠금(손님) 화면에서 저장소에 쓸 수 있는 것은 `holdQueue` 한 건 더하기와 `holdFails` 갱신뿐이다(`holdLockedWrite`가 두 키 밖을 거절 — [08](08-frontend-conventions.md) §3). 옛 판(beta.65)이 이 키들이 든 백업을 되찾으면 `normMeta` 화이트리스트가 버리고 `norm()`이 직원의 `code`를 버린다(장부는 그대로 — `harness/hold.e2e.mjs` BACKUP).
+
+**1.0 시험판의 새 키 넷은 모두 기기 전용**이다 — `META_KEYS`·`META_DEVICE_KEYS`·`backupCore()` 제외·PIN 분실 복구 유지 목록 넷 모두에 등재돼 있는지를 `node harness/check-static.mjs --v1`의 규칙 (g)가 본다. 저장 구조(`VER 3`)·백업 파일 형식·`batch_hash`·서버 계약은 그대로다.
 
 **beta.48의 세 키는 전부 "돈이 두 번 들어가는 것"을 막는 장치**다. `receivedTransferLog`는 같은 파일 재열기를 아예 차단하고, `approvedSummaryLog`는 이미 반영한 신청을 다시 열지 못하게 하며, `pendingNotify`는 "장부에는 넣었는데 서버에 못 알린" 상태를 기억해 두었다가 인터넷이 되면 통보만 재시도한다([04](04-contracts.md) C11). 셋 다 `backupCore()`에 **포함**된다 — 복원한 기기에서도 같은 중복 방어가 살아 있어야 하기 때문이다.
 
 - `receivedBatchLog`·`receivedTransferLog`·`approvedSummaryLog`는 **장부(직원·거래)와 같은 `repo.apply()` 한 번**으로 커밋한다. 나눠 쓰면 그 사이의 중단이 곧 이중 반영 경로가 된다(`nextReceivedBatchMeta()`가 "무엇을 저장할지"만 계산하고 저장은 호출부가 하는 이유).
+
+### 5a. 서버 기능 상태 모델 — `serverState()` (1.0 시험판)
+
+화면은 서버 기능의 상태를 **`serverState()` 하나**로 읽는다(규약은 [08](08-frontend-conventions.md) §5b). 값은 자료에서 계산하며 따로 저장하지 않는다.
+
+| 값 | 조건(위에서부터 먼저 맞는 것) | 뜻 |
+|---|---|---|
+| `ended` | 앱 판 상수 `SERVER_END.end`가 지났거나 `meta.serverEnded`가 있음 | 서버 기능 종료. 서버 호출 0 |
+| `terms` | 가게 번호가 있고 `termsAgreedVer !== TERMS_VER` | 바뀐 약관에 동의하기 전 — 서버 기능만 멈춤, 장부는 그대로 |
+| `gone` | 가게 번호가 있고 서버가 "등록 없음"이라고 답함(`/api/registered` 200 배열·`inbox-count`의 `registered:false`·백업 409 `deregistered`) | 서버 등록이 풀림 |
+| `on` | 가게 번호가 있고 위 셋이 아님 | 등록·동의됨 — 명단 받기·서버 백업이 돈다 |
+| `blocked` | 가게 번호 없음 + `storeRegisterBlocked` 표지 | 다른 기기에 등록된 가게라 등록이 막힘 |
+| `local` | 가게 번호 없음 + `storeRegisterPending === false` | 등록 없이 이 기기에서만 쓰기 |
+| `pending` | 그 밖 | 등록 대기 |
+
+- 같은 상태를 말하는 문구(홈 칩·설정 [자동 등록] 카드 요약)는 `serverStateText(st)`, 장부 지키기 상자·접힌 요약·홈 배너는 `guardStatus()` — 두 함수에서만 만든다.
+- 서버를 부르는 곳은 문 함수 셋 중 하나를 지난다: `relayLookupOk()`(= 종료 아님 — 공개 조회·등록 해제·서버 백업 지우기), `relayCanTalk()`(= 종료 아님 + 약관 판 맞음 — 등록·인증·쓰기), `relayActive()`(= `relayCanTalk()` + 가게 번호 — 등록 가게의 배경 호출). 마지막 방벽으로 `relayFetch` 입구가 종료면 네트워크 없이 `service_ended`를 던진다.
+- `relayRegistered()`는 **"이 기기에 가게 번호가 있다"(자료 사실)**만 뜻한다 — 화면 분기에 쓰지 않는다.
+- 새 명단 확인 주기: 지나가는 순간(앱 열기·잠금 해제·다른 앱에서 돌아옴·인터넷 재연결)은 **하루 한 번**(`inboxPassiveDue()` — `inboxCountCache.at`이 한국 날짜로 어제 이전이거나 24시간 넘음), 보러 들어간 순간(설정 진입·[온라인 자동 등록]·홈의 `공공기관 명단 받는 중` 칩)은 바로(1분 안 중복만 생략 — `INBOX_INTENT_MIN_MS`). 답을 받지 못하면 30분 쉰다(`INBOX_FAIL_GAP_MS`), 429는 '확인함'으로 적지 않는다. 등록 상태(`/api/registered`)는 앱을 열 때 한 번 + 하루 한 번.
 
 ---
 

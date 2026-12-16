@@ -37,35 +37,46 @@
 4. 직원·손님 등 **개인 전화번호**는 어떤 서버 경로에도 실리지 않는다(직원 전화는 기기 로컬 AES 암호화, 클라우드 백업에서도 제외).
    - 가게 전화도 서버 백업에서 뺀다(beta.60). 공공데이터의 사업장 전화(가게 찾기 응답의 `tel`)는 저장 없이 중계만 한다.
 5. 원장의 진실은 음식점 기기다(서버는 중계·암호화 백업 보관만).
-6. 완전 무료 운영(광고·유료 기능 금지). Cloudflare Workers 무료 플랜 유지(유료 업그레이드 금지 — 이메일은 Resend 무료로 해결).
+6. **사용자에게는 완전 무료**(광고·유료 기능·사용자 결제 없음). 인프라는 무료 플랜이 기본이고, 무료 한도에 닿아 서비스가 멈추기 **전에** 정해 둔 단계표
+   (`docs/handover/09-open-items.md` F0)에 따라 **운영자 부담으로** 유료 플랜(Workers Paid·Resend 유료)에 올릴 수 있다 — **월 약 3.6만 원까지**(결정 2026-12-10).
+   앱이 안정되고 운영비가 그 기준을 넘게 되면 비용 대책(광고·소액 월 이용료 등)을 기준에 따라 마련하되, 도입 전에 신고·등록 의무, 약관 개정(미리 알리고
+   다시 동의), 운영자 사정을 먼저 확인한다. ⚠️ 이것은 **서버 운영비**의 원칙이다 — 선금 돈을 만지지 않는다는 1번은 그대로다(유료 플랜·이용료가 생겨도 앱에 선금 결제·충전·정산은 없다).
 
 ## 검증·개발 명령
 
 ```bash
-bash harness/verify-all.sh          # 원터치 전체 검증(로컬 8 + 라이브 5 + 3앱 접속 + 가게 색인 기준일) — 17/17 기대(담당자 웹 e2e 5종·색인 도구·정적·링크·갱신 보존 포함). 공공데이터가 느린 날은 공공API 3항목이 '참고'(실패로 세지 않음)
-node harness/prepaid.e2e.js         # 음식점 앱 Playwright e2e (전 기능 시나리오). E2E_ONLY=beta55|beta55b|beta55c(70·63·107) · beta60a~beta60e(53·36·64·19·21) · beta61a(월별 46)·beta61b(부서 이동 81) · beta62(서명 서버 백업 51)로 블록만
-node harness/phase2.e2e.mjs         # 서버 하니스 — 메모리 store + node:sqlite D1 어댑터로 실제 SQL(1,160 검증 — 운영 대시보드 스냅샷·가게별 주간 자료 155 포함)
-node harness/responsive.e2e.mjs     # 폰·태블릿 반응형 기하 검증(360/390/412/768 + 태블릿 가로·세로 6종 — 4,463 검증)
+bash harness/verify-all.sh          # 원터치 전체 검증(로컬 9 + 라이브 5 + 3앱 접속 + 가게 색인 기준일) — 18/18 기대(1.0 화면 e2e 5종·담당자 웹·대시보드 7종·색인 도구·정적·링크·갱신 보존 포함). 공공데이터가 느린 날은 공공API 3항목이 '참고'(실패로 세지 않음)
+VERIFY_LOCAL_ONLY=1 bash harness/verify-all.sh   # 로컬 묶음 9항목만 — [2]의 라이브 스모크는 라이브 서버에 진단용 가게를 등록·해제하므로(쓰기) 배포 전 점검은 이것으로
+node harness/prepaid.e2e.js         # 음식점 앱 Playwright e2e (전 기능 시나리오). E2E_ONLY=beta55|beta55b|beta55c(70·63·107) · beta60a~beta60e(53·36·64·19·21) · beta61a(월별 46)·beta61b(부서 이동 81) · beta62(서명 서버 백업 51) · secap(보안 23)으로 블록만
+node harness/phase2.e2e.mjs         # 서버 하니스 — 메모리 store + node:sqlite D1 어댑터로 실제 SQL(1,431 검증 — 2026-12 보안 묶음·카페/빵집 조회·종료판·옛 앱 호환 포함)
+node harness/responsive.e2e.mjs     # 폰·태블릿 반응형 기하 검증(360/390/412/768 + 태블릿 가로·세로 6종 — 5,853 검증). RESP_ONLY=hold 로 임시 저장 화면만
+node harness/mode.e2e.mjs           # 1.0 처음 설정 방식 고르기·설정에서 방식 바꾸기·백업 알림 7일·첫 기록 창 167
+node harness/terms.e2e.mjs          # 1.0 동의 상자·약관 다시 동의 창([나중에]·칩·판마다 한 번) 118
+node harness/server-gone.e2e.mjs    # 1.0 서버가 끊김·무응답·410 service_ended·상수 종료·종료 예고일 때 — 장부 작업 1초·서버 호출 0 164
+node harness/inbox-check.e2e.mjs    # 1.0 새 명단 확인 하루 한 번·보러 들어가면 바로·registered 필드 51
+node harness/hold.e2e.mjs           # 1.0 바쁠 때 임시 저장(확인 번호) — 꺼진 가게는 수정 전과 같음·번호 판·사장님 확인/돌려보내기·막힘·백업 157
 node harness/dongsearch.e2e.mjs     # 동 이름 검색(zipmap 순회·429 재시도·입력 보존·실패/오프라인 안내·첫 검색 재시도·되찾기 글씨 자리·15초 뒤 [그만두기]·색인 X1~X10·지역 빈 칸 안내 R1~R3) 218 검증
 node harness/custsearch.e2e.mjs     # 손님 셀프 조회 검색(번호 뒤 이름·두 글자부터 가운데·순위·치는 도중 깜빡임 없음 — 실제 조합 입력·예전 규칙과 줄 비교) 101, beta.63
-node harness/migrate.e2e.mjs        # 기기 이전 리허설(두 기기 + 계약을 강제하는 목 서버): 되찾기 안내·[옮겼어요]·등록 풀림 알림·암호 건 최종 백업 173, beta.63. ONLY=B,C 로 일부만(B가 먼저)
-node harness/unregistered.e2e.mjs   # 미등록 가게(직접 입력·오프라인 설치): 서버 호출 0·오류 0·배너 '받지 않아요'(29, beta.58)
-node harness/backup-pass.e2e.mjs    # 백업 암호 기억(처음 한 번·적어 두기 창·다시 안 묻기·바꾸기·새 기기 되찾기) 33, beta.59
-node harness/agency-net.e2e.mjs     # 담당자 웹 5종(agency-xlsx 59·csvchoice 19·sent 58·net 28·auth 51 = 215, beta.64 — 양식 6열)
-node harness/admin-dash.e2e.mjs     # 운영 대시보드(docs/admin.html): 첫 화면(지금 볼 것·카드 5장·가게별 사용 현황)·세부창·가게 주별 기록·[지금 갱신]·자동 로그아웃·요청 수·토큰이 중계 서버로만 378
-node harness/storeidx.test.mjs      # 가게 색인 만들기 도구(cp949·CSV·형식 v1·두 가게 포함·전화번호 없음) 49, 네트워크 없음(CI 게이트)
-node harness/build-storeidx.mjs --download   # 전국 일반음식점 파일을 받아 storeidx/를 만든다(로컬 산출물은 gitignore) — docs/storeidx-pipeline.md
-node harness/check-static.mjs       # 정적 계약: meta 키⊂META_KEYS·APP_VERSION=CACHE_NAME·NUL 바이트·기관 수(CI 게이트)
+node harness/migrate.e2e.mjs        # 기기 이전 리허설(두 기기 + 계약을 강제하는 목 서버): 되찾기 안내·[옮겼어요]·등록 풀림 알림·암호 건 최종 백업 187. ONLY=B,C 로 일부만(B가 먼저)
+node harness/unregistered.e2e.mjs   # 미등록 가게(직접 입력·오프라인 설치): 서버 호출 0·오류 0·배너 '이 기기에서만 쓰는 가게'(31)
+node harness/backup-pass.e2e.mjs    # 백업 암호 기억(처음 한 번·적어 두기 창·다시 안 묻기·바꾸기·새 기기 되찾기)·새 암호 규칙 60
+node harness/agency-net.e2e.mjs     # 담당자 웹 5종(agency-xlsx 59·csvchoice 19·sent 58·net 28·auth 51 = 215 — 각 파일 따로 실행)
+node harness/agency-terms.e2e.mjs   # 담당자 웹 약관 판 재확인·바닥글·종료 화면·확인 표시 mine·CSP 해시 일치 70(2026-12)
+node harness/admin-dash.e2e.mjs     # 운영 대시보드(docs/admin.html): 첫 화면·세부창·[지금 갱신]·자동 로그아웃·meta CSP(위반 0)·저장 공간 70% 391
+node harness/storeidx.test.mjs      # 가게 색인 만들기 도구(cp949·CSV·형식 v1·일반·휴게·제과점 견본·전화번호 없음) 78, 네트워크 없음(CI 게이트)
+node harness/build-storeidx.mjs --download   # 전국 일반음식점·휴게음식점·제과점 파일을 받아 storeidx/를 만든다(로컬 산출물은 gitignore) — docs/storeidx-pipeline.md
+node harness/check-static.mjs       # 정적 계약(CI 게이트): meta 키⊂META_KEYS·APP_VERSION=CACHE_NAME·NUL·기관 수 + 1.0 규칙 (e)~(h)(고정 문구·약관 판·기기 전용 키·종료 상수, --no-v1이면 뺌) + CSP 해시 (i)(j)(k) — 해시가 낡으면 새 값을 찍는다. 배포일 자리표시는 경고만
 node harness/check-links.mjs        # homepage·docs 상대 링크·앵커(네트워크 없음, CI 게이트)
+node harness/set-release-date.mjs <YYYY-MM-DD> [--write]   # 약관 시행일·방침 개정일·홈페이지 공지·CHANGELOG의 배포일 자리표시를 한 번에(기본 드라이런). --check 는 남았으면 exit 1
 node harness/install.e2e.mjs        # 홈 화면에 추가 안내(안드로이드 크롬·iOS 사파리·인앱·설치됨 분기, 그만 보기, ⑥ 설정 전에는 열 때마다 설치 먼저) 270, beta.64
 node harness/sw.e2e.mjs             # 서비스워커 실제 등록: 서버가 5xx를 줄 때 캐시 화면으로 대신 12, beta.60
-node harness/phase2.migrate.mjs     # 지금 라이브 스키마(live-beta59 태그) 위에 새 마이그레이션 문장을 한 문장씩 → 새 서버로 옛·새 호출 31, beta.60
+node harness/phase2.migrate.mjs     # 옛 라이브 스키마(live-beta59·62·65 태그) 위에 마이그레이션 문장을 한 문장씩 → 새 서버로 옛·새 호출 69([다] = live-beta65 + 2026-12)
 node harness/app-smoke.mjs          # 앱 기동 스모크 — 첫 화면·콘솔 오류 0(CI 게이트)
-bash harness/upgrade-check.sh       # 갱신 보존: 최신 live-beta* 태그 앱으로 만든 장부를 작업 트리 앱이 여는지(2모드, beta.54→55 29/29)
-node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검증 포함)
+bash harness/upgrade-check.sh       # 갱신 보존: 최신 live-v* 태그(없으면 live-beta*) 앱으로 만든 장부를 작업 트리 앱이 여는지(2모드, beta.65→66 29/29·32/32 — 약관 창 한 번·[나중에] 뒤 장부 그대로 포함)
+node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검증 포함 — 라이브에 진단용 가게를 등록·해제한다)
 ```
 
-- **배포가 끝나면 `git tag live-betaNN <배포 커밋>`을 남길 것**(음식점 앱이 바뀐 배포) — 갱신 보존 게이트가 그 태그를 "지금 라이브"로 쓴다. 없으면 origin/main으로 폴백한다(`docs/handover/06-testing.md` §2.2).
+- **배포가 끝나면 `git tag live-betaNN <배포 커밋>`을 남길 것**(음식점 앱이 바뀐 배포. **1.0부터는 `live-vX.Y.Z`** — 예: `live-v1.0.0`, v를 빼면 게이트가 못 찾는다) — 갱신 보존 게이트가 그 태그를 "지금 라이브"로 쓴다(`live-v*` 먼저, 없으면 `live-beta*`, 그것도 없으면 origin/main으로 폴백 — `docs/handover/06-testing.md` §2.2).
 
 - **리눅스(클라우드 세션)에서 하니스를 돌릴 때**: ① `LANG=C.UTF-8 LC_ALL=C.UTF-8`을 줄 것 — 로케일이 없으면 크로미움이 한글 다운로드
   파일명을 전부 `download`로 바꿔 [장부 안전 저장] 검사가 실패한다. ② Playwright 버전이 설치된 브라우저 빌드와 맞아야 한다(빌드 1194 =
@@ -74,7 +85,22 @@ node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검�
 
 ## 운영 함정·주의 (재발 방지 노하우)
 
-- **D1 마이그레이션**: `wrangler d1 execute --remote --file`은 OAuth 토큰과 import API 비호환(오류 2036) → **`--command`로 문 단위 실행**할 것. 마이그레이션 파일은 월별 append-only(`server/migrations-2026-07.sql`·`-08.sql`·`-09.sql`·`-10.sql`·`-11.sql`) — 새 릴리스는 새 파일을 만든다.
+- **D1 마이그레이션**: `wrangler d1 execute --remote --file`은 OAuth 토큰과 import API 비호환(오류 2036) → **`--command`로 문 단위 실행**할 것. 마이그레이션 파일은 월별 append-only(`server/migrations-2026-07.sql`·`-08.sql`·`-09.sql`·`-10.sql`·`-11.sql`·`-11b`·`-11c`·`-12.sql`) — 새 릴리스는 새 파일을 만든다.
+- **2026-12 보안 수정(시험판 beta.66) — 새 담당자 웹은 `migrations-2026-12.sql` 6문과 새 서버 뒤에** — 사람 단위 지문 확인 기록 표(문 1·2)가 없으면 서버가 예전 표에 쓰고 '남의 기록'으로 읽어
+  새 담당자 웹에는 모든 가게가 늘 "다른 담당자가 확인했어요"로 보이고 명단을 하나도 못 보낸다(계약 C23). 순서: 6문(`--command`) → 직전 확인 4문장 → 서버 → 앱 push → 담당자 웹(07 런북 §2·§4.2).
+- **`server/ended/`(서버 기능 종료판)는 `cd server/ended && npx wrangler deploy -c wrangler.ended.toml`로만** 올라간다 — 평소 서버 배포는 늘 `cd server && npx wrangler deploy`.
+  종료판은 이름이 같은 `prepaid-relay`라 잘못 올리면 라이브 API 전체가 `410 service_ended`가 된다(파일만 있고 배포하지 않음 — PROTOCOL §10, 런북 §14).
+- **담당자 웹(`agency-web/index.html`)의 `<script>`나 운영 대시보드(`docs/admin.html`)의 `<script>`·`<style>`을 한 글자라도 고치면 CSP 해시도** —
+  담당자 웹은 `agency-web/_headers`의 `script-src`, 대시보드는 머리의 meta CSP. `node harness/check-static.mjs`가 (i)(j)로 어긋남을 잡고 **바꿀 새 값을 찍어 준다**(CI 게이트 — 해시가 낡으면 push가 막힌다).
+  고치지 않고 배포하면 화면이 통째로 안 그려진다(런북 §16).
+- **앱 주소(app.bapjangbu.com)에는 허용 목록만 올라간다**(`pages.yml` "앱 주소에 올릴 파일 모으기") — 앱·담당자 웹·홈페이지·개인용 앱이 같은 출처에서 **새 파일**을 부르게 되면
+  그 단계의 `cp` 줄에도 더할 것. `sw.js` 프리캐시·manifest 아이콘·고정 경로가 빠지면 배포가 멈추지만, 그 밖의 링크는 배포 뒤 404로만 드러난다. `docs/` 바로 아래 html·css와 `docs/assets|manuals|marketing/`은 저절로 실린다(`.md`는 안 실림).
+- **앱 하니스는 `localhost`(또는 127.0.0.1·[::1]) 주소 + `?e2e=1` 둘 다** — 시험용 훅(`__serverEnd`·`__inboxIntentMinMs`·`TIMERS` 덮어쓰기 등)이 그때만 켜진다. 새 하니스도 이 규칙으로 띄울 것.
+  앱은 액자(iframe) 안에서는 안내 한 줄만 그린다.
+- **챌린지 토큰 모양은 계약이다**(C22) — 서버의 `/api/challenge`·`/api/ledger-archive/challenge` 토큰 = 32바이트 난수의 표준 base64(44자, 끝 `=` 하나). 1.0 앱은 다른 모양이면 소유 증명을 돌려보내지 않아
+  승인·백업·해제가 전부 막힌다. 하니스의 목 토큰도 `randomBytes(32).toString('base64')`.
+- **약관 시행일·방침 개정일은 배포일이라 자리표시로 둔다**(`2026-12-[ ]`·`2026년 12월 [ ]일`) — 배포 직전 `node harness/set-release-date.mjs <배포일> --write` → `--check`(남으면 exit 1).
+  `check-static`은 남아 있으면 경고만 한다. 배포가 다음 달로 밀리면 약관 판 넷(`harness/service-stage.json termsVer`·앱·담당자 웹 `TERMS_VER`·`docs/terms.html` `.ver`)도 함께 바꿀 것(스크립트가 경고).
 - **beta.60 서버는 `migrations-2026-11b.sql` 7문이 먼저 적용돼 있어야 한다** — 문 1(`ALTER TABLE auth_challenge ADD COLUMN pk TEXT`)이 빠지면 챌린지 발급이 500이라 승인·수신함·백업·해제가 전부 막힌다. 배포 직전 `SELECT pk FROM auth_challenge LIMIT 0`으로 확인. 문 1 재실행의 duplicate column은 정상. cron은 매시 17분 한 개(UTC 18시 회차만 전체 정리, 나머지는 72시간 만료만). 모든 기기가 beta.60 이상이 되면 `REACTIVATE_COMPAT="0"`(구버전 앱의 토큰 없는 같은 키 재등록 허용을 끔).
 - **beta.55 서버는 `migrations-2026-11.sql` 3문(`ledger_backup_seg` 테이블, `public_key_registry.taken_over_at`·`ledger_backup.gen` 컬럼)이 먼저 적용돼 있어야 한다** — 컬럼이 없으면 등록·챌린지·백업이 500. 순서: 마이그레이션 → `wrangler deploy` → 앱.
 - **가게 색인은 리포에 없다**(`/storeidx/`는 gitignore) — `pages.yml`이 아티팩트에만 싣는다. push 런은 라이브 색인을 그대로 가져오고(라이브에 없을 때만 새로 만듦), 예약(주 1회)·수동 실행(`gh workflow run pages.yml`)은 새로 만든다. 수동 실행의 `storeidx_only=true`는 배포 없이 색인만 만들어 본다. 받는 주소는 브라우저 UA + Referer가 없으면 403. 색인 형식(v1)을 바꾸면 앱·담당자 웹·개인용 앱 셋이 함께 깨진다(`docs/storeidx-pipeline.md`, 계약 C17).
@@ -176,8 +202,13 @@ node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검�
 - **구현한 사람과 다른 눈으로 깨뜨려 본다** — 외부 모델 리뷰(아스트라, 50건 사실관계 전부 맞음)와 구역별 적대 검증이 구현자가 못 본 것을 잡았다(beta.60).
 - **서버 계약은 실제 D1 문장으로도 돌린다**(phase2의 node:sqlite 어댑터) — 메모리 store만 통과하면 SQL은 증명되지 않는다. **배포 후 `live-betaNN` 태그**를 남겨야 갱신 보존 게이트가 진짜 라이브와 비교한다(beta.55).
 
-## 현재 상태 (2026-12-09)
+## 현재 상태 (2026-12-10)
 
+- **방향 결정(운영자 2026-12-10)**: 보급은 운영자가 단독으로 진행한다. **12월 하순** 시험 운영을 마치고 조용히 공개 → **2027년 1월 첫 주** 앱 1.0과 함께 널리 알린다.
+  1.0에 넣기로 한 것: ① 처음 설정에서 방식 고르기("등록하고 쓰기 / 등록 없이 이 기기에서만 쓰기") ② 서버 기능이 끝났을 때의 화면 ③ 약관 개정과 다시 동의
+  ④ "시범 운영 중" 표시와 늘 남는 안내. **비용 원칙**은 불변식 6(사용자 무료, 인프라는 단계표에 따라 운영자 부담 유료 — 월 약 3.6만 원까지, 넘으면 기준에 따라 비용 대책).
+  같은 날 문서·하니스 정리: 무료 D1 "5GB"는 계정 합계이고 이 서비스의 DB 하나는 **500MB**(유료 10GB) — 가장 먼저 닿는 한도로 본다(단계표·돈 없이 할 일은 09 F0).
+  하니스 버전 규칙을 `1.0.0`·`live-v*` 태그도 받게 미리 고쳤다(앱 버전은 beta.65 그대로). 검토 보고서는 리포 밖 `.claude/reviews/release-2026-12/`.
 - **라이브 = beta.65(2026-12-09 배포, 태그 `live-beta65` = 커밋 394aa6f, 앱만: `index.html`·`sw.js` + 참조 안내서·하니스 — 서버·DB·담당자 웹·홈페이지 무변경)** — 사용자 요청 3건.
   ① **홈 그룹 머리는 언제 눌러도 접히고 펴진다** — 현장 보고 "토글이 접히지 않는다": 그룹 1개·8명 이하(처음부터 펼침)와 검색·소속 필터 중에는 머리를 눌러도
   무시됐다(`data-forced`). 이제 처음 모습만 펼침이고 탭은 늘 듣는다. 평소 상태는 `state.homeExpanded`(작은 단일 그룹은 처음 그릴 때 열림으로 적어 둔다),
@@ -206,7 +237,7 @@ node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검�
   `503 public_api_timeout`, `/api/registered`는 0.7초). 12-06에 재발급한 키는 정상이다(키 오류라면 0.2초 안에 거절된다).
   **만계옥은 2026-12-15 무렵 다른 기기로 옮길 예정** — 순서는 점검표 13의 "기기 이전" 절(옮긴 직후 서버 등록 행을 운영자가 대조).
   육회바른연어 구의역점은 2026-11-24 기기 교체 중 서버 등록이 해제된 채 남았다(휴지통). 새 기기를 계속 쓴다면 beta.63 홈의 [다시 등록하기] 한 번.
-  다음: 한국외식업중앙회와의 시범 보급 협력(태블릿 임대는 중앙회, 기술 지원은 당분간 운영자 — 사용자 결정 2026-12-07, 제안 자료는 리포 밖 `docs/proposal/`).
+  다음: (2026-12-10: 보급은 운영자가 단독으로 진행하기로 함).
 - **beta.64에 실은 것(2026-12-07 작업 — 아래 완료 기록 참조)**: ① 가게 찾기에서 **지역 칸을 비우고 찾으면**
   느린 예전 길(공공데이터 서버)로 곧장 가지 않고 결과 자리에 "지역 칸에 구·군을 적어 주세요 (예: 광진구 구의동). 적으면 바로 찾아요." + 글씨 버튼
   [지역을 모르겠어요 — 이름만으로 찾기 (느릴 수 있어요)](예전 길 그대로 — 지우지 않았다). 처음 설정 1/3·설정의 가게 찾기 창 공통(`idx` 상태 `needRegion`).

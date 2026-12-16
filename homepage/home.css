@@ -18,12 +18,21 @@ button,input,textarea{font:inherit}
 .wrap{width:calc(100% - 40px);max-width:1080px;margin-inline:auto}
 .skip{position:absolute;left:12px;top:-100px;background:var(--paper);padding:12px 16px;z-index:10}.skip:focus{top:8px}
 
+/* 공지 한 줄(index.html 맨 위) — 공지가 없으면 HTML 블록만 지우면 된다. 닫기 없음 */
+.notice{background:var(--tint);border-bottom:1px solid var(--rule)}
+.notice p{font-size:16px;line-height:1.5;padding:2px 0;color:var(--ink)}
+.notice a{display:inline-flex;align-items:center;min-height:44px}
+
 /* 머리글 */
 header.site{border-bottom:1px solid var(--rule)}
 header.site .wrap{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand{display:inline-flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);text-decoration:none;font-weight:700;font-size:24px;letter-spacing:-.02em}
 .brand img{width:40px;height:40px}
 .brand small{font-size:17px;font-weight:400;color:var(--muted);letter-spacing:0}
+/* BL(베타 표시): 서비스 이름 바로 뒤 작은 꼬리표 — 이름보다 작게, 13px 밑으로 줄이지 않는다. (베타) 글자는 이 클래스 안에만 둔다(정적 검사 (l)). 정식판에서는 span을 통째로 지운다. */
+.brand-tag{display:inline-block;margin-left:4px;font-size:15px;font-weight:700;letter-spacing:0;color:var(--muted);white-space:nowrap}
+.brand .brand-tag{margin-left:-6px;align-self:center;position:relative;top:2px}
+.hero-brand{font-size:19px;font-weight:700;color:var(--navy);margin-bottom:8px;letter-spacing:-.01em}
 header.site nav{display:flex;gap:4px 20px;flex-wrap:wrap;justify-content:flex-end}
 header.site nav a{display:inline-flex;align-items:center;min-height:44px;font-size:17px;color:var(--ink)}
 
@@ -173,4 +182,28 @@ textarea::placeholder{color:var(--muted)}
   .submit{width:100%}
 }
 @media(max-width:370px){.brand small{display:none}}
+/* BL: 좁은 폭에서 꼬리표가 머리 메뉴를 한 줄 더 꺾지 않게 — 꼬리표는 13px로, 도움말·장부 양식 표시는 420px 이하에서 뺀다(아래 큰 제목이 같은 말을 한다). */
+@media(max-width:420px){.brand .brand-tag{font-size:13px;margin-left:-7px}.brand small{display:none}}
+/* 380px 이하(첫 화면 메뉴가 한 줄에 겨우 들어가는 폭)에서는 꼬리표를 이름 바로 아래 작은 줄로 — 폭을 차지하지 않는다 */
+@media(max-width:380px){.brand{position:relative}.brand .brand-tag{position:absolute;left:46px;top:calc(50% + 11px);margin:0;line-height:1}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* ---- 선결제 장부 양식(ledger-form.html) — 내려받기 버튼 줄·미리보기 두 장 ---- */
+/* 머리 메뉴에 [장부 양식]이 늘어 좁은 폭에서 '밥장부' 글자가 두 줄로 꺾이지 않게(메뉴 쪽이 줄을 바꾼다) */
+header.site .brand{flex:0 0 auto;white-space:nowrap}
+.dl-buttons{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.dl-buttons+.small{margin-top:12px}
+.form-previews{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:32px;align-items:start}
+@media(max-width:900px){.form-previews{grid-template-columns:1fr;gap:28px}}
+@media(max-width:700px){.dl-buttons .btn{width:100%}}
+/* 예시 장부 표(글자로 된 표) — 좁은 폭에서는 표 상자 안에서만 옆으로 민다(쪽 전체는 넘치지 않는다) */
+.form-table-wrap{max-width:820px;overflow-x:auto;margin:0 0 32px;-webkit-overflow-scrolling:touch}
+.form-table{width:100%;border-collapse:collapse;font-size:16px;line-height:1.5}
+.form-table caption{caption-side:top;text-align:left;font-size:18px;font-weight:700;padding:0 0 10px}
+.form-table th,.form-table td{padding:9px 12px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap}
+.form-table thead th{background:var(--tint);border-top:2px solid var(--ink);border-bottom:1px solid var(--rule-strong)}
+.form-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.form-table tfoot td{font-weight:700;border-bottom:2px solid var(--ink)}
+.table-hint{display:none;margin-bottom:12px}
+.sheet-list{margin-top:32px}
+@media(max-width:700px){.table-hint{display:block}.form-table th,.form-table td{padding:8px}}

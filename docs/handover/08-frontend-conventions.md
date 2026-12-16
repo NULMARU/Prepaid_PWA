@@ -129,6 +129,8 @@ const LOCK_ALLOWED = new Set(['pin-key','pin-reset','pin-forgot','pin-forgot-can
 3. 파일 input 3종(`onRestoreFile`·`onCsvFile`·`onDirectTransferFile`)이 각자 재차 방어(`// 잠금 중 파일 경로 차단(2중 안전장치)`). 유일한 예외는 1회성 `allowLockedRestore`(PIN 분실 복구).
 4. 안드로이드 뒤로가기: `if(state.pinLocked){__retrap();return}`.
 
+**1.0(PN) — 잠금 중 쓰기는 '임시 저장' 하나뿐이다.** 허용 목록에 `cust-hold-start`·`hold-key`·`hold-pad-back` 셋이 더해졌다. 이 셋이 저장소에 닿는 길은 `holdLockedWrite(patch)` 하나이고, 그 함수는 `holdQueue`·`holdFails` 두 키 밖의 패치를 거절한다(거래·직원·다른 meta는 이 길로 쓸 수 없다). 확인 번호 판(`#holdPad`)은 compose 화면 위에 **조각만** 덮어 그리고(`paintHoldPad`) render를 부르지 않는다 — 캔버스 3중 보호 그대로, [뒤로]면 서명 그림이 바이트까지 같다. 확인 번호는 손님 화면의 글자·속성·`data-*`·토스트 어디에도 싣지 않고 `holdTry` 안에서만 비교한다. 장부에 넣는 일(`holdConfirm`)은 사장님 화면에서만, 사용 등록과 같은 `makeUseTx`로. `harness/hold.e2e.mjs`의 LOCK이 허용 목록 기대값·판을 연 채 전 액션 스윕·바이트 비교로 고정한다.
+
 추가로 `toast()`는 잠금 중 억제된다. 유일한 파괴 경로인 PIN 분실 복구 화면은 **진입 후 60초 카운트다운**(`recoveryReady()`)으로 이중 방어된다.
 
 자세한 계약 성격은 [04-contracts.md](04-contracts.md) 참조.
@@ -184,6 +186,20 @@ CSS 쪽 대응 규칙: 폰 세로 여유는 CSS로만 되돌려 받는다.
 
 ---
 
+## 5b. 1.0 시험판에서 생긴 공통 장치 (새 코드는 이것을 쓴다)
+
+| 장치 | 규약 |
+|---|---|
+| **서버 상태는 `serverState()` 하나** | 값 `on`·`terms`·`gone`·`pending`·`blocked`·`local`·`ended`([03](03-data-model.md) §5a). 화면 분기(칩·배너·카드·완료 화면·장부 지키기)는 **이 함수만** 읽는다 — `relayRegistered()`(= "이 기기에 가게 번호가 있다"는 자료 사실)로 화면을 가르지 않는다. 같은 상태를 말하는 글자는 `serverStateText(st)`(홈 칩·[자동 등록] 카드 요약)와 `guardStatus()`(장부 지키기·홈 배너) 두 곳에서만 만든다. 새 상태를 늘리면 반응형 하니스의 `runStateProfile`(6폭 × 상태)에 넣는다 |
+| **서버 호출의 문은 셋** — `relayLookupOk()` / `relayCanTalk()` / `relayActive()` | 서버를 부르는 새 코드는 셋 중 하나를 먼저 본다. `relayLookupOk()`(종료 아님) = 공개 조회(예전 가게 찾기·검색 배지)·**권리 행사**(등록 해제·서버 백업 지우기 — 약관 동의 전에도 막지 않는다), `relayCanTalk()`(종료 아님 + 약관 판 맞음) = 등록·인증·쓰기, `relayActive()`(`relayCanTalk()` + 가게 번호) = 등록 가게의 배경 호출(새 명단 확인·서버 백업·통보·관할 치유). 사장님이 누른 버튼이 문에 막히면 `relayGateCode()`·`relayGateNotice(code)` — 약관이면 약관 창을 열고 종료면 이유 한 줄. 마지막 방벽: `relayFetch` 입구가 종료면 네트워크 없이 `service_ended`를 던진다(문을 빼먹은 경로가 생겨도 종료 뒤 호출 0 — `server-gone.e2e.mjs`가 본다). 단, 기기 안에서 끝나는 일(직접 전달 파일 열기·파일 되찾기·백업 파일 만들기)은 문에 걸지 않는다 |
+| **약관 창은 `openTermsWindow()` 하나** | 다시 동의 창(`state.modal.type==='terms'`)을 여는 길은 이 함수뿐이다 — 홈 칩(`terms-open`), [자동 등록] 카드의 [약관 확인하고 동의하기], [앱 정보]의 한 줄, 막힌 서버 버튼(`relayGateNotice('terms_needed')`). 저절로 뜨는 조건은 `termsAutoDue()` 하나(판마다 한 번 — `termsLaterVer`). [나중에]·Esc·안드로이드 뒤로 가기는 `termsLater()`, 동의는 `terms-agree` — 둘 다 `termsAnswerBusy`로 한 번만 저장한다. 이 창은 90초 자동 잠금을 막지 않는다(`modalBlocksAutoLock`에서 제외 — 잠기면 답 없이 닫히고 다음 해제에 다시). 손님 인계 흐름 중에는 `state.termsHold`로 끼어들지 않는다. 동의 상자는 처음 설정·다시 동의 창 공용 `termsAgreeBlockHtml()` — 요약 ③은 `SERVER_MAY_STOP_NOTE` 그대로 |
+| **실패 문구는 와이파이만 탓하지 않는다** — `relayFailText(e)` | 사장님이 누른 서버 작업의 실패는 `relayFailText`로 말한다: `network`·`timeout`이면 같은 출처 `HEAD ./manifest.json`(4초, `relayReachProbe()`)으로 연결을 확인하고, 응답이 오면 `server_unreachable`("인터넷은 연결돼 있는데 밥장부 서버가 답하지 않아요…")로 바꾼다. 하드코딩 "인터넷 연결을 확인하고…"를 새로 쓰지 않는다(`!navigator.onLine`일 때의 "인터넷 연결을 확인해 주세요."만 사실이므로 허용). `RELAY_ERR_KO`에 새 줄을 넣을 때는 `network:` 줄 바로 뒤에 |
+| **고정 문구 상수** — `SERVICE_STAGE`·`SERVICE_OPERATOR_LINE`·`SERVER_MAY_STOP_NOTE`·`OPERATOR_NAME`·`MODE_QUESTION`·`TERMS_VER` | 값의 원본은 `harness/service-stage.json`. 앱·담당자 웹·문서가 같은 글자를 쓴다(`check-static --v1` (e)(f)). "시범 운영 중"·고지 문장은 손님 화면·증표·사용 등록 창·홈 머리글에 넣지 않는다(설정 [앱 정보]·장부 지키기·동의 상자에만) |
+| **백업 알림은 7일** — `BACKUP_REMIND_MS` | 등록 여부와 관계없이 "마지막으로 지켜진 때" 뒤 새 기록이 있고 7일이 지나면 알린다. 홈 배너 ✕ = 7일 미루기(`backupNag.snoozeUntil`, 열쇠·종료 안내는 제외). 서버 사본이 없는 가게의 첫 기록 직후 `maybeFirstRecordNag()`가 한 번 묻는다 — 사장님 화면에서 기록을 만드는 저장(직원 등록·충전·조정·CSV·빠른 등록)을 새로 만들면 그 뒤에 이 함수를 부를 것 |
+| **새 명단 확인은 하루 한 번** — `inboxPassiveCheck()` / `inboxCheckByTap()` | 지나가는 순간(앱 열기·잠금 해제·다른 앱에서 돌아옴·인터넷 재연결)은 `inboxPassiveCheck()`(하루 한 번), 보러 들어간 순간(설정 진입·칩 누름·[온라인 자동 등록])은 바로. 주기 타이머를 만들지 않는다(켜 둔 태블릿 수 × 24시간이라 오히려 요청이 는다) |
+
+---
+
 ## 6. Service Worker / 버전 문자열 (⚠️ 수동 동기화)
 
 - `index.html`: `const APP_VERSION='1.0.0-beta.NN'` — 백업 JSON의 `appVersion`과 설정 화면 표시용. **캐시 버스팅에 쓰이지 않는다.**
@@ -206,3 +222,4 @@ CSS 쪽 대응 규칙: 폰 세로 여유는 CSS로만 되돌려 받는다.
 6. `role="button"`을 썼는가 → 키보드 등가성(Enter/Space) 위임에 걸리는 마크업인지 확인.
 7. 거래를 쓰는가 → `nextTxTime()`·`makeTx(…, chainTip())` 경유, `parseWon`으로 금액 파싱.
 8. 릴리스 → `APP_VERSION`과 `sw.js`의 `CACHE_NAME`을 **함께** 올린다.
+9. 서버를 부르는가 → 문 함수 셋 중 하나를 먼저(§5b). 화면에 서버 상태를 말하는가 → `serverState()`·`serverStateText()`·`guardStatus()`에서만.

@@ -1,10 +1,10 @@
 # 06 — 테스트 체계
 
-한 줄 요약: **`bash harness/verify-all.sh` → 16/16이 정상**(로컬 8 + 라이브 5 + 접속 3, 2026-11-13 기준). beta.62(2026-11-23, 배포 전) 로컬 수치: phase2 **1005** · e2e beta.62 블록 **51**(`E2E_ONLY=beta62`). beta.60(2026-11-17, 배포 전) 로컬 수치: phase2 **919** · 마이그레이션 조합 **31** · 반응형 **3,725** · e2e beta.60 블록 53·36·64 · 설치 안내 **163** · 서비스워커 **12** · 담당자 웹 4종 **133** · 직원 앱 beta60 **78**. (beta.55 때: phase2 735 · 반응형 3,215 · e2e beta.55 블록 70·63·101 · 담당자 웹 4종 99 · 갱신 보존 beta.54→55 29/29.) verify-all 항목 구성은 `harness/verify-all.sh`가 원본이다. 실패 로그는 `/tmp/v1.log`~`/tmp/v9.log`.
+한 줄 요약: **`bash harness/verify-all.sh` → 18/18이 정상**(로컬 9 + 라이브 5 + 접속 3 + 가게 색인 1, 1.0 시험판 beta.66 기준 — 배포 전 점검처럼 라이브에 쓰면 안 될 때는 `VERIFY_LOCAL_ONLY=1`로 로컬 9만). beta.62(2026-11-23, 배포 전) 로컬 수치: phase2 **1005** · e2e beta.62 블록 **51**(`E2E_ONLY=beta62`). beta.60(2026-11-17, 배포 전) 로컬 수치: phase2 **919** · 마이그레이션 조합 **31** · 반응형 **3,725** · e2e beta.60 블록 53·36·64 · 설치 안내 **163** · 서비스워커 **12** · 담당자 웹 4종 **133** · 직원 앱 beta60 **78**. (beta.55 때: phase2 735 · 반응형 3,215 · e2e beta.55 블록 70·63·101 · 담당자 웹 4종 99 · 갱신 보존 beta.54→55 29/29.) verify-all 항목 구성은 `harness/verify-all.sh`가 원본이다. 실패 로그는 `/tmp/v1.log`~`/tmp/v9.log`.
 
 > 아래 단언 개수는 **표에 적은 릴리스의 실행 기준**이며 릴리스마다 늘어난다. 개수 자체가 아니라 **책임 분담과 공백**을 보라.
 > `git push` 시에는 GitHub Actions가 서버 계약 하니스·정적 검사·링크 검사·앱 기동 스모크를 **배포 게이트**로 먼저 돌린다(§2.1).
-> **배포할 때마다 `git tag live-betaNN <배포 커밋>`을 남길 것** — 갱신 보존 게이트가 그 태그를 "지금 라이브인 앱"으로 쓴다(§2.2).
+> **배포할 때마다 `git tag live-betaNN <배포 커밋>`(1.0부터는 `live-vX.Y.Z`)을 남길 것** — 갱신 보존 게이트가 그 태그를 "지금 라이브인 앱"으로 쓴다(§2.2).
 
 ---
 
@@ -27,11 +27,45 @@
 | `sw.e2e.mjs` | **실제 `sw.js`를 서비스워커로 등록**하고 서버가 앱 화면에 503·404를 줄 때 캐시 화면으로 대신하는지 | ✅ | ❌ 로컬 정적 서버 | **12 검사**(beta.60 신설) | 누적. `SW_FILE=`로 수정 전 사본 |
 | `backup-pass.e2e.mjs`·`unregistered.e2e.mjs` | 백업 암호 기억(beta.59, 33)·미등록 가게 서버 호출 0(beta.58, 29) | ✅ | ❌ 목 | 33 · 29 | 누적 |
 | 직원 앱 `harness/beta60.e2e.mjs` (별도 리포 `bapjangbu-staff`) | 직원용 기록장 beta.60 수정 묶음(문장 입력 충전/사용 고르기·지점·날짜·200곳·전체 초기화 등) | ✅ | ❌ 목 | **78 검사** | 누적. Playwright는 이 리포 `node_modules` 참조 |
+| `server-gone.e2e.mjs` (1.0 시험판) | **실제 `index.html`** — 서버가 끊김·무응답·CORS 없는 404·`410 service_ended`·다른 본문의 410을 줄 때, 앱 판 상수 종료(`window.__serverEnd`)·종료 예고·잘못된 410 되돌리기(7일 뒤 재확인)·서버 없이 파일 되찾기. 장부 작업 1초 안·콘솔 오류 0·종료 뒤 서버 호출 0(재시작 포함)·상태 문장 하나·실패 문구가 와이파이만 탓하지 않음 | ✅ | ❌ `lib/mock-relay.mjs`가 §C19 응답 모양을 강제 | **156 검사**(I4) | 누적. "새 동작"/"지금도 지켜야 할" 단언을 나눠 센다. `ONLY=A,D`·`APP_HTML=` |
+| `mode.e2e.mjs` (1.0 시험판) | 처음 설정의 방식 고르기(검색·직접 입력·이미 등록된 가게·종료 상태) × 두 갈래, 설정에서 방식 바꾸기 4가지(`relay-stop`은 앱 안 창·`window.confirm` 0회), 백업 알림(첫 기록 창 1회·7일 배너·✕ = 7일 미루기), '등록 없이' 파일을 새 기기에서 되찾으면 `local` 유지, 360×640·1024×768 첫 화면 안. **등록 갈래는 `live-beta65` 앱과 저장 meta·`/api` 요청 순서가 같다**(같은 하니스에서 두 앱을 차례로 비교) | ✅ | ❌ 목 | **167 검사**(I4) | 누적. `ONLY=a,b,g`·`APP_HTML=`·`BASELINE_TAG=` |
+| `terms.e2e.mjs` (1.0 시험판) | 동의 상자(요약 ①~④·`[필수] … 동의합니다`·방침은 '확인')와 약관 다시 동의 창 — 손님 화면에서는 창 없음, [나중에] 뒤 `termsLaterVer`·장부 정상·서버 호출 0·칩, 다시 열어도 저절로 안 뜸(판마다 한 번), 칩·카드·서버 버튼으로 다시 열기, 새 판이면 다시 한 번, 손님 인계 흐름 중 끼어들지 않음, 새 기기 되찾기 뒤 한 번, 동의 이력 없는 옛 자료, 등록 안 한 가게, 90초 자동 잠금과의 관계, 안드로이드 뒤로 가기 = [나중에]·두 번 누름 1회 저장 | ✅ | ❌ 목 | **105 검사**(I4) + `back` 15(I4b) | 누적. `ONLY=box,later,handoff,back` |
+| `inbox-check.e2e.mjs` (1.0 시험판) | 새 명단 확인 = 하루 한 번(지나가는 순간) / 보러 들어간 순간은 바로(1분 안 중복만 생략), 칩을 누르면 토스트, 카드의 "마지막 확인", `inbox-count` 답의 `registered`가 있으면 `/api/registered` 생략, 실패 직후 칩·429·500인 날의 요청 수가 `live-beta65`보다 많지 않음, 담당자 웹 완료 창 "전화로 알려 주세요" 문구(정적) | ✅ | ❌ 목(같은 출처에서 앱을 바꿔 끼우는 정적 서버) | **51 검사**(I4) | 누적. `ONLY=P,I,G` |
 | `app-smoke.mjs` | 빈 브라우저로 `index.html?e2e=1` 기동 — 첫 화면·[시작하기]·콘솔 오류 0·외부 요청 0 | ✅ | ❌ 외부 요청 전부 차단 | 5 검사 | `exit 1` (CI 게이트용) |
-| `check-static.mjs` | 파일만 읽음 — meta 키⊂`META_KEYS`(+`META_DEVICE_KEYS`·`backupCore` 제외 키), `APP_VERSION`=`CACHE_NAME`, `server/src` NUL 바이트, 기관 수 vs 문서 표기 | ❌ | ❌ | 7 검사 | `exit 1` |
+| `check-static.mjs` | 파일만 읽음 — meta 키⊂`META_KEYS`(+`META_DEVICE_KEYS`·`backupCore` 제외 키), `APP_VERSION`=`CACHE_NAME`, `server/src` NUL 바이트, 기관 수 vs 문서 표기, **2026-12 보안 규칙 (i)(j)(k)**(담당자 웹 `_headers`·대시보드 meta의 CSP 해시 = 실제 인라인 덩어리, 담당자 웹에 `kcUnsupported`·`fetch(srv()+` 없음 — §1.2). **`--v1`을 주면 1.0 규칙 넷**(아래 §1.1) | ❌ | ❌ | 14 검사(+ `--v1` 6) | `exit 1` |
 | `check-links.mjs` | 파일만 읽음 — `homepage/*.html`·`docs/*.html`의 상대 링크·파일·앵커, 우리 도메인 절대 주소(로컬 파일로 대응), 오래된 "beta.NN 기준" 표기 경고 | ❌ | ❌ | 링크 217개(2026-11-13) | `exit 1`(경고는 실패 아님) |
 
 이전 기록: phase2 427(beta.48)→478(beta.53)→735(beta.55, D1 어댑터 포함)→**919**(beta.60), 반응형 2,625(beta.49)→2,781(beta.53)→3,215(beta.55)→**3,725**(beta.60), 담당자 웹 4종 99(beta.55)→**133**(beta.60: xlsx 39·csvchoice 19·sent 47·net 28).
+
+### 1.1 1.0 시험판의 새 하니스와 정적 규칙 (2026-12)
+
+- **고정 자료 도우미** `harness/lib/`: `service-stage.mjs`(기준 파일 `harness/service-stage.json`을 읽어 `TERMS_VER` 등을 내보낸다 — **고정 자료의 `termsAgreedVer`를 글자로 박지 말고 여기서 읽을 것**. 빠지면 다시 동의 창이 화면을 덮어 무관한 곳에서 대량 실패한다), `v1-fixtures.mjs`(실제 UI로 등록 가게·등록 안 한 가게를 만드는 도우미, 약관 창 닫기 `agreeTermsIfShown`), `mock-relay.mjs`(계약을 강제하는 목 중계 — 해제 행의 `inbox-count`·백업 409·연락처 404, `410 service_ended`).
+- **첫 기록 알림 창**: 등록 안 한 가게의 첫 기록 직후 앱 안 창이 한 번 뜬다. 기존 하니스가 그 창에 막히지 않게 `prepaid.e2e.js`는 모든 컨텍스트에서 [나중에 할게요]로 자동으로 닫고, 블록별 횟수를 `NAG_EXPECT`와 비교한다(`E2E_FIRST_NAG_KEEP=1`이면 끔). 창 자체의 계약은 `mode.e2e.mjs` (g)가 본다. 새 고정 자료에는 `backupNag:{told:true}`를 심어 두는 쪽이 간단하다.
+- **하루 한 번 손잡이**: `window.__inboxIntentMinMs`(보러 들어간 순간의 1분 생략), `window.__inboxPassiveDueOverride=true`(하루 규칙을 넘김 — **`prepaid.e2e.js`의 beta.52·v1i1 블록에만** 남겼다. 새 하니스에 쓰지 말 것: 등록 풀림을 알아채는 경로를 가렸던 손잡이다). 옛 `__inboxAttnMinMs`는 앱이 더 읽지 않는다. 종료 시험 손잡이 `window.__serverEnd={notice,end}`. 모두 `E2E_HOOKS`(localhost·`?e2e=1`) 안에서만 듣는다.
+- **1.0 규칙 (e)~(h)** — 시험판 beta.66부터 **`check-static.mjs` 기본 실행(= CI 게이트)**에 들어갔다(`--v1`을 붙여도 같고, 빼려면 `--no-v1`). 덧붙여 배포일 자리표시(`2026-12-[ ]`·`2026년 12월 [ ]일`)가 공개 문서에 남아 있으면 **경고만** 한다:
+  - (e) 앱·담당자 웹의 `SERVICE_STAGE`·`SERVICE_OPERATOR_LINE`·`SERVER_MAY_STOP_NOTE`·`OPERATOR_NAME`이 기준 파일과 같다 / 금지 낱말(`테스트 버전`·`파일럿`·`(베타)`·`베타 버전`)이 사용자에게 보이는 글(주석 뺀 앱·담당자 웹, `docs/manual-*.html`, `homepage/help.html`)에 없다
+  - (f) `TERMS_VER`: 앱 = 담당자 웹 = `docs/terms.html`의 `<span class="ver">` = 기준 파일 `termsVer`([04](04-contracts.md) C20)
+  - (g) 기기 전용 새 meta 키 넷(`termsAgreedVer`·`serverEnded`·`termsLaterVer`·`backupNag`)이 `META_KEYS`·`META_DEVICE_KEYS`·`backupCore` 제외·PIN 분실 복구 유지 목록 넷 모두에
+  - (h) `SERVER_END`: 앱 = 담당자 웹 = 기준 파일 `serverEnd`
+  - 2026-12-16(I5a): (e)~(h) 전부 통과 — `docs/terms.html`을 새 약관(판 2026-12)으로 교체했다. (g)의 기기 전용 키에는 임시 저장의 `holdFails`도 들어 있다.
+- **`harness/set-release-date.mjs`** — 시행일·개정일 자리표시를 한 번에 채운다. `node harness/set-release-date.mjs <YYYY-MM-DD>`(드라이런) → `--write`(대상: 약관·옛 약관·방침·홈페이지 공지·CHANGELOG) → `--check`(공개 문서 전체를 훑어 남으면 exit 1). 자리표시의 연·월과 배포일이 다르면 약관 판 넷을 함께 바꾸라고 경고한다.
+- **`hold.e2e.mjs`**(바쁠 때 임시 저장·확인 번호 — 꺼진 가게는 수정 전과 같음·번호 판·잠금 중 유일한 쓰기·사장님 확인/돌려보내기·5번/20번 막힘·백업에 실림·6열 CSV, `ONLY=…`·`SHOT_DIR=…`)와 `RESP_ONLY=hold node harness/responsive.e2e.mjs`(새 화면 넷 × 폰 4폭 + 태블릿 6종).
+### 1.2 2026-12 보안 수정의 하니스·규칙
+
+- 🔴 **앱 하니스는 `localhost`(또는 `127.0.0.1`·`[::1]`) 주소 + `?e2e=1`로 띄워야 시험용 훅이 켜진다.** 앱의 `E2E_HOOKS`가 이제 두 조건을 **모두** 요구한다(예전에는 둘 중 하나). 라이브 주소에서 `?e2e=1`을 붙여도 아무것도 켜지지 않는다. 그래서 `window.__serverEnd`·`__inboxIntentMinMs`·`__inboxPassiveDueOverride`·`__zipScanWaitSec`·`__prepaidTestHooks`의 네트워크·복호화 훅·`TIMERS` 덮어쓰기가 전부 이 조건 안에서만 듣는다(밖에서는 `TIMERS`의 사본만 보인다). 기존 앱 하니스는 모두 `goto(base + "?e2e=1")`로 바꿨다 — **새 하니스도 같은 규칙**(`127.0.0.1` 정적 서버 + `?e2e=1`).
+- **앱은 액자(iframe) 안에서 그리지 않는다** — 앱을 `<iframe>`에 넣어 시험하면 안내 한 줄만 보인다(`runSecAp`이 이것을 단언). 미리보기·문서에 앱을 액자로 넣지 말 것.
+- **챌린지 목 토큰은 서버 모양**(32바이트 난수의 표준 base64, 44자 끝 `=`) — 1.0 이상 앱은 다른 모양이면 소유 증명을 돌려보내지 않는다([04](04-contracts.md) C22). 목에서 `randomBytes(32).toString('base64')`를 쓴다(`lib/mock-relay.mjs`·`migrate.e2e.mjs`·`prepaid.e2e.js`).
+- **서버 하니스 요청 주소는 `http://localhost`** — `AUTH_MODE="dev"`가 로컬 주소에서만 dev로 동작하게 바뀌어, 예전 `http://x` 주소로는 인증번호를 받지 못한다. 가짜 가게 식별번호도 관리번호 모양이어야 한다([04](04-contracts.md) C21 — `phase2.e2e.mjs`의 `vid()`, `phase2.live.mjs`의 `9999999-101-2099-99999`).
+- 새 하니스·묶음:
+  - `phase2.e2e.mjs`(2026-12: **1,427 통과**) — `sec12Suite`(식별번호 형식·저장 상한·공개 지수·수신함 상한·사람 단위 확인 기록·인증 메일 소문자·연락처 필터·`seen_*` 400일 — 메모리·D1), `secV1Suite`(보완: 전체 합계가 쓰기·지우기 배치 안에서 맞는지 — 경합 끼워 넣기 포함, IP·진단 id 하루 상한, 보낸 사람·조직 도메인 상한, 정규 DER — 메모리·D1), `cafeLookupSuite`(101·104·121 업종별 실존 확인), `endedSuite`(종료판 — 모든 경로·메서드 410·본문·CORS, OPTIONS 204, `ENDED_AT` 없으면 `ended_at` 없음, `ended/`에 `wrangler.toml` 없음), **`compat65Suite`(옛 클라이언트 호환 — beta.65 앱·지금 담당자 웹이 보내는 요청 모양 그대로가 예전과 같은 답을 받는지, 메모리·D1)**. 연락처 필터·조직 도메인·엄격 공개키 검사는 `worker.js`가 내보낸 함수로 단위 검사.
+  - `phase2.migrate.mjs`(**69**) — **[다]** 지금 라이브(`live-beta65` 태그, `MIGRATE_LIVE_REF`)의 `schema.sql` 위에서 12월 문장 적용 **전**(새 서버가 멈추지 않고 예전 표로 물러나는지)·**한 문장씩**(재실행 `ok,ok,dup,dup,dup,dup`)·**적용 뒤**(옛 호출·새 호출·배포 직전 확인 문장). [가]·[나]도 끝에 12월 문장을 이어 실행한다.
+  - `agency-terms.e2e.mjs`(신설, **70**) — 담당자 웹의 약관 판 재확인·바닥글·전송 동의 창(T1·T2), 종료 화면과 예고 줄(T3, `ended_at` 없는 답 T3-6b), 확인 표시 `mine` 3경우·`key_hash`·`registered_at`·이 브라우저 기억(`agency-keyseen-v1`)·옛 서버 답 호환·조회 404 = 실패·전송 직전 재검증(T4), 새 오류 코드와 대기 상한 scope별 문구(T5), 파일 1MB·풀린 20MB(T6), 담당자 양식 CSV가 앱 규칙과 맞는지(T7), 상수·고정 문구(T8), **CSP 해시 일치 + 실제 CSP를 건 채 화면이 도는가(T9)**. 담당자 웹 하니스는 이제 6종(`xlsx` 59·`csvchoice` 19·`sent` 58·`net` 28·`auth` 51·`terms` 70).
+  - `admin-dash.e2e.mjs`(**391**) — 19번 묶음 맨 앞의 meta CSP 정적 검사(해시가 낡으면 새 값을 찍고 바로 멈춘다), 실행 내내 CSP 위반 0, 20번 서버 백업 저장 공간 70% 줄.
+  - `prepaid.e2e.js` `runSecAp`(`E2E_ONLY=secap`, 23) — 액자 안 차단, 시험용 훅 조건, `TIMERS` 사본, 챌린지 토큰 모양, 직접 전달 문구, 복원 때 파일의 `relayServer` 무시. `backup-pass.e2e.mjs`(**53**) ⑨~⑪ — 새 백업 암호 규칙(정하기·바꾸기만, 이미 정한 암호로 열기는 그대로), 백업 파일의 `kdf.it` 범위.
+  - `check-static.mjs` **(i)(j)(k)** — 기본 실행·CI 게이트. (i) `agency-web/_headers` `script-src`의 sha256 = `agency-web/index.html` 인라인 `<script>` 덩어리들의 해시(빠짐·남음 모두 실패, `'unsafe-inline'` 없음), (j) `docs/admin.html` meta CSP `script-src`·`style-src` = 인라인 덩어리 해시, (k) 담당자 웹에 `kcUnsupported` 없음·`fetch(srv()+` 0건. 실패하면 **바꿀 새 해시 값을 찍는다**([07](07-deploy-runbook.md) §16). 해시 계산은 `agency-terms` T9-1·`admin-dash` 19와 같다(태그 안쪽 UTF-8 → SHA-256 → base64). `SEC_AGENCY_HTML`·`SEC_AGENCY_HEADERS`·`SEC_ADMIN_HTML=<경로>`로 사본을 줄 수 있다.
+- **CI 쪽(RD)**: `smoke`가 `npm ci`(커밋된 `package-lock.json` — Playwright 1.66.0, 브라우저 빌드 1259)로 바뀌었다. 로컬 `node_modules`는 그대로 돌아도 되지만, 로컬에서 `npm ci`를 하면 `npx playwright install chromium`을 한 번 더 해야 한다(다른 하니스를 돌리는 중에는 하지 말 것). 배포 단계가 허용 목록만 올리므로([07](07-deploy-runbook.md) §6) 그 단계 자체가 프리캐시·아이콘·고정 경로를 검사한다.
+
+- **verify-all 편입(I5a)** — [1] 로컬 묶음에 새 항목 "1.0 화면 e2e"(`mode`·`terms`·`server-gone`·`inbox-check`·`hold`, 로그 `/tmp/v10a~e.log`)와 담당자 웹 묶음에 `agency-terms`를 넣었다. `phase2.migrate`는 전부터 phase2 항목에 묶여 있다.
 
 보조: `harness/build-agencies.mjs`·`harness/build-zipmap.mjs`는 **테스트가 아니라 데이터 생성기**(기관 목록·우편번호 매핑 재생성). `verify-all.sh`가 돌리지 않는다.
 `harness/check-manual-pdfs.py`는 안내서 PDF(`docs/manuals/*.pdf`) 검사기다(파일 0개·빈 쪽·쪽 밖 글 상자 = 실패, 쪽수 출력). pymupdf가 필요해 verify-all에는 넣지 않았다 — PDF를 다시 만들 때 `uv run --with pymupdf python harness/check-manual-pdfs.py`.
@@ -65,18 +99,19 @@
 
 ---
 
-## 2. `verify-all.sh` 16항목
+## 2. `verify-all.sh` 18항목
 
 | # | 그룹 | 라벨 | 판정 |
 |---|---|---|---|
 | 1 | [1] 로컬 | phase1 e2e (설정·PIN·차감·서명·백업·초기화) | `grep '"ok": true'` |
 | 2 | | phase2 목 하니스 — 등록→암호화→복호화→batch_hash→변조탐지→해제 | exit code |
+| 2b | | **1.0 화면 e2e** — `mode`·`terms`·`server-gone`·`inbox-check`·`hold` | 다섯 다 exit 0 |
 | 3 | | 폰 반응형 e2e — 360/390/412/768px | exit code |
 | 4 | | 동 이름 검색 e2e — zipmap 전 구역 완주·비추측 원칙 | exit code |
-| 5 | | 담당자 웹 e2e 4종(xlsx·csvchoice·sent·net) | 넷 다 exit 0 (통과 수 합계 표시) |
+| 5 | | 담당자 웹·운영 대시보드 e2e 7종(xlsx·csvchoice·sent·net·auth·**terms**·admin-dash) | 전부 exit 0 (통과 수 합계 표시) |
 | 6 | | **정적 계약 검사** (`check-static.mjs`) | exit code |
 | 7 | | **문서·홈페이지 링크** (`check-links.mjs`) | exit code(경고는 개수만 표시) |
-| 8 | | **갱신 보존** (`upgrade-check.sh` — 최신 `live-beta*` 태그 → 작업 트리, 일반·서비스워커 2모드) | exit code |
+| 8 | | **갱신 보존** (`upgrade-check.sh` — 최신 `live-v*` 태그(없으면 `live-beta*`) → 작업 트리, 일반·서비스워커 2모드) | exit code |
 | 9 | [2] 라이브 | phase2 라이브 6단계 — 인증강제 포함 | exit code |
 | 10 | | 공공API 실검색(**우편번호** — ASCII) | 결과 건수 > 0 |
 | 11 | | 공공API 상호 필터(우편번호 + 상호) | 결과 건수 > 0 |
@@ -85,6 +120,9 @@
 | 14 | [3] 접속 | 음식점 앱 | 라이브 `APP_VERSION` == 로컬 `APP_VERSION` |
 | 15 | | 담당자 웹 | HTTP 200 |
 | 16 | | 중계 서버 | HTTP 200 (레이트리밋 대비 1회 재시도) |
+| 17 | | 가게 색인 | 라이브 `storeidx/meta.json`의 기준일 10일 안·50만 곳 넘음 |
+
+번호는 예전 표를 그대로 두고 새 항목을 끼웠다(2b·17) — 모두 18항목. `VERIFY_LOCAL_ONLY=1`이면 [1]만(9항목) 돌리고 끝난다: **[2]의 `phase2.live.mjs`는 라이브 서버에 진단용 가게를 등록했다 해제하는 쓰기 요청**이라 배포 전 점검에서는 돌리지 않는다.
 
 **⚠️ 14~16은 생존 확인일 뿐 배포 확인이 아니다.** 14는 라이브와 로컬의 `APP_VERSION`을 대조하므로 **앱은** 구버전 서빙을 잡아내지만, 담당자 웹·홈페이지·서버는 200만 본다. 그쪽 배포 성공은 반드시 [07-deploy-runbook.md](07-deploy-runbook.md)의 "라이브 콘텐츠 문자열" 방식으로 확인할 것.
 
@@ -101,9 +139,9 @@
 
 ```yaml
 test:   node harness/phase2.e2e.mjs      # ubuntu-latest, setup-node@v4 (node 20), 의존성 없음
-        node harness/check-static.mjs    # META_KEYS·APP_VERSION=CACHE_NAME·NUL·기관 수
+        node harness/check-static.mjs    # META_KEYS·APP_VERSION=CACHE_NAME·NUL·기관 수·CSP 해시(i)(j)·담당자 웹 중계 호출(k)
         node harness/check-links.mjs     # 문서·홈페이지 상대 링크·앵커
-smoke:  npm install && npx playwright install --with-deps chromium   # LANG=C.UTF-8
+smoke:  npm ci && npx playwright install --with-deps chromium   # LANG=C.UTF-8 (2026-12~ lock 고정 — 예전 npm install)
         node harness/app-smoke.mjs       # 빈 브라우저 기동 → 첫 화면·[시작하기]·콘솔 오류 0
 deploy: needs: [test, smoke]             # 하나라도 실패하면 GitHub Pages 배포 자체가 일어나지 않는다
 ```
@@ -118,7 +156,8 @@ deploy: needs: [test, smoke]             # 하나라도 실패하면 GitHub Page
 필드테스트 태블릿의 장부는 앱을 갱신해도 그대로 열려야 한다(CLAUDE.md "장부 보존"). 그래서 **"지금 라이브인 앱"으로 만든 장부를 "이번에 배포할 앱"이 여는지**를 배포 전에 본다.
 
 - **배포가 끝나면 반드시 태그를 남긴다**: `git tag live-beta55 <배포한 커밋>` (그리고 `git push origin live-beta55`). 음식점 앱(`index.html`·`sw.js`)이 바뀐 배포에만 필요하다.
-- `bash harness/upgrade-check.sh`가 구버전을 고르는 순서: `--old-ref`/`UPGRADE_OLD_REF` → **버전 순으로 가장 최신 `live-beta*` 태그** → `origin/main` → `main`. 태그가 없으면 폴백했다고 화면에 적는다(origin/main이 라이브와 다를 수 있다 — 배포 전 커밋이 push만 된 경우).
+- **1.0부터 태그 이름 규칙(2026-12-10)**: 정식판은 `live-vX.Y.Z`(예: `live-v1.0.0`, `live-v1.0.1`). 앱 번호는 배포마다 `1.0.N`, 저장 구조나 서버 계약이 바뀌면 `1.N.0`(권고). ⚠️ `live-1.0.0`처럼 `v`를 빼면 게이트가 못 찾고 옛 `live-beta*`와 **조용히** 비교한다(래퍼가 규칙 밖 `live-[0-9]*` 태그를 보면 경고만 찍는다).
+- `bash harness/upgrade-check.sh`가 구버전을 고르는 순서: `--old-ref`/`UPGRADE_OLD_REF` → **버전 순으로 가장 최신 `live-v*` 태그** → 없으면 **가장 최신 `live-beta*` 태그** → `origin/main` → `main`. 버전 순 정렬(`sort -V`)이라 `live-v1.0.10`이 `live-v1.0.9`보다 새롭다. 고른 태그만 보려면 `bash harness/upgrade-check.sh --pick-tag`. 태그가 없으면 폴백했다고 화면에 적는다(origin/main이 라이브와 다를 수 있다 — 배포 전 커밋이 push만 된 경우).
 - 신버전: 기본은 작업 트리. `--new-ref HEAD`처럼 커밋을 줄 수도 있다(작업 중인 파일이 반쯤 고쳐져 있을 때 래퍼 자체를 확인하는 용도).
 - 실행 시간 약 1분(2모드 합계). 외부 요청 없음(중계 서버 전부 목).
 
@@ -221,7 +260,8 @@ deploy: needs: [test, smoke]             # 하나라도 실패하면 GitHub Page
 ## 5. 실행 방법
 
 ```bash
-bash harness/verify-all.sh                      # 전체 16/16 (약 4~6분, [2]·[3]은 라이브에 접속한다)
+bash harness/verify-all.sh                      # 전체 18/18 ([2]·[3]은 라이브에 접속하고 [2]는 진단용 가게를 등록·해제한다)
+VERIFY_LOCAL_ONLY=1 bash harness/verify-all.sh  # 로컬 묶음 9항목만(라이브에 쓰지 않음 — 배포 전 점검)
 node harness/prepaid.e2e.js                     # 음식점 앱 e2e
 node harness/phase2.e2e.mjs                     # 서버 목 하니스 (CI 게이트와 같은 명령)
 node harness/responsive.e2e.mjs                 # 폰 반응형
@@ -232,11 +272,21 @@ E2E_ONLY=beta60a node harness/prepaid.e2e.js    # beta.60 잠금·복구 블록�
 E2E_ONLY=beta62 node harness/prepaid.e2e.js     # beta.62 서명 그림 서버 백업 블록만
 node harness/install.e2e.mjs                    # 홈 화면에 추가 안내(beta.60)
 node harness/sw.e2e.mjs                         # 서비스워커 앱 화면 폴백(beta.60)
-node harness/phase2.migrate.mjs                 # 라이브 옛 스키마 + migrations-2026-11b.sql 조합(beta.60)
-node harness/check-static.mjs                   # 정적 계약 (CI 게이트)
+node harness/phase2.migrate.mjs                 # 라이브 옛 스키마 + 마이그레이션 문장 조합([가] 11b·[나] 11c·[다] live-beta65 + 2026-12)
+node harness/server-gone.e2e.mjs                # 서버가 사라지거나 끝났을 때(1.0 시험판)
+node harness/mode.e2e.mjs                       # 처음 설정 방식 고르기·방식 바꾸기·백업 알림(1.0 시험판)
+node harness/terms.e2e.mjs                      # 동의 상자·약관 다시 동의 창(1.0 시험판)
+node harness/inbox-check.e2e.mjs                # 새 명단 확인 하루 한 번(1.0 시험판)
+node harness/agency-terms.e2e.mjs               # 담당자 웹 약관 판·종료 화면·확인 표시 mine·CSP(2026-12)
+node harness/admin-dash.e2e.mjs                 # 운영 대시보드(meta CSP 포함)
+E2E_ONLY=secap node harness/prepaid.e2e.js      # 앱 보안 수정 블록만(2026-12)
+node harness/hold.e2e.mjs                       # 바쁠 때 임시 저장·확인 번호(1.0 시험판)
+RESP_ONLY=hold node harness/responsive.e2e.mjs  # 임시 저장 새 화면만 반응형
+node harness/set-release-date.mjs 2026-12-DD     # 배포일 자리표시 드라이런 (--write 로 채움, --check 로 남았는지)
+node harness/check-static.mjs                   # 정적 계약 (CI 게이트 — 1.0 규칙 (e)~(h)·CSP (i)~(k) 포함, --no-v1 이면 1.0 규칙 뺌)
 node harness/check-links.mjs                    # 문서·홈페이지 링크 (CI 게이트)
 node harness/app-smoke.mjs                      # 앱 기동 스모크 (CI 게이트)
-bash harness/upgrade-check.sh                   # 갱신 보존 — 최신 live-beta* 태그 → 작업 트리
+bash harness/upgrade-check.sh                   # 갱신 보존 — 최신 live-v* 태그(없으면 live-beta*) → 작업 트리
 uv run --with pymupdf python harness/check-manual-pdfs.py   # 안내서 PDF
 node harness/phase2.live.mjs <서버URL>           # 라이브 스모크 (프로덕션 D1을 건드린다)
 ```

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선결제 장부 양식 — 인쇄용 (명단·잔액 / 사용 기록 / 한 분용 카드)</title>
+<style>
+  /* 손으로 쓰는 인쇄용 양식 A4 3쪽. 외부 요청 0건(시스템 글꼴만).
+     PDF: homepage/files/prepaid-ledger-form.pdf — Playwright page.pdf(A4, preferCSSPageSize)로 만든다.
+     줄 높이는 손글씨가 들어가게 9.5mm 이상. 쪽마다 아래에 작은 글씨로 출처 한 줄. */
+  @page { size: A4; margin: 0; }
+  :root{ --ink:#1f2421; --navy:#1e4e86; --muted:#575d59; --line:#8a8f8b; --soft:#c9c7bf; --tint:#f4f3ef; }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{background:#e9eaec}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif; color:var(--ink); word-break:keep-all; -webkit-print-color-adjust:exact; print-color-adjust:exact}
+  .page{width:210mm; height:297mm; margin:0 auto 8mm; background:#fff; padding:12mm 12mm 8mm; display:flex; flex-direction:column; overflow:hidden; page-break-after:always; break-after:page}
+  .page:last-child{page-break-after:auto; break-after:auto; margin-bottom:0}
+  @media print{ html,body{background:#fff} .page{margin:0} }
+
+  .head{display:flex; align-items:flex-end; justify-content:space-between; gap:6mm; border-bottom:2px solid var(--navy); padding-bottom:2.4mm}
+  .head h1{font-size:17pt; font-weight:800; letter-spacing:-.4px; color:var(--navy); line-height:1.2}
+  .head h1 small{display:block; font-size:9.5pt; font-weight:500; color:var(--muted); letter-spacing:0; margin-top:1.2mm}
+  .fill{display:flex; gap:5mm; font-size:10pt; color:var(--muted); white-space:nowrap}
+  .fill span{display:inline-block; min-width:38mm; border-bottom:1px solid var(--line); height:6mm}
+  .how{font-size:9.5pt; color:var(--muted); line-height:1.5; margin:2.4mm 0 3mm}
+  .how b{color:var(--ink)}
+
+  table{width:100%; border-collapse:collapse; table-layout:fixed}
+  th{background:var(--tint); font-size:10pt; font-weight:700; height:9mm; border:1px solid var(--line); border-bottom:1.6px solid var(--navy); text-align:center; line-height:1.25}
+  th small{display:block; font-size:7.5pt; font-weight:500; color:var(--muted)}
+  td{height:9.8mm; border:1px solid var(--line); font-size:9pt; color:var(--muted)}
+  td.no{text-align:center; font-size:8pt; color:#8a8f8b}
+  td.won{text-align:right; padding-right:1.6mm; font-size:8pt; color:#9fa39d; vertical-align:bottom; padding-bottom:1mm}
+  tr.ex td{color:#8a8f8b; font-style:italic; font-size:9.5pt; padding:0 1.6mm}
+  tr.ex td.won{color:#8a8f8b; font-size:9.5pt}
+
+  .foot{margin-top:auto; padding-top:3mm; display:flex; justify-content:space-between; font-size:8pt; color:var(--muted); border-top:1px solid var(--soft)}
+
+  /* 3쪽: 한 분용 카드 2장 */
+  .cards{display:flex; flex-direction:column; flex:1; gap:0}
+  .card{flex:1; display:flex; flex-direction:column; padding:2mm 0 3mm}
+  .card + .card{border-top:1.2px dashed var(--line); padding-top:6mm; position:relative}
+  .card + .card::before{content:"여기를 잘라 따로 써도 돼요"; position:absolute; top:-2.6mm; left:50%; transform:translateX(-50%); background:#fff; padding:0 3mm; font-size:7.5pt; color:var(--muted)}
+  .card h2{font-size:13pt; font-weight:800; color:var(--navy); margin-bottom:1mm}
+  .card .how{margin:0 0 2.4mm}
+  .who{display:grid; grid-template-columns:1.1fr 1.2fr 1fr; gap:3mm 5mm; margin-bottom:3mm}
+  .who div{display:flex; align-items:flex-end; gap:2mm; font-size:10pt; font-weight:700}
+  .who span{flex:1; border-bottom:1px solid var(--line); height:8mm; font-size:8pt; font-weight:400; color:#9fa39d; display:flex; align-items:flex-end; justify-content:flex-end; padding-bottom:.8mm}
+  .card td{height:9.2mm}
+</style>
+</head>
+<body>
+
+<!-- 1쪽: 명단·잔액 -->
+<section class="page">
+  <div class="head">
+    <h1>선결제 장부 — 명단·잔액<small>돈을 미리 맡긴 분마다 한 줄씩 적어요</small></h1>
+    <div class="fill">가게 <span></span> 기간 <span style="min-width:30mm"></span></div>
+  </div>
+  <p class="how"><b>남은 돈 = 맡긴 돈 + 더 맡긴 돈 − 쓴 돈.</b> 쓴 돈은 [사용 기록]에서 그분 이름을 모두 더해 적어요. 같은 이름이 두 분이면 이름 뒤에 번호를 붙여 구별해요(예: 김영희, 김영희2). 첫 줄은 예시예요.</p>
+  <table>
+    <colgroup><col style="width:8mm"><col style="width:32mm"><col style="width:26mm"><col style="width:24mm"><col style="width:24mm"><col style="width:24mm"><col style="width:24mm"><col></colgroup>
+    <thead><tr><th>번호</th><th>소속·부서</th><th>이름</th><th>맡긴 돈</th><th>더 맡긴 돈</th><th>쓴 돈<small>(합계)</small></th><th>남은 돈</th><th>메모</th></tr></thead>
+    <tbody>
+      <tr class="ex"><td class="no">예</td><td>가나상사 영업팀</td><td>홍길동</td><td class="won">100,000</td><td class="won"></td><td class="won">17,000</td><td class="won">83,000</td><td>예시</td></tr>
+    </tbody>
+  </table>
+  <div class="foot"><span>무료 양식 · 밥장부 bapjangbu.com</span><span>1 / 3</span></div>
+</section>
+
+<!-- 2쪽: 사용 기록(여러 사람) -->
+<section class="page">
+  <div class="head">
+    <h1>선결제 장부 — 사용 기록<small>쓸 때마다 한 줄씩 적고, 손님 서명을 받아요</small></h1>
+    <div class="fill">가게 <span></span> 쪽 <span style="min-width:14mm"></span></div>
+  </div>
+  <p class="how">남은 돈은 그분의 바로 전 남은 돈에서 이번에 쓴 돈을 빼서 적어요. <b>손님이 보는 앞에서 남은 돈을 함께 확인</b>하고 서명을 받아 두면, 나중에 서로 기억이 달라도 맞춰 보기 쉬워요. 첫 줄은 예시예요.</p>
+  <table>
+    <colgroup><col style="width:24mm"><col style="width:38mm"><col style="width:32mm"><col style="width:32mm"><col></colgroup>
+    <thead><tr><th>날짜</th><th>이름</th><th>쓴 돈</th><th>남은 돈</th><th>확인(서명)</th></tr></thead>
+    <tbody>
+      <tr class="ex"><td>12/1</td><td>홍길동</td><td class="won">9,000</td><td class="won">91,000</td><td>예시</td></tr>
+    </tbody>
+  </table>
+  <div class="foot"><span>무료 양식 · 밥장부 bapjangbu.com</span><span>2 / 3</span></div>
+</section>
+
+<!-- 3쪽: 한 분용 기록 카드 2장 -->
+<section class="page">
+  <div class="cards">
+  </div>
+  <div class="foot"><span>무료 양식 · 밥장부 bapjangbu.com — 돈을 받거나 보내지 않는 무료 장부 앱</span><span>3 / 3</span></div>
+</section>
+
+<script>
+  // 빈 줄을 그린다(인쇄 전에 한 번). 줄 수: 1쪽 21줄+예시 1, 2쪽 22줄+예시 1, 카드 10줄 × 2장.
+  const won = '<td class="won">원</td>';
+  document.querySelector('section:nth-of-type(1) tbody').insertAdjacentHTML('beforeend',
+    Array.from({length:21}, (_, i) => `<tr><td class="no">${i + 1}</td><td></td><td></td>${won.repeat(4)}<td></td></tr>`).join(''));
+  document.querySelector('section:nth-of-type(2) tbody').insertAdjacentHTML('beforeend',
+    Array.from({length:22}, () => `<tr><td></td><td></td>${won.repeat(2)}<td></td></tr>`).join(''));
+  const card = `<div class="card"><h2>한 분용 기록 카드</h2><p class="how">돈을 더 맡기면 쓴 돈 칸에 <b>+30,000 더 맡김</b>처럼 적고, 남은 돈을 그만큼 늘려 적어요.</p>
+    <div class="who"><div>이름<span></span></div><div>소속<span></span></div><div>맡긴 돈<span>원</span></div></div>
+    <table><colgroup><col style="width:28mm"><col style="width:40mm"><col style="width:40mm"><col></colgroup>
+    <thead><tr><th>날짜</th><th>쓴 돈</th><th>남은 돈</th><th>확인(서명)</th></tr></thead>
+    <tbody>${Array.from({length:10}, () => `<tr><td></td>${won.repeat(2)}<td></td></tr>`).join('')}</tbody></table></div>`;
+  document.querySelector('.cards').innerHTML = card + card;
+</script>
+</body>
+</html>

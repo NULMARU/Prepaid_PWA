@@ -7,7 +7,7 @@
 ## 0. 전제
 
 - 래핑 대상은 음식점 주인 앱(루트 `index.html`, GitHub Pages 배포): `https://app.bapjangbu.com/`
-- `manifest.json`(웹 앱 매니페스트)과 아이콘(`icons/icon-192.png`, `icons/icon-512.png`)은 이미 루트에 존재합니다.
+- `manifest.json`(웹 앱 매니페스트)과 아이콘(`icons/bowl-192.png`, `icons/bowl-512.png` — 밥그릇 그림. 예전 이름 `icon-192.png`·`icon-512.png`도 같은 그림으로 남겨 둠)은 이미 루트에 존재합니다.
 - 담당자 웹(`agency-web/`)은 데스크톱 브라우저 대상이라 TWA 패키징 대상이 아닙니다.
 
 ## 1. Google Play 개발자 계정
