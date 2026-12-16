@@ -18,6 +18,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
+import { agreeTermsIfShown } from './lib/service-stage.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_HTML = process.env.APP_HTML || '';
@@ -89,7 +90,7 @@ function makeRelay() {
     if (p === '/api/challenge') {
       const rid = String(b.restaurant_id || ''); const row = st.reg.get(rid);
       if (!row) return reply(404, { error: '등록된 공개키 없음' });        // 해제(휴지통) 행도 챌린지는 받는다
-      const tok = crypto.randomBytes(24).toString('base64'); st.tokens.set(tok, { rid, pk: row.pub });
+      const tok = crypto.randomBytes(32).toString('base64'); st.tokens.set(tok, { rid, pk: row.pub });
       const key = crypto.createPublicKey({ key: Buffer.from(row.pub, 'base64'), format: 'der', type: 'spki' });
       const ct = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(tok, 'utf8'));
       return reply(200, { challenge_ct: ct.toString('base64') });
@@ -137,9 +138,12 @@ function makeRelay() {
       st.inboxAuthOk.push(dev);
       return reply(200, []);
     }
+    // 1.0(I4, N-2): 실서버(worker.js)처럼 — 해제(휴지통) 행의 연락처는 404, 새 서버 백업(머리·조각)은 소유 증명 뒤 409 deregistered.
+    const activeRow = rid => { const r = st.reg.get(rid); return !!r && r.deregAt == null; };
     if (p === '/api/contact') {
       const rid = String(b.restaurant_id || '');
       if (!consume(rid, b.auth_token)) { st.authFail.push({ dev, p }); return reply(401, { error: 'auth_required' }); }
+      if (!activeRow(rid)) return reply(404, { error: 'not_found' });
       return reply(200, { ok: true });
     }
     if (p.startsWith('/api/ledger-backup')) {
@@ -153,6 +157,7 @@ function makeRelay() {
       if (p === '/api/ledger-backup/seg') {
         if (!GEN_RE.test(String(b.gen || '')) || !Number.isInteger(b.seg_no) || b.seg_no < 0 || b.seg_no > 999 || typeof b.blob !== 'string' || !b.blob || b.blob.length > 400000) return reply(400, { error: 'invalid' });
         if (!auth()) return reply(401, { error: 'auth_required' });
+        if (!activeRow(rid)) return reply(409, { error: 'deregistered' });
         const m = segsOf(rid); if (!m.has(b.gen)) m.set(b.gen, new Map());
         const at = Date.now(); m.get(b.gen).set(b.seg_no, { blob: b.blob, blob_hash: b.blob_hash || null, updated_at: at });
         return reply(200, { ok: true, updated_at: at });
@@ -166,6 +171,7 @@ function makeRelay() {
       if (p === '/api/ledger-backup') {
         if (typeof b.blob !== 'string' || !b.blob || b.blob.length > 1000000) return reply(400, { error: 'blob 크기 초과(1MB)' });
         if (!auth()) return reply(401, { error: 'auth_required' });
+        if (!activeRow(rid)) return reply(409, { error: 'deregistered' });
         if (b.gen && b.seg_count != null) { const m0 = segsOf(rid).get(b.gen) || new Map(); for (let n = 0; n < b.seg_count; n++) if (!m0.has(n)) return reply(409, { error: 'segments_missing' }); }
         st.head.set(rid, { blob: b.blob, blob_hash: b.blob_hash || '', updated_at: Date.now(), gen: b.gen || null });
         if (b.gen) { const m = segsOf(rid); [...m.keys()].filter(g => g !== b.gen).forEach(g => m.delete(g)); }
@@ -209,6 +215,11 @@ async function newDevice(name, opts = {}) {
     }
     d.leaks.push(url); return route.abort('blockedbyclient');
   });
+  // 1.0(I4, F-1): 하루 규칙 손잡이(__inboxPassiveDueOverride)를 쓰지 않는다 — I2가 넣었던 그 손잡이가 D(같은 날 다시 연 기기가 풀림을 알아챔)의 회귀를 가리고 있었다.
+  //   앱은 이제 열 때마다 한 번 등록 상태를 묻는다. 설정 진입의 1분 간격만 줄인다(설정에 들어가면 바로 새 명단을 묻게 — E의 '서버와 이야기했다' 확인용).
+  await ctx.addInitScript(() => { window.__inboxIntentMinMs = 0; });
+  // 토스트 기록(1.0 I4 — 등록이 풀린 가게에 "📩 … 명단 신청이 N건" 토스트가 뜨지 않는가를 보려고). 화면에 뜬 글자를 차례로 남긴다.
+  await ctx.addInitScript(() => { window.__toastLog = []; const go = () => new MutationObserver(() => { const t = document.querySelector('.toast'); const x = t && t.innerText ? t.innerText.trim() : ''; if (x && window.__toastLog[window.__toastLog.length - 1] !== x) window.__toastLog.push(x); }).observe(document.documentElement, { subtree: true, childList: true, characterData: true }); if (document.documentElement) go(); else document.addEventListener('DOMContentLoaded', go); });
   const page = await ctx.newPage(); d.page = page; page.setDefaultTimeout(15000);
   if (opts.clock) await page.clock.install();
   page.on('pageerror', e => d.errors.push(String(e).slice(0, 200)));
@@ -284,7 +295,7 @@ const waitFile = async (d, n, ms = 20000) => { const t0 = Date.now(); while (d.f
 
 async function setupWithSearch(d) {
   const { page } = d;
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
   await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
@@ -342,6 +353,8 @@ async function restoreFromFile(d, fileText, via) {
   await typePin4(page); await typePin4(page);
   await awaitUnlocked(page); await sleep(800);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  // 1.0(I1): 약관 판은 기기 전용 값이라 새 기기(또는 지운 기기)에서 되찾으면 약관 동의 창이 한 번 뜬다(정상) — 동의하고 지나간다.
+  await agreeTermsIfShown(page, 3000);
   return { t1, doneText };
 }
 async function toManualEntry(page) {
@@ -349,7 +362,8 @@ async function toManualEntry(page) {
   if (await page.locator('[data-a="setup-welcome-start"]').count()) { await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName'); }
   await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
 }
-const META_SKIP_RESTORE = ['lastBackupAt', 'lastCloudBackupAt', 'cloudBackupState', 'inboxCountCache', 'myKeyBackedUpAt'];
+// 1.0(I1): 새 기기는 되찾은 뒤 약관 동의 창에서 다시 동의한다 — 그때 termsAgreedAt이 새 시각으로 바뀐다(동의한 판 termsAgreedVer와 같은 저장, 계약 §5.2).
+const META_SKIP_RESTORE = ['lastBackupAt', 'lastCloudBackupAt', 'cloudBackupState', 'inboxCountCache', 'myKeyBackedUpAt', 'termsAgreedAt'];
 function balances(txs) {
   const m = {}; [...txs].sort((a, b) => a.createdAt - b.createdAt).forEach(t => { m[t.employeeId] = t.afterBalance; }); return m;
 }
@@ -419,7 +433,7 @@ await scenario('A', async () => {
     await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(ids.filter(x => x === RID)) });
     return true;
   };
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 });
@@ -442,8 +456,9 @@ await scenario('A', async () => {
   // 등록 안 된 가게: 예전 그대로
   await page.locator('[data-a="setup-store-pick"]').nth(1).click();
   await page.waitForSelector('[data-a="setup-next"]');
-  ok((await page.locator('.btn-primary[data-a="setup-next"]').count()) === 1 && (await page.locator('.setup-restore-callout').count()) === 0 && (await page.locator('[data-a="welcome-restore"]').count()) === 0,
-    '등록 안 된 가게를 고른 확인 화면: 진한 [다음], 경고 카드·되찾기 없음(예전 그대로)');
+  // 1.0(I3, §3.1): 진한 [다음] 대신 방식 고르기 두 갈래(둘 다 진한 버튼 아님 — 어느 쪽도 되돌릴 수 있다). 경고 카드·되찾기가 없는 것은 그대로.
+  ok((await page.locator('.mode-choice [data-a="setup-next"]').count()) === 1 && (await page.locator('.setup .btn-primary').count()) === 0 && (await page.locator('.setup-restore-callout').count()) === 0 && (await page.locator('[data-a="welcome-restore"]').count()) === 0,
+    '등록 안 된 가게를 고른 확인 화면: 방식 고르기(진한 버튼 없음), 경고 카드·되찾기 없음(예전 그대로)');
   await page.click('[data-a="setup-store-again"]');
   await page.waitForSelector('#setupStoreName');
   if (!(await page.locator('[data-a="setup-store-pick"]').count())) { await page.fill('#setupStoreName', SHOP); await searchNameOnly(page); await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); }
@@ -475,7 +490,7 @@ await scenario('A', async () => {
   ok(regHits >= 1 && calls('A', '/api/register-key').length === 0, '1/3·확인 화면에서는 서버 등록을 보내지 않는다');
   // [직접 입력할게요] 화면의 작은 링크는 그대로
   const d2 = await newDevice('A2');
-  await d2.page.goto(base, { waitUntil: 'load' });
+  await d2.page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await toManualEntry(d2.page);
   ok((await d2.page.locator('.setup .link-btn[data-a="welcome-restore"]').count()) === 1 && (await d2.page.locator('.setup-restore-callout').count()) === 0, '[직접 입력할게요] 화면은 예전 작은 되찾기 링크 그대로(경고 카드 없음)');
   ok(d.errors.length === 0 && d2.errors.length === 0, '페이지 예외 없음' + (d.errors[0] ? ' — ' + d.errors[0] : ''));
@@ -543,7 +558,7 @@ await scenario('B', async () => {
   {
   const { page } = NEW;
   const logIdx0 = relay.st.log.length;
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
   await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
@@ -642,12 +657,13 @@ await scenario('F', async () => {
   const { page } = NEW;
   const before = await readDb(page); const rowF = rowOf(); const log0 = relay.st.log.length;
   await goSettings(page); await openCard(page, 'enroll-auto');
-  NEW.dismissRe = /자동 등록을 중단할까요/;
+  // 1.0(I2, §3.7): [자동 등록 중단]은 기본 팝업(window.confirm)이 아니라 앱 안 창 — 진한 버튼은 [취소].
   const d0 = NEW.dialogs.length;
-  await page.locator('[data-a="relay-stop"]').click(); await sleep(600);
-  NEW.dismissRe = null;
-  const stopDlg = NEW.dialogs.slice(d0).find(x => x.type === 'confirm' && /자동 등록을 중단할까요/.test(x.message));
-  ok(!!stopDlg && stopDlg.message.includes('새 기기로 옮기셨다면 누르지 마세요'), '[자동 등록 중단] 확인창에 "이 가게를 새 기기로 옮기셨다면 누르지 마세요" 줄이 있다');
+  await page.locator('[data-a="relay-stop"]').click();
+  const stopGot = await page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false);
+  const stopTxt = stopGot ? (await page.locator('.choice-modal').innerText()).replace(/\s+/g, ' ') : '';
+  ok(stopGot && NEW.dialogs.slice(d0).length === 0 && stopTxt.includes('등록을 풀고 이 기기에서만 쓸까요?') && stopTxt.includes('새 기기로 옮기셨다면 누르지 마세요'), '[자동 등록 중단] 앱 안 창(기본 팝업 없음)에 "이 가게를 새 기기로 옮기셨다면 누르지 마세요" 줄이 있다 — ' + JSON.stringify(stopTxt.slice(0, 160)));
+  if (stopGot) { await page.locator('.choice-modal .btn-primary').click(); await sleep(400); }
   const btnSub = (await page.locator('[data-a="relay-stop"]').innerText()).replace(/\s+/g, ' ');
   ok(btnSub.includes('새 기기로 옮긴 가게는 누르지 마세요'), '[자동 등록 중단] 버튼 설명에도 같은 경고 — ' + JSON.stringify(btnSub));
   ok(relay.st.log.slice(log0).filter(e => e.dev === 'new' && (e.path === '/api/deregister' || e.path === '/api/challenge')).length === 0, '[취소]면 아무것도 보내지 않는다(챌린지·해제 0회)');
@@ -666,7 +682,8 @@ await scenario('F', async () => {
   const after = await readDb(page);
   ok(diffRecs(before.employees, after.employees).length === 0 && diffRecs(before.transactions, after.transactions).length === 0 && after.meta.restaurantId === RID && !!after.meta.pinHash, '[취소]·Esc: 장부·등록·비밀번호 그대로');
   ok(relay.st.log.slice(log0).filter(e => e.dev === 'new' && (e.path === '/api/deregister' || e.path === '/api/challenge')).length === 0 && JSON.stringify(rowOf()) === JSON.stringify(rowF), '[취소]·Esc: 서버에 아무것도 보내지 않았고 행 그대로');
-  ok(!NEW.dialogs.slice(d0 + 1).some(x => /모든 장부/.test(x.message)), '[취소]·Esc 뒤에는 지우기 확인창이 이어서 뜨지 않는다');
+  ok(!NEW.dialogs.slice(d0).some(x => /모든 장부/.test(x.message)),   // I2: [자동 등록 중단]이 앱 안 창이 되어 그 앞 기본 팝업이 없다
+     '[취소]·Esc 뒤에는 지우기 확인창이 이어서 뜨지 않는다');
   await goHome(page);
 });
 
@@ -702,7 +719,8 @@ await scenario('E', async () => {
   const m = (await readDb(page)).meta; const keepAt = m.relayRegisteredAt;
   await putMeta(page, { relayRegisteredAt: null });
   const i0 = relay.st.log.length;
-  await reloadUnlock(NEW); await goHome(page); await sleep(2500);
+  // 1.0: 지나가는 순간의 새 명단 확인은 하루 한 번이라, 같은 날 다시 연 뒤 설정에 들어가(보러 들어간 순간 — 바로 묻는다) 서버와 이야기하게 한다.
+  await reloadUnlock(NEW); await goHome(page); await goSettings(page); await sleep(2500);
   const regCalls = relay.st.log.slice(i0).filter(e => e.dev === 'new' && e.path === '/api/registered');
   const inboxCalls = relay.st.log.slice(i0).filter(e => e.dev === 'new' && e.path === '/api/inbox-count');
   ok(inboxCalls.length >= 1 && regCalls.length === 0, `relayRegisteredAt이 없으면 /api/registered를 묻지 않는다(inbox-count ${inboxCalls.length}회는 나감, registered ${regCalls.length}회)`);
@@ -710,7 +728,7 @@ await scenario('E', async () => {
   await putMeta(page, { relayRegisteredAt: keepAt });
   // 직접 입력(등록 안 함) 가게: 어디서도 묻지 않는다
   const dd = await newDevice('direct');
-  await dd.page.goto(base, { waitUntil: 'load' });
+  await dd.page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await toManualEntry(dd.page);
   await dd.page.fill('#setupManualName', '데모분식'); await dd.page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1-1');
   await dd.page.click('[data-a="setup-manual-save"]'); await dd.page.click('[data-a="setup-next"]');
@@ -739,11 +757,13 @@ await scenario('D', async () => {
   ok(wiped && relay.st.log.slice(deregIdx).filter(e => e.dev === 'old' && e.path === '/api/deregister' && e.status === 200).length === 1, '[아니요]: /api/deregister 1회(소유 증명 통과) 후 지워진다');
   ok(rowOf().deregAt != null, '서버: 등록 행이 해제(휴지통)됐다 — 새 기기도 같은 열쇠라 함께 풀린 상태');
   // 새 기기: 다시 열면 알아챈다. (M) 이때 새 명단 개수가 0보다 크게 남아 있어도 진한 버튼은 [다시 등록하기] 하나여야 한다.
-  NEW.override = async (route, p) => { if (p !== '/api/inbox-count') return false; await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"count":3}' }); return true; };
+  NEW.inboxHits = 0;
+  NEW.override = async (route, p) => { if (p !== '/api/inbox-count') return false; NEW.inboxHits++; await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"count":3}' }); return true; };
   const idx = relay.st.log.length;
   await reloadUnlock(NEW); await goHome(NEW.page);
   await waitRegCheck(NEW, idx);
   const page = NEW.page;
+
   const ban = page.locator('.server-reg-gone');
   ok((await ban.count()) === 1 && (await ban.innerText()).includes('가게 등록이 해제되어 있어요'), '새 기기 홈: "가게 등록이 해제되어 있어요" 배너');
   const bprim = await page.$$eval('.server-reg-gone .btn-primary', b => b.map(x => x.dataset.a + ':' + x.innerText.trim()));
@@ -755,6 +775,8 @@ await scenario('D', async () => {
   ok(kick.includes('등록이 해제되어 있어요'), '설정: 접힌 자동 등록 카드 요약에 "등록이 해제되어 있어요" — ' + JSON.stringify(kick.slice(0, 120)));
   await openCard(page, 'enroll-auto');
   ok((await page.locator('.server-reg-gone').count()) === 1 && (await page.locator('.server-reg-gone [data-a="relay-reregister"]').count()) === 1, '설정: 자동 등록 카드에도 같은 배너·[다시 등록하기]');
+  { await sleep(1500); const inboxAsked = NEW.inboxHits > 0; const tlog = await page.evaluate(() => window.__toastLog || []);
+    ok(inboxAsked && !tlog.some(t => /명단 신청이/.test(t)), 'N-1 등록이 풀린 가게는 설정에 들어가 새 명단(3건)을 확인해도(확인 ' + NEW.inboxHits + '번) "📩 … 명단 신청이 N건 와 있어요" 토스트를 띄우지 않는다 — ' + JSON.stringify(tlog)); }
   ok((await page.locator('.server-reg-gone').innerText()).replace(/\s+/g, ' ').includes('이렇게 될 수 있어요.'), '배너 문장이 "이렇게 될 수 있어요."로 끝난다');
   const cardPrim = await page.evaluate(() => { const h = document.querySelector('.fold-head[data-card="enroll-auto"]'); const c = h && h.closest('.settings-card'); return c ? [...c.querySelectorAll('.btn-primary')].map(b => b.dataset.a) : null; });
   const stale = await page.evaluate(() => (document.querySelector('[data-a="relay-inbox"]') || {}).innerText || '');
@@ -762,6 +784,13 @@ await scenario('D', async () => {
   ok(Array.isArray(cardPrim) && cardPrim.length === 1 && cardPrim[0] === 'relay-reregister', '등록이 풀린 카드: 새 명단 개수(3)가 남아 있어도 진한 버튼은 [다시 등록하기] 하나 — ' + JSON.stringify(cardPrim) + ' / 수신함 버튼: ' + JSON.stringify(stale.replace(/\s+/g, ' ').slice(0, 40)));
   ok(await page.evaluate(() => (document.querySelector('[data-a="relay-inbox"]') || {}).className || '').then(c => !/btn-primary/.test(c)), '[온라인 자동 등록]은 진하지 않다');
   SC = 'D';
+  // 1.0(I4, F-1): 풀림을 알아챈 기기는 같은 날 다시 열어도, 그때 등록 상태를 묻지 못해도(500) '등록이 해제되어 있어요'로 말한다(마지막으로 들은 답).
+  NEW.override = async (route, p) => { if (p === '/api/registered') { await route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"internal"}' }); return true; } if (p !== '/api/inbox-count') return false; await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"count":3}' }); return true; };
+  await reloadUnlock(NEW); await goHome(page); await sleep(1500);
+  const pillsR = await pillTxt(page);
+  ok((await page.locator('.server-reg-gone').count()) === 1 && pillsR.includes('공공기관 명단 받기: 등록이 해제되어 있어요') && !pillsR.includes('📩'), 'F-1 같은 날 다시 열고 확인이 실패해도 배너·알약이 "등록이 해제되어 있어요"(📩 칩 없음) — ' + JSON.stringify(pillsR));
+  const cacheR = (await readDb(page)).meta.inboxCountCache;
+  ok(!!cacheR && cacheR.gone === true && cacheR.rid === RID, 'F-1 마지막으로 들은 풀림은 inboxCountCache 안({gone:true,rid})에 남는다(새 meta 키 없음) — ' + JSON.stringify(cacheR));
   NEW.override = null;
   const rk0 = calls('new', '/api/register-key').length;
   await goHome(page);
@@ -774,6 +803,7 @@ await scenario('D', async () => {
   const row = rowOf();
   ok(!!row && row.deregAt == null && row.pub === pubD && row.pub === oldPub, '서버: 등록 행이 다시 활성이고 공개키가 그대로');
   ok((await page.locator('.server-reg-gone').count()) === 0, '새 기기 홈: 배너가 사라졌다');
+  { const c2 = (await readDb(page)).meta.inboxCountCache; ok(!c2 || !c2.gone, 'F-1 다시 등록하면 남겨 둔 풀림 표시도 지운다 — ' + JSON.stringify(c2)); }
   const pills2 = await pillTxt(page);
   ok(pills2.includes('공공기관 명단 받는 중') && !pills2.includes('등록이 풀려'), '알약이 "공공기관 명단 받는 중"으로 돌아왔다 — ' + JSON.stringify(pills2));
 });
@@ -804,7 +834,7 @@ await scenario('J', async () => {
   ok(!!finalFileText, '시나리오 C에서 최종 백업 파일을 받았다');
   if (!finalFileText) return;
   const d = await newDevice('final');
-  await d.page.goto(base, { waitUntil: 'load' });
+  await d.page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await toManualEntry(d.page);
   await restoreFromFile(d, finalFileText, 'link');
   await assertMovedDevice(d, '최종 백업으로 되찾은 기기');
@@ -850,6 +880,53 @@ await scenario('H', async () => {
   await d.ctx.close();
 });
 
+// ══════════ H2. 등록이 풀린 가게가 [다른 가게 고르기]로 바꾸다 실패해도 '풀림' 표시를 지우지 않는다 (1.0 I4b, I4 적대 검증 F-B) ══════════
+//   되돌림이 serverRegReset()으로 저장된 풀림(inboxCountCache.{gone,rid})까지 지워, 그날 다시 "명단 받는 중"으로 보였다.
+//   되돌린 뒤 등록 상태를 다시 물어도 답을 못 받게(500) 막아 둔다 — 남는 표시는 오직 저장해 둔 서버의 답이어야 한다.
+await scenario('H2', async () => {
+  const rG = makeRelay();
+  const d = await newDevice('H2', { relay: rG, clock: true, allowConsole: [/^register-key: /, /^relay pick store register/] });
+  const { page } = d;
+  await setupWithSearch(d);
+  ok(!!rG.st.reg.get(RID) && rG.st.reg.get(RID).deregAt == null, 'H2 준비: 등록된 기기(이 시나리오 전용 중계 목)');
+  rG.st.reg.get(RID).deregAt = Date.now();   // 다른 기기(같은 열쇠)가 등록을 풀었다
+  await reloadUnlock(d); await goHome(page);
+  { const t0 = Date.now(); while (Date.now() - t0 < 10000 && !(await page.locator('.server-reg-gone').count())) await sleep(150); }
+  const c0 = (await readDb(page)).meta.inboxCountCache;
+  ok((await page.locator('.server-reg-gone').count()) === 1 && !!c0 && c0.gone === true && c0.rid === RID, 'H2 준비: 다시 열면 풀림을 알아채고 저장한다 — ' + JSON.stringify(c0));
+  let regFail = true;
+  d.override = async (route, p) => { if (p !== '/api/registered' || !regFail) return false; await route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"x"}' }); return true; };
+  await goSettings(page); await openCard(page, 'enroll-auto');
+  await page.locator('.settings-card:has(.fold-head[data-card="enroll-auto"]) [data-a="relay-find-store"]').first().click(); await page.waitForSelector('#storeName');
+  await page.fill('#storeName', SHOP); await searchNameOnly(page, 'modal');
+  await page.waitForSelector(`[data-a="relay-pick-store"][data-id="${RID_FREE}"]`);
+  rG.st.registerHook = b => (String(b.restaurant_id) === RID_FREE ? { delay: 1500, status: 503, body: { error: 'register_failed' } } : null);
+  const i0 = rG.st.log.length;
+  await page.click(`[data-a="relay-pick-store"][data-id="${RID_FREE}"]`);
+  await sleep(3500);
+  ok(rG.st.log.slice(i0).some(e => e.path === '/api/register-key' && e.status === 503) && (await readDb(page)).meta.restaurantId === RID, 'H2 다른 가게 등록이 실패(503)해 예전 가게로 되돌아갔다');
+  const c1 = (await readDb(page)).meta.inboxCountCache;
+  ok(!!c1 && c1.gone === true && c1.rid === RID, 'F-B 되돌린 뒤에도 저장해 둔 풀림({gone:true,rid})이 남는다 — ' + JSON.stringify(c1));
+  await goHome(page); await sleep(400);
+  const pills = await pillTxt(page);
+  ok((await page.locator('.server-reg-gone').count()) === 1 && pills.includes('공공기관 명단 받기: 등록이 해제되어 있어요') && !pills.includes('공공기관 명단 받는 중'), 'F-B 되돌린 뒤 홈: 배너·알약 "등록이 해제되어 있어요"(명단 받는 중 아님) — ' + JSON.stringify(pills));
+  // 같은 날 잠금을 다시 풀어도(확인은 계속 실패) 그대로
+  await page.clock.fastForward('02:00'); await sleep(400);
+  if (await page.locator('.cust-screen, .pin-screen').count()) await unlock(page);
+  await goHome(page); await sleep(800);
+  const pills2 = await pillTxt(page);
+  ok((await page.locator('.server-reg-gone').count()) === 1 && pills2.includes('공공기관 명단 받기: 등록이 해제되어 있어요'), 'F-B 잠금을 다시 풀어도 "등록이 해제되어 있어요" — ' + JSON.stringify(pills2));
+  // 되살리면 이 표시는 지워진다(다시 등록하기 — 같은 열쇠 + 소유 증명)
+  regFail = false; rG.st.registerHook = null;
+  await page.locator('.server-reg-gone [data-a="relay-reregister"]').click();
+  await page.waitForFunction(() => !document.querySelector('.server-reg-gone'), null, { timeout: 15000 }).catch(() => {});
+  await sleep(600);
+  const c2 = (await readDb(page)).meta.inboxCountCache;
+  ok((await page.locator('.server-reg-gone').count()) === 0 && (!c2 || !c2.gone), 'H2 [다시 등록하기] 뒤에는 풀림 표시가 지워진다 — ' + JSON.stringify(c2));
+  d.override = null;
+  await d.ctx.close();
+});
+
 // ══════════ I. 백업 암호가 없는 기기는 [옮겼어요]로 지우지 않는다 ══════════
 await scenario('I', async () => {
   const rI = makeRelay();
@@ -879,7 +956,7 @@ await scenario('I', async () => {
 await scenario('K', async () => {
   const d = await newDevice('K');
   const { page } = d;
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]'); await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).catch(() => {});
@@ -897,7 +974,7 @@ await scenario('K', async () => {
 await scenario('L', async () => {
   const d = await newDevice('L', { viewport: { width: 360, height: 640 } });
   const { page } = d;
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]'); await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.fill('#setupStoreName', SHOP); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]'); await page.waitForSelector('#setupRestoreSlot .setup-restore-callout', { timeout: 8000 }).catch(() => {});

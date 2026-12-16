@@ -96,7 +96,7 @@ async function newPage(ctx, calls, respond, opts = {}) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(base, { waitUntil: 'domcontentloaded' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 8000 });
   if (!opts.stayOnWelcome && await page.locator('[data-a="setup-welcome-start"]').count()) {
     await page.locator('[data-a="setup-welcome-start"]').click();
@@ -354,8 +354,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await searchNameOnly(page);
   await page.waitForSelector('.store-search-err', { timeout: 8000 });
   let t = await setupText();
-  ok(t.includes('가게 목록을 불러오지 못했어요') && t.includes('와이파이(인터넷)를 확인하고 다시 눌러 주세요') && t.includes('[직접 입력할게요]로 먼저 시작하세요'),
-    'H: 서버 503(공공데이터 응답 없음) → "불러오지 못했어요 · 와이파이 확인 · 직접 입력" 안내 — ' + JSON.stringify(t.slice(-160)));
+  // 1.0(I2, §3.9): 실패를 와이파이 탓으로만 말하지 않는다 — "잠시 뒤 다시" + 지역 칸에 구·군을 적으면 서버 없이 찾는다는 다음 행동.
+  ok(t.includes('가게 목록을 불러오지 못했어요') && t.includes('잠시 뒤 다시 눌러 주세요') && t.includes('지역 칸에 구·군을 적으면 서버 없이 바로 찾을 수 있어요') && !t.includes('와이파이(인터넷)를 확인하고 다시 눌러 주세요') && t.includes('[직접 입력할게요]로 먼저 시작하세요'),
+    'H: 서버 503(공공데이터 응답 없음) → "불러오지 못했어요 · 잠시 뒤 다시 · 지역 칸에 구·군 · 직접 입력" 안내 — ' + JSON.stringify(t.slice(-160)));
   ok(!t.includes('검색 결과가 없습니다') && !t.includes('목록에 우리 가게가 없나요') && !/public_api_timeout|internal/.test(t),
     'H: 실패를 "검색 결과 없음"으로 말하지 않고(간판·상호 안내도 없음) 영문 코드도 보이지 않는다');
   await sleep(4200); // 토스트(3초)였다면 사라졌을 시간
@@ -483,7 +484,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const { page, errors } = await newPage(ctx, calls, async () => ({ body: mkRow(EARLY_ZIP, '서울김밥') }), { stayOnWelcome: true, registeredDelay: 400, registered: () => (taken ? [TAKEN] : []) });
   page.on('dialog', d => d.accept());
   const wt = await page.evaluate(() => document.querySelector('.setup-welcome').innerText);
-  ok(wt.includes('밥장부에 오신 것을 환영합니다') && wt.includes('이 앱은 돈을 받거나 보내지 않아요') && wt.includes('기관과 손님, 우리 가게가 앱 밖에서 직접 해요'),
+  ok(wt.includes(`밥장부${JSON.parse(readFileSync(ROOT + '/harness/service-stage.json', 'utf8')).brandTag || ''}에 오신 것을 환영합니다`) && wt.includes('이 앱은 돈을 받거나 보내지 않아요') && wt.includes('기관과 손님, 우리 가게가 앱 밖에서 직접 해요'),
     'K: 환영 화면 — 제목과 "돈을 받거나 보내지 않아요 … 기관과 손님, 우리 가게가 앱 밖에서 직접 해요" — ' + JSON.stringify(wt.replace(/\s+/g, ' ').slice(0, 140)));
   ok(!/대신 적어 드려요|①|②|③|완전 무료|광고|백업 파일로 되찾기/.test(wt), 'K: 환영 화면에 부제·①②③·"완전 무료" 줄·되찾기 글씨가 없다');
   ok((await page.locator('.setup-welcome button').count()) === 1 && (await page.locator('.setup-welcome [data-a="setup-welcome-start"]').count()) === 1, 'K: 환영 화면의 조작은 [시작하기] 하나');
@@ -747,7 +748,8 @@ const IDX_MORE = '찾은 가게가 많아 앞의 50곳만 보여 드려요. 이�
   // [이 가게] → 가게 확인(주소) → 2/3 → 3/3 → 약관 → PIN → register-key에 관리번호·이름이 실린다(전화는 빈 칸 그대로)
   await page.locator('[data-a="setup-store-pick"][data-id="3040000-101-2019-00111"]').click();
   await page.waitForSelector('[data-a="setup-next"]', { timeout: 5000 });
-  ok(dialogs.some(m => m.includes('능동로 110')) && (await page.inputValue('#setupStoreTel')) === '', 'X1: 고르면 주소로 확인을 묻고, 가게 전화 칸은 빈 채로 둔다(색인에 전화번호 없음)');
+  // 1.0(I3, §3.11 ②): 전화번호가 빈 가게는 칸을 글씨 [가게 전화번호 적기 (선택)]로 접는다 — 칸이 없고 글씨가 있으면 "빈 채로 둔다"와 같은 뜻
+  ok(dialogs.some(m => m.includes('능동로 110')) && (await page.locator('#setupStoreTel').count()) === 0 && (await page.locator('[data-a="setup-tel-open"]').count()) === 1, 'X1: 고르면 주소로 확인을 묻고, 가게 전화 칸은 빈 채로 둔다(색인에 전화번호 없음 — 칸은 글씨로 접힘)');
   await page.click('[data-a="setup-next"]');
   await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
   await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');

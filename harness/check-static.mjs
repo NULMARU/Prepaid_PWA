@@ -147,5 +147,178 @@ const lineOf = (src, idx) => src.slice(0, idx).split('\n').length;
     wrong.map(c => `${c.f}:${c.line} → ${c.r}개 시도·${c.a} 기관`).join('\n     '));
 }
 
+// ── 1.0 규칙 (e)(f)(g)(h) — 시험판 1.0.0-beta.66부터 **기본 실행(CI 게이트)**에 들어간다(계약서 v1.0-contract.md §9.1-4). 기준 값: harness/service-stage.json ──
+//   예전처럼 `--v1`을 붙여도 같다. 1.0 규칙을 빼고 (a)~(d)·(i)~(k)만 보려면 `--no-v1`(옛 판 사본을 점검할 때 등).
+//   덧붙여 배포일 자리표시('YYYY-MM-[ ]'·'YYYY년 M월 [ ]일')가 공개 문서에 남아 있으면 **경고만** 한다(실패 아님) —
+//   배포 직전에 node harness/set-release-date.mjs <배포일> --write 로 채우고, 확인은 node harness/set-release-date.mjs --check.
+//   (e) 앱·담당자 웹의 SERVICE_STAGE·SERVICE_OPERATOR_LINE·SERVER_MAY_STOP_NOTE·OPERATOR_NAME = 기준 파일,
+//       금지 낱말(bannedWords)이 사용자에게 보이는 글(주석 뺀 앱·담당자 웹, docs/manual-*.html, homepage/help.html)에 없다
+//   (f) TERMS_VER: 앱 = 담당자 웹 = docs/terms.html의 <span class="ver"> = 기준 파일 termsVer
+//   (g) 기기 전용 새 meta 키 넷(termsAgreedVer·serverEnded·termsLaterVer·backupNag)이 META_KEYS·META_DEVICE_KEYS·backupCore 제외·forgotPin 유지 목록 넷 모두에
+//   (h) SERVER_END: 앱 = 담당자 웹 = 기준 파일 serverEnd
+//   (l) 베타 표시: 앱·담당자 웹 BRAND_STAGE = 기준 파일 brandTag, 손으로 박은 꼬리표 금지, 홈페이지는 brand-tag 자리에만, docs/*.html에는 없음
+if (!process.argv.includes('--no-v1')) {
+  console.log('\n── 1.0 규칙(기본 — 빼려면 --no-v1) ──');
+  const STAGE = JSON.parse(read('harness/service-stage.json'));
+  // APP_HTML=<경로>를 주면 앱 쪽만 그 사본으로 본다(수정 전 코드에서 새 규칙이 실패하는지 볼 때 — 기존 규칙 (a)~(d)는 그대로 작업 트리).
+  const app = process.env.APP_HTML ? readFileSync(process.env.APP_HTML, 'utf8') : read('index.html');
+  if (process.env.APP_HTML) console.log('   ℹ︎ APP_HTML=' + process.env.APP_HTML);
+  const agency = existsSync(join(ROOT, 'agency-web/index.html')) ? read('agency-web/index.html') : '';
+  // 주석을 지운 글: HTML 주석, <script>·<style> 안의 JS·CSS 주석(문자열·정규식 리터럴은 남긴다 — matchClose와 같은 방식의 간단한 스캐너)
+  const stripJsComments = src => {
+    let out = '';
+    for (let i = 0; i < src.length; i += 1) {
+      const c = src[i];
+      if (c === '"' || c === "'" || c === '`') { const s = i; for (i += 1; i < src.length && src[i] !== c; i += 1) if (src[i] === '\\') i += 1; out += src.slice(s, i + 1); continue; }
+      if (c === '/' && src[i + 1] === '/') { const e = src.indexOf('\n', i); i = e < 0 ? src.length : e - 1; continue; }
+      if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 1; continue; }
+      out += c;
+    }
+    return out;
+  };
+  const visibleText = html => html.replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi, (m, a, body, z) => a + stripJsComments(body) + z)
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, a, body, z) => a + body.replace(/\/\*[\s\S]*?\*\//g, '') + z);
+  const constOf = (src, name) => { const m = src.match(new RegExp(`\\b${name}\\s*=\\s*(['"\`])((?:\\\\.|(?!\\1).)*)\\1`)); return m ? m[2] : null; };
+  // (e)
+  const pairs = [['SERVICE_STAGE', 'serviceStage'], ['SERVICE_OPERATOR_LINE', 'serviceOperatorLine'], ['SERVER_MAY_STOP_NOTE', 'serverMayStopNote'], ['OPERATOR_NAME', 'operatorName']];
+  for (const [file, src] of [['index.html', app], ['agency-web/index.html', agency]]) {
+    const bad = pairs.map(([c, k]) => [c, constOf(src, c), STAGE[k]]).filter(([, v, want]) => v !== want);
+    ok(bad.length === 0, `(e) ${file}의 고정 문구 상수 ${pairs.length}개가 service-stage.json과 같음`, bad.map(([c, v, w]) => `${c}: ${v === null ? '(없음)' : JSON.stringify(v)} ≠ ${JSON.stringify(w)}`).join('\n     '));
+  }
+  const userFiles = [...(process.env.APP_HTML ? [] : ['index.html']), 'agency-web/index.html', 'homepage/help.html',
+    ...readdirSync(join(ROOT, 'docs')).filter(f => /^manual-.*\.html$/.test(f)).map(f => `docs/${f}`)].filter(f => existsSync(join(ROOT, f)));
+  const banned = [];
+  if (process.env.APP_HTML) userFiles.unshift('APP_HTML');
+  for (const f of userFiles) {
+    const t = visibleText(f === 'APP_HTML' ? app : read(f));
+    for (const w of STAGE.bannedWords || []) { let i = t.indexOf(w); while (i >= 0) { banned.push(`${f}: "${w}" — …${t.slice(Math.max(0, i - 20), i + w.length + 20).replace(/\s+/g, ' ')}…`); i = t.indexOf(w, i + 1); } }
+  }
+  ok(banned.length === 0, `(e) 금지 낱말(${(STAGE.bannedWords || []).join('·')})이 사용자에게 보이는 글 ${userFiles.length}개 파일에 없음(주석 제외)`, banned.slice(0, 12).join('\n     ') + (banned.length > 12 ? `\n     … 외 ${banned.length - 12}곳` : ''));
+  // (f)
+  const tvApp = constOf(app, 'TERMS_VER'), tvAg = constOf(agency, 'TERMS_VER');
+  const termsHtml = existsSync(join(ROOT, 'docs/terms.html')) ? read('docs/terms.html') : '';
+  const tvDoc = ((termsHtml.match(/<span class="ver">\s*([^<]*?)\s*<\/span>/) || [])[1]) || null;
+  ok(tvApp === STAGE.termsVer && tvAg === STAGE.termsVer && tvDoc === STAGE.termsVer,
+    `(f) TERMS_VER: 앱(${tvApp ?? '없음'}) = 담당자 웹(${tvAg ?? '없음'}) = docs/terms.html .ver(${tvDoc ?? '없음'}) = 기준(${STAGE.termsVer})`);
+  // (g)
+  const NEW_KEYS = ['termsAgreedVer', 'serverEnded', 'termsLaterVer', 'backupNag', 'holdFails']; // 1.0(PN): 임시 저장의 '오늘 틀린 횟수'도 기기 전용
+  const arrIn = (name) => { const i = app.indexOf(`const ${name}=[`); if (i < 0) return null; const open = app.indexOf('[', i); return [...app.slice(open + 1, matchClose(app, open)).matchAll(/'([^']+)'/g)].map(m => m[1]); };
+  const mk = arrIn('META_KEYS') || [], md = arrIn('META_DEVICE_KEYS') || [];
+  const bc = app.match(/function backupCore\(\)\{const\{([^}]*)\}=state\.data\.meta/);
+  const bcKeys = bc ? bc[1].split(',').map(s => s.trim()) : [];
+  const fp = app.match(/if\(opts\.forgotPin\)\{\[([^\]]*)\]\.forEach/);
+  const fpKeys = fp ? [...fp[1].matchAll(/'([^']+)'/g)].map(m => m[1]) : [];
+  const gMiss = NEW_KEYS.flatMap(k => [['META_KEYS', mk], ['META_DEVICE_KEYS', md], ['backupCore 제외', bcKeys], ['forgotPin 유지 목록', fpKeys]].filter(([, a]) => !a.includes(k)).map(([n]) => `${k} ∉ ${n}`));
+  ok(gMiss.length === 0 && !!bc && !!fp, `(g) 기기 전용 새 meta 키 ${NEW_KEYS.join('·')}가 META_KEYS·META_DEVICE_KEYS·backupCore 제외·forgotPin 유지 목록 모두에 있음`,
+    (!bc ? 'backupCore 패턴을 찾지 못함\n     ' : '') + (!fp ? 'forgotPin 유지 목록 패턴(if(opts.forgotPin){[…].forEach)을 찾지 못함\n     ' : '') + gMiss.join('\n     '));
+  // (h)
+  const seOf = src => { const m = src.match(/\bSERVER_END\s*=\s*\{\s*notice\s*:\s*(['"])([^'"]*)\1\s*,\s*end\s*:\s*(['"])([^'"]*)\3\s*\}/); return m ? { notice: m[2], end: m[4] } : null; };
+  const seApp = seOf(app), seAg = seOf(agency), want = STAGE.serverEnd || { notice: '', end: '' };
+  const same = (a, b) => !!a && !!b && a.notice === b.notice && a.end === b.end;
+  ok(same(seApp, want) && same(seAg, want), `(h) SERVER_END: 앱 ${JSON.stringify(seApp)} = 담당자 웹 ${JSON.stringify(seAg)} = 기준 ${JSON.stringify(want)}`);
+  // (l) 베타 표시(BL, 운영자 2026-12-16): 이름 '밥장부' 바로 뒤 작은 꼬리표. 값은 service-stage.json brandTag 한 곳.
+  //     ① 앱·담당자 웹의 BRAND_STAGE = brandTag
+  //     ② 앱·담당자 웹에서 그 글자는 BRAND_STAGE 정의에서만 나온다(주석 뺀 글에 손으로 박은 꼬리표 금지 — 비우면 통째로 사라지게)
+  //     ③ 홈페이지(정적 HTML)는 <span class="brand-tag">brandTag</span> 자리에만 그 글자가 있고, brandTag가 빈 값이면 brand-tag가 하나도 없어야 한다
+  //     ④ 안내서·약관·방침(docs/*.html)에는 그 글자가 없다(꼬리표를 붙이지 않는 자리)
+  {
+    const tag = typeof STAGE.brandTag === 'string' ? STAGE.brandTag : null;
+    ok(tag !== null, `(l) service-stage.json에 brandTag 있음(${JSON.stringify(tag)})`);
+    const lit = '(베타)'; // 지금 값과 상관없이 늘 찾는 글자(정식판에서 brandTag를 ''로 바꾼 뒤 남은 꼬리표도 잡는다)
+    const needles = [...new Set([lit, ...(tag ? [tag] : [])])];
+    for (const [file, src] of [['index.html', app], ['agency-web/index.html', agency]]) {
+      const v = constOf(src, 'BRAND_STAGE');
+      ok(v !== null && v === tag, `(l) ${file} BRAND_STAGE(${v === null ? '없음' : JSON.stringify(v)}) = brandTag(${JSON.stringify(tag)})`);
+      const t = visibleText(src).replace(/\bBRAND_STAGE\s*=\s*(['"`])(?:\\.|(?!\1).)*\1/g, 'BRAND_STAGE=…');
+      const hits = needles.flatMap(w => { const r = []; let i = t.indexOf(w); while (i >= 0) { r.push(`${file}: "${w}" — …${t.slice(Math.max(0, i - 30), i + w.length + 20).replace(/\s+/g, ' ')}…`); i = t.indexOf(w, i + 1); } return r; });
+      ok(hits.length === 0, `(l) ${file}의 꼬리표 글자는 BRAND_STAGE 정의에서만 나옴(손으로 박은 곳 0)`, hits.slice(0, 8).join('\n     '));
+    }
+    const hpFiles = existsSync(join(ROOT, 'homepage')) ? readdirSync(join(ROOT, 'homepage')).filter(f => f.endsWith('.html')).map(f => `homepage/${f}`) : [];
+    let spans = 0; const hpBad = [];
+    for (const f of hpFiles) {
+      const raw = visibleText(read(f));
+      for (const m of raw.matchAll(/<span class="brand-tag">([^<]*)<\/span>/g)) { spans += 1; if (!tag || m[1] !== tag) hpBad.push(`${f}:${lineOf(raw, m.index)} brand-tag 안 글자 ${JSON.stringify(m[1])} ≠ brandTag ${JSON.stringify(tag)}${tag ? '' : ' — brandTag가 비었으니 이 span을 통째로 지울 것'}`); }
+      const rest = raw.replace(/<span class="brand-tag">[^<]*<\/span>/g, '');
+      for (const w of needles) { let i = rest.indexOf(w); while (i >= 0) { hpBad.push(`${f}: brand-tag 밖의 "${w}" — …${rest.slice(Math.max(0, i - 30), i + w.length + 20).replace(/\s+/g, ' ')}…`); i = rest.indexOf(w, i + 1); } }
+      if (/class="[^"]*\bbrand-tag\b[^"]*"/.test(rest)) hpBad.push(`${f}: 모양이 다른 brand-tag(예: 클래스가 둘 이상) — <span class="brand-tag">…</span> 꼴로만 쓸 것`);
+    }
+    ok(hpBad.length === 0 && (tag ? spans > 0 : spans === 0), `(l) 홈페이지 ${hpFiles.length}개 파일의 꼬리표는 brand-tag 자리 ${spans}곳에만 있고 값이 brandTag와 같음`, hpBad.slice(0, 8).join('\n     '));
+    const docFiles = readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.html')).map(f => `docs/${f}`);
+    const docBad = [];
+    for (const f of docFiles) { const t = visibleText(read(f)); for (const w of needles) if (t.includes(w)) docBad.push(`${f}: "${w}"`); }
+    ok(docBad.length === 0, `(l) docs/*.html ${docFiles.length}개(안내서·약관·방침·운영 화면)에는 꼬리표 글자가 없음`, docBad.join('\n     '));
+  }
+  // 배포일 자리표시(경고만 — 실패로 세지 않는다). 채우는 도구: harness/set-release-date.mjs
+  const phFiles = [...new Set(['docs/terms.html', 'docs/privacy.html', 'homepage/index.html', 'CHANGELOG.md',
+    ...readdirSync(join(ROOT, 'docs')).filter(f => f.endsWith('.html')).map(f => `docs/${f}`),
+    ...(existsSync(join(ROOT, 'homepage')) ? readdirSync(join(ROOT, 'homepage')).filter(f => f.endsWith('.html')).map(f => `homepage/${f}`) : [])])]
+    .filter(f => existsSync(join(ROOT, f)));
+  const ph = [];
+  for (const f of phFiles) { const t = read(f); for (const m of t.matchAll(/\d{4}-\d{2}-\[ \]|\d{4}년 \d{1,2}월 \[ \]일/g)) ph.push(`${f}:${lineOf(t, m.index)} ${m[0]}`); }
+  if (ph.length) console.log(`⚠️ (경고) 배포일 자리표시 ${ph.length}곳이 남아 있음 — 배포 직전 node harness/set-release-date.mjs <배포일> --write\n     ${ph.join('\n     ')}`);
+  else console.log('✅ 배포일 자리표시 없음');
+}
+
+// ── 보안 규칙 (i)(j)(k) — 2026-12 보안 수정 묶음. 기본 실행(CI 게이트)에 들어간다 ──────────────────────
+//   (i) agency-web/_headers의 script-src sha256 해시 = agency-web/index.html 인라인 <script> 덩어리들의 실제 해시(빠짐·남음 모두 실패),
+//       script-src에 'unsafe-inline' 없음. 담당자 웹은 손으로 배포하므로(wrangler pages deploy) 해시가 낡은 채 나가면 화면이 통째로 멈춘다.
+//   (j) docs/admin.html meta CSP의 script-src·style-src 해시 = 실제 인라인 <script>·<style> 덩어리의 해시(같은 이유).
+//   (k) agency-web/index.html에 kcUnsupported(확인 기록 조회 404 → 확인 생략)가 없고, 중계 호출이 fetch(srv()+…)로 직접 나가지 않는다
+//       (모든 중계 호출은 apiFetch를 거쳐야 종료 응답 410 service_ended를 놓치지 않는다).
+//   해시 계산은 harness/agency-terms.e2e.mjs T9-1·harness/admin-dash.e2e.mjs 19와 같다: 태그 안쪽 글자를 UTF-8 그대로 SHA-256 → base64.
+//   SEC_AGENCY_HTML·SEC_AGENCY_HEADERS·SEC_ADMIN_HTML=<경로>로 사본을 줄 수 있다(규칙이 고친 사본에서 실패하는지 볼 때).
+{
+  console.log('\n── 보안 규칙(CSP 해시·중계 호출) ──');
+  const { createHash } = await import('node:crypto');
+  const readEnv = (envName, p) => process.env[envName] ? readFileSync(process.env[envName], 'utf8') : read(p);
+  const hashOf = s => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
+  // 인라인 덩어리만(src가 있는 바깥 스크립트는 해시 대상이 아니다). HTML 주석 안의 태그는 브라우저가 실행하지 않으므로 먼저 지운다.
+  const inlineBlocks = (html, tag) => [...html.replace(/<!--[\s\S]*?-->/g, '')
+    .matchAll(new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)<\\/${tag}>`, 'gi'))]
+    .filter(m => !/\bsrc\s*=/i.test(m[1])).map(m => hashOf(m[2]));
+  const directive = (csp, name) => {
+    const part = csp.split(';').map(s => s.trim()).find(s => s.split(/\s+/)[0] === name);
+    return part ? part.split(/\s+/).slice(1) : null;
+  };
+  const compare = (label, want, have) => {
+    const shaHave = (have || []).filter(t => /^'sha256-/.test(t));
+    const missing = want.filter(h => !shaHave.includes(h));
+    const extra = shaHave.filter(h => !want.includes(h));
+    ok(!!have && want.length > 0 && missing.length === 0 && extra.length === 0,
+      `${label}: 인라인 덩어리 ${want.length}개의 해시 = CSP의 sha256 ${shaHave.length}개`,
+      !have ? '지시문을 찾지 못함' : (missing.length || extra.length)
+        ? `새 값(이것으로 바꿀 것): ${want.join(' ')}` + (missing.length ? `\n     CSP에 빠진 것: ${missing.join(' ')}` : '') + (extra.length ? `\n     CSP에 남은 옛 값: ${extra.join(' ')}` : '')
+        : '');
+  };
+  // (i) 담당자 웹
+  {
+    const html = readEnv('SEC_AGENCY_HTML', 'agency-web/index.html');
+    const hdr = readEnv('SEC_AGENCY_HEADERS', 'agency-web/_headers');
+    const csp = ((hdr.match(/^\s*Content-Security-Policy:\s*(.+)$/m) || [])[1] || '').trim();
+    const scriptSrc = csp ? directive(csp, 'script-src') : null;
+    compare('(i) agency-web/_headers script-src', inlineBlocks(html, 'script'), scriptSrc);
+    const noUnsafe = !!scriptSrc && !scriptSrc.includes("'unsafe-inline'");
+    ok(noUnsafe, "(i) agency-web/_headers script-src에 'unsafe-inline' 없음", noUnsafe ? '' : (scriptSrc ? scriptSrc.join(' ') : 'script-src를 찾지 못함'));
+  }
+  // (j) 운영 대시보드
+  {
+    const html = readEnv('SEC_ADMIN_HTML', 'docs/admin.html');
+    const meta = html.match(/<meta\s+http-equiv=["']Content-Security-Policy["']\s+content=(["'])((?:(?!\1)[\s\S])*)\1/i);
+    const csp = meta ? meta[2] : '';
+    ok(!!meta, '(j) docs/admin.html에 meta CSP 있음');
+    compare('(j) docs/admin.html script-src', inlineBlocks(html, 'script'), meta ? directive(csp, 'script-src') : null);
+    compare('(j) docs/admin.html style-src', inlineBlocks(html, 'style'), meta ? directive(csp, 'style-src') : null);
+  }
+  // (k) 담당자 웹 중계 호출
+  {
+    const html = readEnv('SEC_AGENCY_HTML', 'agency-web/index.html');
+    const kc = [...html.matchAll(/kcUnsupported/g)].map(m => `${lineOf(html, m.index)}행`);
+    ok(kc.length === 0, '(k) agency-web/index.html에 kcUnsupported 없음(확인 기록 조회 실패를 "확인 생략"으로 보지 않는다)', kc.join(', '));
+    const direct = [...html.matchAll(/(?<![\w$])fetch\s*\(\s*srv\(\)/g)].map(m => `${lineOf(html, m.index)}행`);
+    ok(direct.length === 0, '(k) agency-web/index.html의 중계 호출이 fetch(srv()+…)로 직접 나가지 않음(apiFetch만)', direct.join(', '));
+  }
+}
+
 console.log(failures ? `\n정적 검사 실패 ${failures}건` : '\n정적 검사 전부 통과');
 process.exit(failures ? 1 : 0);

@@ -49,7 +49,8 @@ try {
   const first = await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="pin-key"]', { timeout: 15000 }).catch(() => null);
   ck(!!first, '첫 화면(환영 인사 또는 PIN 패드)이 그려짐');
   const ver = ((await page.content()).match(/APP_VERSION='([^']+)'/) || [])[1] || '';
-  ck(/^1\.0\.0-beta\.\d+$/.test(ver), `APP_VERSION 읽힘 (${ver || '?'})`);
+  // 시범판 `1.0.0-beta.N`과 정식 번호 `1.0.0`·`1.0.1`·`1.1.0`을 모두 받는다(2026-12-10 — 1.0 배포 날 CI 게이트가 막히지 않게).
+  ck(/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(ver), `APP_VERSION 읽힘 (${ver || '?'})`);
   if (await page.locator('[data-a="setup-welcome-start"]').count()) {
     await page.click('[data-a="setup-welcome-start"]');
     const moved = await page.waitForFunction(() => !document.querySelector('[data-a="setup-welcome-start"]')

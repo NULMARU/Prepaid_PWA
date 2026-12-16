@@ -2,6 +2,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { TERMS_VER } from './lib/service-stage.mjs';
 const root=path.resolve(import.meta.dirname,'..');
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.png':'image/png','.webp':'image/webp','.pdf':'application/pdf'};
 http.createServer((req,res)=>{
@@ -31,7 +32,7 @@ http.createServer((req,res)=>{
     html=html.replace('async function init(){',`async function init(){
       await Promise.resolve();
       state.data=norm({employees:[{id:'demo-guest',name:'김밥',org:'예시기관',dept:'총무과',orgKind:'public',isDeleted:false}],transactions:[{id:'demo-tx',employeeId:'demo-guest',type:'topup',amount:90000,beforeBalance:0,afterBalance:90000,createdAt:Date.now()}],meta:{setupComplete:true,shopName:'밥장부 예시식당',pinHash:'demo-not-a-real-pin',departments:[]}});
-      state.data.meta.termsAgreedAt=Date.now();
+      state.data.meta.termsAgreedAt=Date.now();state.data.meta.termsAgreedVer=${JSON.stringify(TERMS_VER)};
       state.loaded=true;state.mode='IndexedDB';state.pinLocked=true;state.lockView='customer';state.custStage='compose';state.custSelectedId='demo-guest';state.custAmount='9000';
       if(${JSON.stringify(url.searchParams.get('screen'))}==='search'){state.custStage='search';state.custQuery='김';state.custSelectedId='';state.custAmount='';}
       if(${JSON.stringify(url.searchParams.get('screen'))}==='settings'){state.pinLocked=false;state.screen='settings';}

@@ -56,7 +56,7 @@ async function scenario(tag, offline) {
   const appText = () => page.evaluate(() => document.querySelector('#app').innerText.replace(/\s+/g, ' '));
 
   // ── 처음 설정: [직접 입력할게요] ──
-  await page.goto(base); await page.waitForSelector('[data-a="setup-welcome-start"]');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   if (offline) await ctx.setOffline(true);
   await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
   await page.click('[data-a="setup-manual-toggle"]');
@@ -77,6 +77,10 @@ async function scenario(tag, offline) {
   await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head');
   await page.locator('.fold-head[data-card="enroll-manual"]').click(); await page.waitForSelector('[data-a="add-employee"]'); await page.click('[data-a="add-employee"]');
   await page.fill('#empDept', '총무과'); await page.fill('#empName', '홍길동'); await page.fill('#empOpen', '30000'); await page.click('[data-a="save-employee"]'); await page.waitForTimeout(500);
+  // 1.0(I2, §2.4-4a): 서버 사본이 없는 가게의 첫 기록 직후 백업 알림 창이 한 번 뜬다(앱 안 창 — 서버 호출 없음). [나중에 할게요]로 닫는다.
+  const nag = await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="later"]', { timeout: 3000 }).then(() => true, () => false);
+  ok(nag, `${tag}: 첫 기록 직후 "첫 기록을 적었어요 — 백업 파일을 하나 만들어 둘까요?" 창이 한 번 뜬다(서버 호출 없이)`);
+  if (nag) { await page.click('.choice-modal [data-a="choice-pick"][data-val="later"]'); await page.waitForTimeout(300); }
   for (const c of await page.evaluate(() => [...document.querySelectorAll('.fold-head[data-card]')].map(h => h.dataset.card))) {
     const h = page.locator(`.fold-head[data-card="${c}"]`); if ((await h.getAttribute('aria-expanded')) === 'false') { await h.click(); await page.waitForTimeout(200); }
   }
@@ -93,30 +97,31 @@ async function scenario(tag, offline) {
   t = await appText();
   ok(t.includes('홍길동') && t.includes('30,000'), `${tag}: 손으로 올린 직원과 잔액이 홈에 그대로 보인다`);
 
-  // ── beta.58: "공공기관 명단은 받지 않아요" → 배너가 다시 뜨지 않는다 ──
+  // ── beta.58 → 1.0(I2): "등록 없이 이 기기에서만 쓸게요" → 배너가 다시 뜨지 않고, 상태는 '이 기기에서만 쓰는 가게'(local) ──
   ok((await page.locator(BANNER).count()) === 1, `${tag}: 앱을 다시 열면 배너가 또 떠 있다(예전 동작 — ✕는 이번 실행에서만 숨김)`);
   const never = page.locator(`${BANNER} [data-a="store-register-never"]`);
-  ok((await never.count()) === 1 && (await never.innerText()).includes('공공기관 명단은 받지 않아요'), `${tag}: 배너 안에 "공공기관 명단은 받지 않아요 (이 안내 그만 보기)"가 있다`);
+  ok((await never.count()) === 1 && (await never.innerText()).includes('등록 없이 이 기기에서만 쓸게요'), `${tag}: 배너 안에 "등록 없이 이 기기에서만 쓸게요 (이 안내 그만 보기)"가 있다`);
   if (await never.count()) await never.click();
   await page.waitForTimeout(500);
   const m1 = await meta(['storeRegisterPending', 'restaurantId']);
   ok((await page.locator(BANNER).count()) === 0 && (await page.locator('.modal').count()) === 0 && m1.storeRegisterPending === false && !m1.restaurantId,
     `${tag}: 누르면 배너만 사라진다(가게 찾기 창이 열리지 않음, 등록 상태 그대로) — ${JSON.stringify(m1)}`);
   t = await appText();
-  ok(t.includes('등록 안 됨') && t.includes('설정 > 자동 등록에서 등록할 수 있어요'), `${tag}: "등록 안 됨" 표시는 남고, 어디서 등록하는지 알려 준다`);
+  ok(t.includes('이 기기에서만 쓰는 가게') && t.includes('설정 > 자동 등록에서 등록할 수 있어요'), `${tag}: 칩은 "이 기기에서만 쓰는 가게"로 바뀌고, 어디서 등록하는지 알려 준다`);
   await page.reload(); await unlock(); await page.waitForTimeout(1500);
-  ok((await page.locator(BANNER).count()) === 0 && (await appText()).includes('등록 안 됨'), `${tag}: 앱을 다시 열어도 배너가 뜨지 않는다(표시는 그대로)`);
+  ok((await page.locator(BANNER).count()) === 0 && (await appText()).includes('이 기기에서만 쓰는 가게'), `${tag}: 앱을 다시 열어도 배너가 뜨지 않는다(칩 "이 기기에서만 쓰는 가게"는 그대로)`);
   await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head');
   const auto = page.locator('.fold-head[data-card="enroll-auto"]'); if ((await auto.getAttribute('aria-expanded')) === 'false') await auto.click();
   await page.waitForTimeout(300);
-  ok((await page.locator('[data-a="relay-find-store"]').count()) === 1 && (await appText()).includes('우리 가게 등록 (처음 한 번)'), `${tag}: 설정 > 자동 등록의 [우리 가게 등록 (처음 한 번)]은 그대로 있다(마음이 바뀌면 언제든 등록)`);
+  ok((await page.locator('[data-a="relay-find-store"]').count()) === 1 && (await appText()).includes('우리 가게 등록하고 쓰기'), `${tag}: 설정 > 자동 등록에 [우리 가게 등록하고 쓰기]가 있다(마음이 바뀌면 언제든 등록 — 1.0 local 카드)`);
   ok(api.length === 0, `${tag}: 여기까지도 서버 호출 0회 — ${api.join(', ') || '없음'}`);
 
   // ── 등록을 시도했다가 실패하면 배너가 돌아온다(사장님이 등록할 뜻을 보였으므로) ──
   if (!offline) {
     apiMode = 'store-found'; expectErrors = true;
     await page.locator('[data-a="relay-find-store"]').click(); await page.waitForSelector('#storeName');
-    await page.fill('#storeName', '수동장부식당'); await page.click('[data-a="relay-search-stores"]');
+    // 1.0(I2, §3.7): local → 등록은 가게 이름·지역 칸을 미리 채운다 — 이 시나리오는 지역 칸을 비워 예전 이름 검색 길을 본다.
+    await page.fill('#storeRegion', ''); await page.fill('#storeName', '수동장부식당'); await page.click('[data-a="relay-search-stores"]');
     // 지역 칸이 비면 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버 호출 없음) — 그 글씨 버튼이 예전 이름 검색이다.
     await page.waitForSelector('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 8000 });
     await page.click('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]');

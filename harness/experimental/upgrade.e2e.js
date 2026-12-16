@@ -178,7 +178,7 @@ async function drawSignature(page) {
   const issuedNonces = new Set();
   await context.route('**/api/challenge**', r => {
     if (!capturedPubKey) return r.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"no pubkey"}' });
-    lastNonce = 'nonce-' + crypto.randomBytes(8).toString('hex');
+    lastNonce = crypto.randomBytes(32).toString('base64');
     issuedNonces.add(lastNonce);
     const key = crypto.createPublicKey({ key: Buffer.from(capturedPubKey, 'base64'), format: 'der', type: 'spki' });
     const ct = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(lastNonce, 'utf8'));
@@ -255,7 +255,7 @@ async function drawSignature(page) {
         const keys = await caches.keys();
         return { controller: !!(navigator.serviceWorker && navigator.serviceWorker.controller), caches: keys };
       });
-      check('W1', '구버전 서비스워커 설치·활성화(앱 셸 캐시 생성)', sw.controller && sw.caches.some(k => /beta\./.test(k)),
+      check('W1', '구버전 서비스워커 설치·활성화(앱 셸 캐시 생성)', sw.controller && sw.caches.some(k => /^prepaid-ledger-v\d+\.\d+\.\d+/.test(k))  /* 2026-12-10: beta만 보지 않는다 — 구버전이 1.0.0이어도 */,
         `controller=${sw.controller}, caches=${j(sw.caches)}`);
     }
     // 자동 잠금(90초)이 긴 시나리오 중간에 끼어들지 않게 테스트 훅으로만 늘린다(프로덕션 상수 불변).
@@ -359,9 +359,9 @@ async function drawSignature(page) {
       !!(rbl && Array.isArray(rbl.value) && rbl.value.length === 1) && db.employees.length === 3,
       `receivedBatchLog=${JSON.stringify(rbl && rbl.value)}, 직원 ${db.employees.length}명`);
 
-    // ── 전화번호 저장(기기 로컬 AES) — 직원 ① (설정 > 직원 목록 관리의 번호 등록) ──
+    // ── 전화번호 저장(기기 로컬 AES) — 직원 ① (설정 > 손님 목록 관리의 번호 등록) ──
     await openSettingsCard(page, 'employees');
-    // 직원 목록 관리는 부서 그룹 아코디언(▶/▼) — 접힌 그룹만 골라 전부 펼친다.
+    // 손님 목록 관리는 부서 그룹 아코디언(▶/▼) — 접힌 그룹만 골라 전부 펼친다.
     for (let i = 0; i < 30; i += 1) {
       const collapsed = page.locator('.mgr-head:has(.mgr-toggle:text-is("▶"))');
       if (await collapsed.count() === 0) break;
@@ -400,7 +400,7 @@ async function drawSignature(page) {
         await collapsed.first().click(); await page.waitForTimeout(120);
       }
     };
-    // ── 충전 (직원 ①) — 설정 > 직원 목록 관리의 [충전] ──────────────────────────
+    // ── 충전 (직원 ①) — 설정 > 손님 목록 관리의 [충전] ──────────────────────────
     await expandMgr();
     await expandRow(e1.id);
     await page.locator(`[data-a="topup"][data-id="${e1.id}"]`).click();
@@ -553,7 +553,7 @@ async function drawSignature(page) {
       await page.waitForTimeout(1500);
     }
     const verNow = await page.evaluate(() => {
-      const m = document.body.innerText.match(/1\.0\.0-beta\.\d+/); return m ? m[0] : '';
+      const m = document.body.innerText.match(/\bv(\d+\.\d+\.\d+(?:-beta\.\d+)?)\b/); return m ? m[1] : '';  // 화면 표기 'v1.0.0-beta.65'·'v1.0.0'
     });
     // 잠금 화면 → 사장님용 잠금 해제 → 같은 PIN
     const lockShown = await page.locator('.cust-screen, [data-a="lock-to-pin"]').count();
@@ -569,6 +569,39 @@ async function drawSignature(page) {
     phase = 'after';
     snapB = await readDb(page);
     await fsp.writeFile(path.join(OUT, `${SLUG}-snapshot-B.json`), JSON.stringify(snapB, null, 2));
+    // 1.0(I1): 약관 판(termsAgreedVer)은 기기 전용 값이라 옛 판 앱으로 만든 장부를 새 앱이 열면 약관 동의 창이 한 번 뜬다(약관 개정 시행).
+    //   장부는 동의 전에 읽었다(snapB — 동의가 장부를 바꾸지 않는지 비교의 기준). 동의하고 이어 간다 — 동의 뒤의 비교는 snapBT를 기준으로.
+    let snapBT = snapB;
+    {
+      const expectsTerms = fs.readFileSync(NEW_FILE, 'utf8').includes('termsAgreedVer');
+      const shown = (await page.waitForSelector('#termsAgreeBtn', { timeout: expectsTerms ? 5000 : 800 }).then(() => true, () => false));
+      // 1.0(I4, §6 · R4 · B-1): 다시 동의 창은 막지 않는다 — [나중에 할게요]를 먼저 눌러 장부가 바이트까지 그대로이고 창이 다시 저절로 뜨지 않는지 본 뒤,
+      //   홈 칩(또는 [앱 정보] 줄)로 창을 다시 열어 동의하고 이어 간다(뒤의 서버 백업 비교는 동의한 상태가 기준).
+      const hasLater = shown && (await page.locator('[data-a="terms-later"]').count()) > 0;
+      if (hasLater) {
+        await page.locator('[data-a="terms-later"]').click(); await page.waitForTimeout(900);
+        const snapL = await readDb(page);
+        const sameLedger = j(byId(snapL.employees)) === j(byId(snapB.employees)) && j(byId(snapL.transactions)) === j(byId(snapB.transactions));
+        const mL = metaMap(snapL.meta);
+        check('T2', '[나중에 할게요] 뒤 장부(직원·거래)는 바이트까지 그대로, termsLaterVer만 저장되고 창은 닫힌다', sameLedger && !!mL.termsLaterVer && (await page.locator('#termsAgreeBtn').count()) === 0,
+          `장부 같음=${sameLedger}, termsLaterVer=${j(mL.termsLaterVer)}, 남은 창=${await page.locator('#termsAgreeBtn').count()}`);
+        await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(1200);
+        if (await page.locator('[data-a="lock-to-pin"]').count()) await page.locator('[data-a="lock-to-pin"]').click();
+        await page.waitForSelector('[data-a="pin-key"]', { timeout: 10000 }); await typePin(page, ['2', '5', '8', '1']);
+        await page.waitForSelector('[data-a="screen"][data-screen="settings"]', { timeout: 15000 }); await page.waitForTimeout(900);
+        await page.evaluate(() => { try { Object.assign(window.__prepaidTestHooks.TIMERS, { autoLock: 3600000, custIdle: 3600000, ownerPinIdle: 3600000, modalIdleCap: 3600000 }); } catch (e) {} });
+        const reShown = (await page.locator('#termsAgreeBtn').count()) > 0;
+        check('T3', '[나중에] 뒤 앱을 다시 열어 잠금을 풀어도 창이 저절로 뜨지 않는다(R4)', !reShown, `창=${reShown}`);
+        if (await page.locator('[data-a="terms-open"]').count()) await page.locator('[data-a="terms-open"]').first().click();
+        else { await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForTimeout(300); const h = page.locator('.fold-head[data-card="info"]'); if ((await h.getAttribute('aria-expanded')) === 'false') await h.click(); await page.waitForTimeout(300); await page.locator('[data-a="terms-open"]').first().click(); }
+        await page.waitForSelector('#termsAgreeBtn', { timeout: 5000 }).catch(() => {});
+      }
+      const reopened = (await page.locator('#termsAgreeBtn').count()) > 0;
+      if (reopened) { await page.locator('#termsChk').check(); await page.locator('#termsAgreeBtn').click(); await page.waitForTimeout(900); }
+      const again = await page.locator('#termsAgreeBtn').count();
+      if (expectsTerms) check('T1', '새 앱이 약관 동의 창을 한 번 띄우고, 동의하면 닫힌다(약관 판은 기기 전용)', shown && reopened && again === 0, `창=${shown}, 다시 연 창=${reopened}, 동의 뒤 남은 창=${again}`);
+      if (shown) snapBT = await readDb(page);
+    }
 
     // ══════════════════════════════════════════════════════════════════════════
     // (a) 원소 단위 동일성
@@ -635,7 +668,7 @@ async function drawSignature(page) {
           : '갱신 뒤 첫 서버 백업이 v2(조각 → 머리, gen 포함)로 올라감', v1ok,
           `${how}: ${after.map(e => e.t + (e.n != null ? e.n : '')).join(' → ')} (gen ${head && head.gen}${oldSegGens.size ? ', 갱신 전 조각 세대 ' + [...oldSegGens].join(',') : ''})`);
         const sameRows = (A, C) => j(byId(A)) === j(byId(C));
-        const mBb = metaMap(snapB.meta), mC = metaMap(snapC.meta);
+        const mBb = metaMap(snapBT.meta), mC = metaMap(snapC.meta);
         const changed = [...new Set([...Object.keys(mBb), ...Object.keys(mC)])].filter(k => j(mBb[k]) !== j(mC[k]));
         check('v2', '첫 서버 백업은 장부를 바꾸지 않음(직원·거래 A와 동일, meta는 기기 전용 백업 상태만)', sameRows(snapA.employees, snapC.employees) && sameRows(snapA.transactions, snapC.transactions) && changed.every(k => ['cloudBackupState', 'lastCloudBackupAt'].includes(k)),
           `직원 ${snapC.employees.length}·거래 ${snapC.transactions.length} 동일=${sameRows(snapA.transactions, snapC.transactions)}, 바뀐 meta=${changed.join(',') || '없음'}`);

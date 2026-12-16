@@ -7,7 +7,11 @@
 //       https://bapjangbu.com/…          → homepage/…        (Cloudflare Pages bapjangbu-home)
 //       https://app.bapjangbu.com/…      → 리포 루트/…       (GitHub Pages)
 //     agency.·staff.는 다른 리포·다른 배포라 확인하지 않는다.
-//   · 경고(실패 아님): 화면 예시 기준 버전 표기("beta.51 기준")가 현재 APP_VERSION보다 오래된 곳.
+//   · 경고(실패 아님): 화면 예시 기준 버전 표기가 현재 APP_VERSION보다 오래된 곳.
+//       읽는 표기: "beta.63 기준"(시범판 = 1.0.0-beta.63), "앱 1.0 기준"·"· 1.0.2 기준"·"v1.1 기준"(정식판 — 앞에 '앱'·'·'·'v'가
+//       붙은 것만 버전으로 본다. "2026.12 기준" 같은 날짜를 버전으로 오인하지 않게). 적힌 자릿수까지만 비교한다 —
+//       "앱 1.0 기준"은 1.0.x 동안 낡지 않았고 1.1.0부터 낡았다. 정식판 1.0.0은 어떤 beta.N보다 새롭다.
+//   · APP_VERSION을 읽지 못하면 실패로 센다(예전에는 beta가 아니면 경고가 조용히 꺼졌다 — 2026-12-10).
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +36,27 @@ const lineOf = (t, i) => t.slice(0, i).split('\n').length;
 
 const errors = [], warns = [];
 let checked = 0;
-const appVer = +((readFileSync(join(ROOT, 'index.html'), 'utf8').match(/APP_VERSION='[^']*beta\.(\d+)'/) || [])[1] || 0);
+// 버전을 [주, 부, 수, 시범] 배열로 — 시범판은 시범 번호, 정식판은 Infinity(어떤 beta.N보다 크다).
+function parseAppVer(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(v || '');
+  return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? Infinity : +m[4]] : null;
+}
+// 문서 표기는 적힌 자릿수만큼만 비교한다 — doc이 짧으면 그 길이까지.
+function olderThan(doc, app) {
+  for (let i = 0; i < doc.length; i++) { if (doc[i] !== app[i]) return doc[i] < app[i]; }
+  return false;
+}
+const appVerStr = (readFileSync(join(ROOT, 'index.html'), 'utf8').match(/APP_VERSION='([^']+)'/) || [])[1] || '';
+const appVer = parseAppVer(appVerStr);
+if (!appVer) errors.push(`index.html  APP_VERSION을 읽지 못함("${appVerStr}") — 안내서 기준 표기 검사를 할 수 없다(형식: 1.0.0 또는 1.0.0-beta.N)`);
+// 문서 속 "…기준" 표기 → [버전 배열, 원문]
+function docVersions(t) {
+  const out = [];
+  for (const m of t.matchAll(/(?:\d+\.\d+\.\d+-)?beta\.(\d+)\s*(?:버전\s*)?기준/g)) out.push([[1, 0, 0, +m[1]], m]);
+  for (const m of t.matchAll(/(?:앱\s*|·\s*|\bv)(\d+)\.(\d+)(?:\.(\d+))?\s*(?:버전\s*)?기준/g))
+    out.push([m[3] === undefined ? [+m[1], +m[2]] : [+m[1], +m[2], +m[3], Infinity], m]);
+  return out;
+}
 
 function checkRef(srcFile, siteRoot, ref, line) {
   ref = ref.trim().replace(/&amp;/g, '&');
@@ -66,8 +90,8 @@ for (const site of SITES) {
       for (const m of t.matchAll(/\s(?:href|src)\s*=\s*'([^']*)'/g)) checkRef(f, site.root, m[1], lineOf(t, m.index));
       for (const m of t.matchAll(/\ssrcset\s*=\s*"([^"]*)"/g))
         m[1].split(',').map(s => s.trim().split(/\s+/)[0]).forEach(u => checkRef(f, site.root, u, lineOf(t, m.index)));
-      for (const m of t.matchAll(/beta\.(\d+)\s*(?:버전\s*)?기준/g))
-        if (appVer && +m[1] < appVer) warns.push(`${relative(ROOT, f)}:${lineOf(t, m.index)}  오래된 기준 표기 "${m[0]}" (현재 beta.${appVer})`);
+      if (appVer) for (const [dv, m] of docVersions(t))
+        if (olderThan(dv, appVer)) warns.push(`${relative(ROOT, f)}:${lineOf(t, m.index)}  오래된 기준 표기 "${m[0].trim()}" (현재 ${appVerStr})`);
     }
     for (const m of t.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) checkRef(f, site.root, m[1], lineOf(t, m.index));
   }

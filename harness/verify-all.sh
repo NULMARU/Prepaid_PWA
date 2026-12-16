@@ -2,6 +2,9 @@
 # 밥장부(선입금대장) 전체 재점검 — 한 번에 모든 것을 검증한다.
 #   사용법:  bash harness/verify-all.sh
 #   (선택) 다른 배포를 가리키려면: RELAY=... PAGES=... APP=... bash harness/verify-all.sh
+#   (선택) 로컬 묶음만: VERIFY_LOCAL_ONLY=1 bash harness/verify-all.sh
+#          — [2]의 라이브 스모크(phase2.live.mjs)는 라이브 서버에 진단용 가게(__diag_)를 등록했다가 해제한다(쓰기 요청).
+#            배포 전 점검처럼 라이브에 쓰면 안 되는 때에는 이것으로 [2]·[3]을 건너뛴다.
 set -u
 cd "$(dirname "$0")/.."
 RELAY="${RELAY:-https://prepaid-relay.sulsul-plus.workers.dev}"
@@ -18,14 +21,25 @@ echo "=================================================="
 echo; echo "[1] 로컬 자동 테스트"
 node harness/prepaid.e2e.js >/tmp/v1.log 2>&1; grep -q '"ok": true' /tmp/v1.log; ok $? "phase1 e2e (설정·PIN·차감·서명·백업·초기화)"
 { node harness/phase2.e2e.mjs >/tmp/v2.log 2>&1 && node harness/phase2.migrate.mjs >/tmp/v2b.log 2>&1; }; test $? -eq 0; ok $? "phase2 목 하니스 ($(grep -oE '[0-9]+ 통과' /tmp/v2.log | tail -1)) + 라이브 스키마에 마이그레이션 문장 적용 ($(grep -oE '[0-9]+ 통과' /tmp/v2b.log | tail -1)) — 등록→암호화→복호화→batch_hash→변조탐지→해제"
+# 1.0 화면(시험판 beta.66~): 방식 고르기·약관 다시 동의·서버 기능 종료·새 명단 하루 한 번·바쁠 때 임시 저장(확인 번호)
+{ node harness/mode.e2e.mjs >/tmp/v10a.log 2>&1 && node harness/terms.e2e.mjs >/tmp/v10b.log 2>&1 && node harness/server-gone.e2e.mjs >/tmp/v10c.log 2>&1 && node harness/inbox-check.e2e.mjs >/tmp/v10d.log 2>&1 && node harness/hold.e2e.mjs >/tmp/v10e.log 2>&1; }; test $? -eq 0; ok $? "1.0 화면 e2e — 방식 고르기(mode)·약관 다시 동의(terms)·서버 기능 종료(server-gone)·새 명단 하루 한 번(inbox-check)·바쁠 때 임시 저장(hold)"
 node harness/responsive.e2e.mjs >/tmp/v4.log 2>&1; test $? -eq 0; ok $? "폰 반응형 e2e ($(grep -oE '[0-9]+ 통과' /tmp/v4.log | tail -1)) — 360/390/412/768px 가로스크롤·이름잘림·모달버튼"
 { node harness/storeidx.test.mjs >/tmp/v5f.log 2>&1 && node harness/dongsearch.e2e.mjs >/tmp/v5.log 2>&1 && node harness/unregistered.e2e.mjs >/tmp/v5b.log 2>&1 && node harness/backup-pass.e2e.mjs >/tmp/v5c.log 2>&1 && node harness/install.e2e.mjs >/tmp/v5d.log 2>&1 && node harness/sw.e2e.mjs >/tmp/v5e.log 2>&1 && node harness/custsearch.e2e.mjs >/tmp/v5g.log 2>&1 && node harness/migrate.e2e.mjs >/tmp/v5h.log 2>&1; }; test $? -eq 0; ok $? "동 이름 검색 e2e ($(grep -oE '[0-9]+ 통과' /tmp/v5.log | tail -1)) + 미등록 가게 e2e ($(grep -oE '[0-9]+ 통과' /tmp/v5b.log | tail -1)) + 백업 암호 기억 e2e ($(grep -oE '[0-9]+ 통과' /tmp/v5c.log | tail -1)) + 손님 검색 e2e ($(grep -oE '[0-9]+ 통과' /tmp/v5g.log | tail -1)) + 기기 이전 리허설 e2e ($(grep -oE 'PASS [0-9]+/[0-9]+' /tmp/v5h.log | tail -1)) — zipmap 전 구역 완주·그만/계속 찾기·비추측 원칙·429 재시도·검색 중 입력 보존"
-{ node harness/agency-xlsx.e2e.mjs && node harness/agency-csvchoice.e2e.mjs && node harness/agency-sent.e2e.mjs && node harness/agency-net.e2e.mjs && node harness/agency-auth.e2e.mjs && node harness/admin-dash.e2e.mjs; } >/tmp/v6.log 2>&1; test $? -eq 0; ok $? "담당자 웹·운영 대시보드 e2e ($(grep -oE '[0-9]+ pass' /tmp/v6.log | paste -sd+ - | sed 's/ pass//g' | bc) 통과) — 엑셀 양식·바꾸기/덧붙이기·급량개수×단가·보내기 완료 잠금"
+{ node harness/agency-xlsx.e2e.mjs && node harness/agency-csvchoice.e2e.mjs && node harness/agency-sent.e2e.mjs && node harness/agency-net.e2e.mjs && node harness/agency-auth.e2e.mjs && node harness/agency-terms.e2e.mjs && node harness/admin-dash.e2e.mjs; } >/tmp/v6.log 2>&1; test $? -eq 0; ok $? "담당자 웹·운영 대시보드 e2e ($(grep -oE '[0-9]+ pass' /tmp/v6.log | paste -sd+ - | sed 's/ pass//g' | bc) 통과) — 엑셀 양식·바꾸기/덧붙이기·급량개수×단가·보내기 완료 잠금·약관 판 재확인·CSP 해시"
 
-node harness/check-static.mjs >/tmp/v7.log 2>&1; test $? -eq 0; ok $? "정적 계약 검사 — meta 키⊂META_KEYS·APP_VERSION=CACHE_NAME·NUL 바이트 없음·기관 수($(grep -oE '[0-9]+개 기관' /tmp/v7.log | head -1))"
+node harness/check-static.mjs >/tmp/v7.log 2>&1; test $? -eq 0; ok $? "정적 계약 검사 — meta 키⊂META_KEYS·APP_VERSION=CACHE_NAME·NUL 바이트 없음·기관 수($(grep -oE '[0-9]+개 기관' /tmp/v7.log | head -1))·1.0 고정 문구·약관 판·종료 상수·CSP 해시$(grep -q '배포일 자리표시 [0-9]*곳' /tmp/v7.log && echo ' (경고: 배포일 자리표시 남음 — set-release-date.mjs)')"
 node harness/check-links.mjs >/tmp/v8.log 2>&1; test $? -eq 0; ok $? "문서·홈페이지 링크 ($(grep -oE '링크 [0-9]+개' /tmp/v8.log | head -1), 깨짐 0 · 경고 $(grep -oE '경고 [0-9]+건' /tmp/v8.log | grep -oE '[0-9]+'))"
-# 갱신 데이터 보존: 최신 live-beta* 태그(없으면 origin/main)의 앱으로 장부를 만들고 작업 트리 앱에서 필드 단위 비교(일반·서비스워커 2모드).
+# 갱신 데이터 보존: 최신 live-v* 태그(1.0 이후), 없으면 live-beta* 태그, 그것도 없으면 origin/main의 앱으로 장부를 만들고 작업 트리 앱에서 필드 단위 비교(일반·서비스워커 2모드).
 bash harness/upgrade-check.sh >/tmp/v9.log 2>&1; test $? -eq 0; ok $? "갱신 보존 ($(grep -m1 '^기준: ' /tmp/v9.log | sed -E 's/^기준: ([^ ]+) ([^ ]+).*/\2, 구버전=\1/'), $(grep -oE '결과: [0-9]+/[0-9]+' /tmp/v9.log | sed 's/결과: //' | paste -sd',' -)) — 구버전 앱으로 만든 장부를 작업 트리 앱이 그대로 여는지(일반·서비스워커 배포 경로)"
+
+if [ "${VERIFY_LOCAL_ONLY:-}" = "1" ]; then
+  echo; echo "[2]·[3] 라이브 항목은 건너뜀 (VERIFY_LOCAL_ONLY=1)"
+  echo; echo "=================================================="
+  echo " 결과(로컬만): $pass 통과 / $fail 실패"
+  echo "=================================================="
+  if [ "$fail" = "0" ]; then echo "🎉 로컬 묶음 전부 통과"; else echo "⚠️ 실패 항목 로그: /tmp/v1.log ~ /tmp/v10*.log (v7 정적 · v8 링크 · v9 갱신 보존 · v10 1.0 화면)"; fi
+  exit $fail
+fi
 
 echo; echo "[2] 라이브 서버 (배포된 실제 시스템 + D1)"
 node harness/phase2.live.mjs "$RELAY" >/tmp/v3.log 2>&1; test $? -eq 0; ok $? "phase2 라이브 6단계 ($(grep -oE '[0-9]+ 통과' /tmp/v3.log | head -1)) — 등록→조회→암호화 + 인증강제(무토큰/무효토큰 제출 401)→등록해제"
@@ -68,9 +82,12 @@ curl -s -X POST "$RELAY/api/submit" -H "Content-Type: application/json" -d '{"su
 echo; echo "[3] 3개 앱 접속"
 # 버전은 APP_VERSION 상수에서 뽑는다 — 첫 등장 문자열을 집으면 본문 주석의 옛 버전(beta.27)이 걸려
 # 구버전이 서빙되고 있어도 눈치채지 못한다. 로컬 index.html의 APP_VERSION과 일치해야 통과.
-LOCALV=$(grep -oE "APP_VERSION='[^']+'" index.html | grep -oE "beta\.[0-9]+" | head -1)
-V=$(curl -s "$APP" | grep -oE "APP_VERSION='[^']+'" | grep -oE "beta\.[0-9]+" | head -1)
-test -n "$V" && test "$V" = "$LOCALV"; ok $? "음식점 앱 (라이브 ${V:-?} = 로컬 ${LOCALV:-?})"
+# (2026-12-10) beta.N만 뽑지 않고 APP_VERSION 문자열 전체를 비교한다 — 정식 번호(1.0.0·1.0.1…)에는 'beta.'가 없어
+# 예전 방식이면 둘 다 빈 값이 되어 늘 실패했다. '1.0.0-beta.65'와 '1.0.0'도 서로 다르게 읽힌다.
+appver() { grep -oE "APP_VERSION='[^']+'" | head -1 | sed -E "s/APP_VERSION='([^']+)'/\1/"; }
+LOCALV=$(appver < index.html)
+V=$(curl -s "$APP" | appver)
+test -n "$V" && test "$V" = "$LOCALV"; ok $? "음식점 앱 버전 (라이브 ${V:-?} = 로컬 ${LOCALV:-?})"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$PAGES/")" = "200"; ok $? "담당자 웹 (200)"
 # 중계 서버 접속 확인 — 앞선 라이브 하니스가 짧은 시간에 요청을 몰아 분당 레이트리밋(60)에
 # 걸릴 수 있다. 서버가 살아 있는지 보는 검사이므로 한 번 실패하면 잠깐 쉬고 재시도한다.
@@ -85,5 +102,5 @@ case "${IDXB:-none}" in OLD:*|none) false;; *) true;; esac; ok $? "가게 색인
 echo; echo "=================================================="
 echo " 결과: $pass 통과 / $fail 실패$( [ "$noted" != "0" ] && echo " / 참고 $noted" )"
 echo "=================================================="
-if [ "$fail" = "0" ] && [ "$noted" != "0" ]; then echo "✅ 실패 없음 — 참고 ${noted}건은 공공데이터 서버가 느려 확인하지 못한 항목(다른 날 다시 확인)"; elif [ "$fail" = "0" ]; then echo "🎉 전부 통과 — 시스템 정상"; else echo "⚠️ 실패 항목 로그: /tmp/v1.log ~ /tmp/v9.log (v7 정적 · v8 링크 · v9 갱신 보존)"; fi
+if [ "$fail" = "0" ] && [ "$noted" != "0" ]; then echo "✅ 실패 없음 — 참고 ${noted}건은 공공데이터 서버가 느려 확인하지 못한 항목(다른 날 다시 확인)"; elif [ "$fail" = "0" ]; then echo "🎉 전부 통과 — 시스템 정상"; else echo "⚠️ 실패 항목 로그: /tmp/v1.log ~ /tmp/v10*.log (v7 정적 · v8 링크 · v9 갱신 보존 · v10 1.0 화면)"; fi
 exit $fail

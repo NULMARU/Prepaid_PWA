@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TERMS_VER } from './lib/service-stage.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP = process.env.APP_HTML || 'index.html';   // 수정 전 코드로 돌려 볼 때: APP_HTML=<옛 파일 경로(리포 기준)>
@@ -52,7 +53,7 @@ const PLAIN = [
 
 async function seed(page, people, shop) {
   const pinHash = crypto.createHash('sha256').update('1234').digest('hex');
-  await page.evaluate(({ people, pinHash, t, shop }) => new Promise((resolve, reject) => {
+  await page.evaluate(({ people, pinHash, t, shop, tv }) => new Promise((resolve, reject) => {
     const req = indexedDB.open('prepaid-ledger-db');
     req.onerror = () => reject(req.error);
     req.onsuccess = () => {
@@ -64,12 +65,12 @@ async function seed(page, people, shop) {
         es.put({ id, org: e.org || '', orgKind: e.orgKind || '', dept: e.dept, name: e.name, note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: t, updatedAt: t });
         ts.put({ id: 'c-tx-' + i, employeeId: id, type: 'open', amount: e.amount, beforeBalance: 0, afterBalance: e.amount, reason: '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', txHash: '', prevHash: '', createdAt: t + i });
       });
-      [['setupComplete', true], ['termsAgreedAt', t], ['storeRegisterPending', false], ['pinHash', pinHash], ['shopName', shop], ['shopAddr', '서울특별시 광진구 구의동 123-45'], ['departments', ['재무과']]]
+      [['setupComplete', true], ['termsAgreedAt', t], ['termsAgreedVer', tv], ['storeRegisterPending', false], ['pinHash', pinHash], ['shopName', shop], ['shopAddr', '서울특별시 광진구 구의동 123-45'], ['departments', ['재무과']]]
         .forEach(([key, value]) => ms.put({ key, value }));
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);
     };
-  }), { people, pinHash, t: Date.now() - 86400000, shop });
+  }), { people, pinHash, t: Date.now() - 86400000, shop, tv: TERMS_VER });
 }
 
 const browser = await chromium.launch();
@@ -81,7 +82,7 @@ async function openStore(people, shop, viewport = { width: 412, height: 900 }) {
   page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|status of 500/.test(m.text())) errors.push('console: ' + m.text().slice(0, 200)); });
   page.on('dialog', d => { dialogs.push(d.type() + ': ' + d.message().slice(0, 80)); d.dismiss().catch(() => {}); });
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
   await seed(page, people, shop);
   await page.reload({ waitUntil: 'load' });

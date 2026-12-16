@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prepaid-ledger-v1.0.0-beta.65';
+const CACHE_NAME = 'prepaid-ledger-v1.0.0-beta.66';
 const ASSETS = [
   './',
   './index.html',
@@ -6,8 +6,8 @@ const ASSETS = [
   './agency-index.json',
   './agency-depts/seoul.json',
   './agency-departments.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/bowl-192.png',
+  './icons/bowl-512.png'
 ];
 
 // 설치: 파일들을 캐시에 저장

@@ -6,11 +6,13 @@
 // 견본: harness/fixtures/storeidx-sample.cp949.csv (cp949, 42행) — 광진구 실제 행 26개(필드테스트 두 가게·폐업 8곳 포함)
 //   + 경계 사례 합성 행(주소 없음·관리번호 중복·확장 한글·"" 따옴표·칸 안 줄바꿈·지번만·옛 이름 지역 7종·휴업·풀 수 없는 바이트·깨진 행·CRLF).
 //   만든 방법: harness/fixtures/make-storeidx-sample.py (파이썬 cp949 인코더 — 이 생성기의 해석기와 독립).
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+// 자료 세 가지(K): harness/fixtures/storeidx-cafe.cp949.csv(휴게음식점 104)·storeidx-bakery.cp949.csv(제과점영업 121) — 합성 행,
+//   make-storeidx-kinds.py로 만듦. --download 검사는 127.0.0.1의 가짜 내려받기 서버(STOREIDX_FILE_BASE)로 — 바깥 요청 없음.
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { cp949Table, makeCp949Decoder, CsvParser, buildIndex, mirrorLive } from './build-storeidx.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,6 +168,143 @@ const allText = [];
   threw = false;
   try { await mirrorLive('https://live.test/storeidx/', join(tmp, 'mirror2'), { log: quiet, fetchImpl: fake(gone) }); } catch { threw = true; }
   ok(threw && !existsSync(join(tmp, 'mirror2')), 'G4 라이브에 색인이 없으면(404) 실패하고 폴더를 만들지 않는다');
+}
+
+// ── K. 자료 세 가지(일반음식점·휴게음식점·제과점영업) — 2026-12-12 운영자 결정 ──
+// 견본: storeidx-cafe.cp949.csv(관리번호 104, 합성 8행 — 폐업 1·같은 번호 두 번 1) · storeidx-bakery.cp949.csv(121, 합성 4행 — 폐업 1)
+//   만든 방법: harness/fixtures/make-storeidx-kinds.py. 단언마다 따로 잡아 고치기 전 도구에서도 끝까지 돌며 실패를 센다.
+{
+  const CAFE = join(ROOT, 'harness/fixtures/storeidx-cafe.cp949.csv'), BAKERY = join(ROOT, 'harness/fixtures/storeidx-bakery.cp949.csv');
+  const three = (over = {}) => [{ path: FIX, kind: 'general' }, { path: over.cafe || CAFE, kind: over.cafeKind || 'cafe' }, { path: over.bakery || BAKERY, kind: 'bakery' }];
+  const tryB = async (o) => { try { return { rep: await buildIndex({ zipmapDir: ZIPMAP, built: '2026-12-12', log: quiet, ...o }) }; } catch (e) { return { err: String(e && e.message || e) }; } };
+  const keepDir = (name) => { const d = join(tmp, name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'meta.json'), '{"old":1}'); return d; };
+  const intact = (d) => { try { return readFileSync(join(d, 'meta.json'), 'utf8') === '{"old":1}'; } catch { return false; } };
+  const noTmp = (d) => !existsSync(d + '.tmp-' + process.pid);
+
+  // K1~K8: 셋을 합쳐 만들기
+  const OUT3 = join(tmp, 'three');
+  const r3 = await tryB({ inputs: three(), outDir: OUT3 });
+  let m3 = null; const w3 = new Map(); let fmt = true, sorted = true, txt3 = '';
+  try {
+    m3 = JSON.parse(readFileSync(join(OUT3, 'meta.json'), 'utf8'));
+    const coll = new Intl.Collator('ko');
+    for (const [sido, ks] of Object.entries(m3.regions)) for (const [key, ent] of Object.entries(ks)) {
+      const raw = readFileSync(join(OUT3, ent.f), 'utf8'); txt3 += raw;
+      const j = JSON.parse(raw);
+      if (Object.keys(j).join() !== 'v,rows' || j.v !== 1 || j.rows.length !== ent.n || !/^[a-z-]+\/\d{2}\.json$/.test(ent.f)) fmt = false;
+      j.rows.forEach((r, i) => { if (!Array.isArray(r) || r.length !== 5 || !r.every(x => typeof x === 'string')) fmt = false; if (i && coll.compare(j.rows[i - 1][1], r[1]) > 0) sorted = false; w3.set(r[0], { sido, key, row: r }); });
+    }
+  } catch { m3 = null; }
+  ok(!r3.err && m3 && m3.total === 38 && r3.rep.kept === 38, `K1 세 자료를 합쳐 만든다 — 일반 29 + 휴게 6 + 제과점 3 = 38 (${r3.err || (m3 && m3.total)})`);
+  ok(m3 && Object.keys(m3).join() === 'v,built,total,regions,kinds' && m3.v === 1 && JSON.stringify(m3.kinds) === '{"general":29,"cafe":6,"bakery":3}',
+    'K2 meta는 v1 네 필드 그대로 + 추가 필드 kinds(업종별 건수)만');
+  ok(m3 && fmt && sorted, 'K3 형식 v1 불변 — 파일 {v:1,rows}, 줄은 5칸 글자, 경로 "<slug>/<2자리>.json", 가나다순(세 업종이 섞여도)');
+  const C = (id, sido, key, name) => { const x = w3.get(id); return !!x && x.sido === sido && x.key === key && (!name || x.row[1] === name); };
+  ok(C('3040000-104-2020-00001', '서울특별시', '광진구', '구의역 커피숍(가상)') && C('3220000-104-2022-00006', '서울특별시', '강남구', '역삼 커피(가상)') && w3.get('3040000-104-2020-00001')?.row[4] === '05044',
+    'K4 휴게음식점(104) 견본 행이 그 시군구 파일에, 줄 모양 그대로');
+  ok(C('3040000-121-2018-00001', '서울특별시', '광진구', '구의 빵집(가상)') && C('3330000-121-2020-00004', '부산광역시', '해운대구'), 'K5 제과점영업(121) 견본 행이 그 시군구 파일에');
+  ok(C('3040000-101-2024-00011', '서울특별시', '광진구', '육회바른연어 구의역점') && m3?.regions['서울특별시']?.['광진구']?.f === 'seoul/05.json', 'K6 일반음식점 행·광진구 파일 이름은 그대로(seoul/05.json)');
+  ok(m3 && !w3.has('3040000-104-2019-00004') && !w3.has('3040000-121-2015-00003') && w3.get('3040000-104-2023-00005')?.row[1] === '나무 편의점(가상)'
+    && r3.rep.perInput?.find(p => p.kind === 'cafe')?.dup === 1, 'K7 휴게·제과점도 폐업은 빼고, 같은 관리번호는 먼저 나온 행만(업태는 가리지 않는다 — 편의점도 싣는다)');
+  ok(m3 && txt3 && !txt3.includes('0217770001') && !txt3.includes('029998877'), 'K8 휴게·제과점 자료의 전화번호도 결과 어디에도 없다');
+
+  // K9~K10: 업종별 최소 건수
+  const d9 = keepDir('k9');
+  const r9 = await tryB({ inputs: three(), outDir: d9, minKind: { cafe: 7 } });
+  ok(r9.err && /휴게음식점/.test(r9.err) && intact(d9) && noTmp(d9), `K9 휴게음식점이 업종 최소 건수에 못 미치면(합계는 넉넉해도) 실패하고 예전 색인은 그대로 (${r9.err || '통과해 버림'})`);
+  const d10 = keepDir('k10');
+  const r10 = await tryB({ inputs: three(), outDir: d10, minKind: { general: 29, cafe: 6, bakery: 3 } });
+  ok(!r10.err && !intact(d10), `K10 업종별 최소 건수에 딱 맞으면 만든다 (${r10.err || ''})`);
+  const r10b = await tryB({ inputs: three(), outDir: keepDir('k10b'), minKind: { bakery: 4 } });
+  ok(r10b.err && /제과점영업/.test(r10b.err), 'K10b 제과점영업 최소 건수도 따로 본다');
+
+  // K11~K13: 한 업종이 실패하면 전체 실패
+  const d11 = keepDir('k11');
+  const r11 = await tryB({ inputs: three({ bakery: join(tmp, 'no-such-bakery.csv') }), outDir: d11 });
+  ok(r11.err && /no-such-bakery/.test(r11.err) && /제과점영업/.test(r11.err) && intact(d11) && noTmp(d11), `K11 업종 하나의 파일이 없으면 나머지 둘로 만들지 않고 실패, 예전 색인 그대로 (${r11.err || '만들어 버림'})`);
+  const badHdr = join(tmp, 'bad-cafe.csv');
+  writeFileSync(badHdr, Buffer.from('개방자치단체코드,관리번호,영업상태코드\n3040000,3040000-104-2020-00001,01\n'.replace(/[^\x00-\x7f]/g, '?')));
+  const d12 = keepDir('k12');
+  const r12 = await tryB({ inputs: three({ cafe: badHdr }), outDir: d12 });
+  ok(r12.err && /머리줄/.test(r12.err) && /휴게음식점/.test(r12.err) && intact(d12) && noTmp(d12), 'K12 업종 하나의 머리줄이 틀리면 실패, 예전 색인 그대로');
+  const d13 = keepDir('k13');
+  const r13 = await tryB({ inputs: [{ path: FIX, kind: 'general' }, { path: FIX, kind: 'cafe' }], outDir: d13 });
+  ok(r13.err && /104/.test(r13.err) && intact(d13), `K13 휴게음식점 자리에 다른 업종(101) 파일이 오면 실패 — 주소가 바뀌어 엉뚱한 파일이 와도 (${r13.err || '만들어 버림'})`);
+  const r13b = await tryB({ inputs: [{ path: FIX, kind: 'general' }, { path: CAFE, kind: 'general' }], outDir: keepDir('k13b') });
+  ok(r13b.err && /같은 업종/.test(r13b.err), 'K13b 같은 업종 입력이 둘이면 실패');
+
+  // K13c: 세 자료로 만든 색인(추가 필드 kinds)도 --mirror가 그대로 받아 온다(라이브 폴백이 새 meta에 막히지 않게)
+  {
+    let okm = false;
+    try {
+      const fm = new Map([['meta.json', readFileSync(join(OUT3, 'meta.json'), 'utf8')]]);
+      for (const ks of Object.values(m3.regions)) for (const e of Object.values(ks)) fm.set(e.f, readFileSync(join(OUT3, e.f), 'utf8'));
+      const mo = join(tmp, 'mirror3');
+      const mm = await mirrorLive('https://live.test/storeidx/', mo, { log: quiet, fetchImpl: async (url) => { const rel = url.replace('https://live.test/storeidx/', ''); return fm.has(rel) ? new Response(fm.get(rel)) : new Response('', { status: 404 }); } });
+      okm = mm.total === 38 && readFileSync(join(mo, 'meta.json'), 'utf8') === fm.get('meta.json') && mm.kinds?.cafe === 6;
+    } catch {}
+    ok(okm, 'K13c 세 자료로 만든 색인(kinds 포함)도 --mirror가 바이트 그대로 받아 온다');
+  }
+
+  // K14: 명령줄(업종=경로, --input, --min-kind)
+  const cli = (...a) => spawnSync(process.execPath, [join(ROOT, 'harness/build-storeidx.mjs'), ...a], { encoding: 'utf8' });
+  const c1 = cli('general=' + FIX, '--input', 'cafe=' + CAFE, 'bakery=' + BAKERY, '--out', join(tmp, 'cli3'), '--min-kind', 'general=29,cafe=6,bakery=3', '--report', join(tmp, 'rep3.json'));
+  let c1meta = null; try { c1meta = JSON.parse(readFileSync(join(tmp, 'cli3/meta.json'), 'utf8')); } catch {}
+  ok(c1.status === 0 && c1meta?.total === 38 && c1meta?.kinds?.cafe === 6, `K14 명령줄 "general=… --input cafe=… bakery=…" → 종료 0 (${c1.status} ${String(c1.stderr).slice(0, 120)})`);
+  const d15 = keepDir('k15');
+  const c2 = cli('general=' + FIX, 'cafe=' + CAFE, 'bakery=' + BAKERY, '--out', d15, '--min-kind', 'default');
+  ok(c2.status === 1 && /최소/.test(c2.stderr) && /일반음식점/.test(c2.stderr) && intact(d15), `K15 --min-kind default(일반 ≥ 50만·휴게 ≥ 15만·제과점 ≥ 1.4만)에 못 미치면 종료 1, 예전 색인 그대로 (${c2.status})`);
+  const d16 = keepDir('k16');
+  const c3 = cli('general=' + FIX, 'cafe=' + CAFE, 'bakery=' + join(tmp, 'nope.csv'), '--out', d16);
+  ok(c3.status !== 0 && /nope\.csv/.test(c3.stderr) && /bakery=/.test(c3.stderr) && intact(d16), 'K16 명령줄에서도 업종 하나의 파일이 없으면 실패(0 아님), 예전 색인 그대로');
+
+  // K17~K20: --download — 이 기기 안 가짜 내려받기 서버(127.0.0.1)로. 실제 공공데이터 서버에는 묻지 않는다.
+  const { createServer } = await import('node:http');
+  const files = { general_restaurants: readFileSync(FIX), rest_cafes: readFileSync(CAFE), bakeries: readFileSync(BAKERY) };
+  let hits = [], failSlug = '';
+  const srv = createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    hits.push(u.pathname + u.search + ' ' + (req.headers.referer || '') + ' ' + (/Mozilla/.test(req.headers['user-agent'] || '') ? 'UA' : 'noUA'));
+    if (u.pathname === '/file/validate/download-count') { res.writeHead(200); return res.end('{}'); }
+    const m = /^\/file\/download\/([a-z_]+)\/info$/.exec(u.pathname);
+    if (!m || !files[m[1]]) { res.writeHead(404); return res.end(); }
+    if (m[1] === failSlug) { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('err'); }
+    res.writeHead(200, { 'content-type': 'text/csv;charset=UTF-8', 'content-length': files[m[1]].length }); res.end(files[m[1]]);
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const BASE = `http://127.0.0.1:${srv.address().port}/file/`;
+  const dl = (...a) => new Promise(res => {
+    const p = spawn(process.execPath, [join(ROOT, 'harness/build-storeidx.mjs'), '--download', '--gap', '0', ...a], { env: { ...process.env, STOREIDX_FILE_BASE: BASE } });
+    let err = ''; p.stderr.on('data', d => { err += d; }); p.stdout.on('data', () => {});
+    p.on('close', code => res({ status: code, stderr: err }));
+  });
+  try {
+    hits = [];
+    const d17 = keepDir('k17');
+    const e17 = await dl('--out', d17);
+    const dlHits = hits.filter(h => h.startsWith('/file/download/'));
+    ok(e17.status === 1 && intact(d17) && dlHits.length === 3, `K17 전국 --download는 업종별 최소 건수(default)를 저절로 건다 — 견본은 모자라 종료 1, 예전 색인 그대로 (${e17.status}, 받은 파일 ${dlHits.length})`);
+    ok(dlHits.length === 3 && dlHits[0].startsWith('/file/download/general_restaurants/info ' + BASE + 'general_restaurants/info')
+      && dlHits[1].startsWith('/file/download/rest_cafes/info ' + BASE + 'rest_cafes/info') && dlHits[2].startsWith('/file/download/bakeries/info ' + BASE + 'bakeries/info')
+      && hits.filter(h => h.startsWith('/file/validate/download-count')).length === 3 && hits.every(h => h.endsWith(' UA')),
+      'K18 세 파일을 차례로(일반 → 휴게 → 제과점) 받는다 — 업종마다 주소·Referer가 그 업종, 받기 전마다 download-count 확인, 브라우저 UA');
+    hits = [];
+    const d19 = keepDir('k19');
+    const e19 = await dl('--out', d19, '--min-kind', 'general=29,cafe=6,bakery=3', '--report', join(tmp, 'rep19.json'));
+    let m19 = null; try { m19 = JSON.parse(readFileSync(join(d19, 'meta.json'), 'utf8')); } catch {}
+    ok(e19.status === 0 && m19?.total === 38 && m19?.kinds?.bakery === 3, `K19 --download로 받은 세 파일로 만든다(최소 건수를 견본에 맞춰 덮어쓰면) (${e19.status} ${e19.stderr.slice(0, 160)})`);
+    hits = []; failSlug = 'rest_cafes';
+    const d20 = keepDir('k20');
+    const e20 = await dl('--out', d20, '--min-kind', 'general=0,cafe=0,bakery=0');
+    const left = readdirSync(tmpdir()).filter(n => /^storeidx-src-\d+-(general_restaurants|rest_cafes|bakeries)\.csv$/.test(n));
+    ok(e20.status === 1 && /휴게음식점/.test(e20.stderr) && intact(d20) && hits.some(h => h.startsWith('/file/download/general_restaurants')) && !hits.some(h => h.startsWith('/file/download/bakeries')), `K20 휴게음식점 내려받기가 실패하면 그 뒤를 받지 않고 종료 1 — 일반음식점만으로 만들지 않는다, 예전 색인 그대로 (${e20.status})`);
+    ok(e20.status === 1 && hits.some(h => h.startsWith('/file/download/general_restaurants')) && left.length === 0, `K21 실패해도 임시 내려받기 파일(받은 일반음식점 파일 포함)을 남기지 않는다 (${left.join(',')})`);
+    failSlug = '';
+    hits = [];
+    const e22 = await dl('--out', join(tmp, 'k22'), '--kinds', 'general', '--org-code', '3040000');
+    ok(e22.status === 0 && hits.filter(h => h.startsWith('/file/download/')).length === 1 && hits.some(h => h.startsWith('/file/download/general_restaurants/info?orgCode=3040000'))
+      , `K22 --kinds general --org-code 는 예전처럼 일반음식점 한 구만(업종 최소 건수 없음) (${e22.status})`);
+  } finally { srv.close(); }
 }
 
 // ── F. (선택) 실제 광진구 견본 ──────────────────────────────────────────────────

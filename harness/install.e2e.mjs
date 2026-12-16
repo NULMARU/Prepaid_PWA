@@ -13,6 +13,9 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TERMS_VER, STAGE } from './lib/service-stage.mjs';
+// BL(베타 표시): 환영 화면 제목은 '밥장부'+꼬리표(service-stage.json brandTag — 앱 BRAND_STAGE와 같다)+'에 오신 것을 환영합니다'
+const WELCOME_TITLE = `밥장부${STAGE.brandTag || ''}에 오신 것을 환영합니다`;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_HTML = process.env.APP_HTML ? resolve(process.env.APP_HTML) : '';
@@ -103,7 +106,7 @@ async function fits(page, tag) {
 {
   const { ctx, page } = await makeCtx({ w: 412, h: 900 });
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   const has = await page.evaluate(() => typeof (window.__prepaidTestHooks && window.__prepaidTestHooks.installEnv) === 'function');
   ok(has, '판별 함수 installEnv가 하니스에 노출돼 있다(순수 계산)');
   if (has) {
@@ -142,20 +145,34 @@ let desktopWelcome = '';
 {
   const { ctx, page, problems, dialogs } = await makeCtx({ w: 412, h: 900 });
   try {
-  await page.goto(base); await page.waitForSelector('[data-a="setup-welcome-start"]');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   desktopWelcome = await welcomeHtml(page);
   ok(!(await page.locator('#welcomeInstall, .install-box').count()), 'PC: 환영 화면에 설치 안내가 없다');
   const fired = await page.evaluate(() => window.__fireInstallPrompt());
   await page.waitForTimeout(150);
   ok(!(await page.locator('#welcomeInstall, .install-box, #installPromptBtn').count()) && (await welcomeHtml(page)) === desktopWelcome, `PC: 설치 창 신호가 와도 화면 변화 0 (preventDefault=${fired})`);
   ok(problems.length === 0 && dialogs.length === 0, `PC: 콘솔 오류·기본 팝업 0 (${problems.concat(dialogs).join(' | ')})`);
+  // BL: 환영 화면 제목의 꼬리표는 노드 하나(13px 이상·제목보다 작게)
+  const wt = await page.evaluate(() => { const h = document.querySelector('.setup-head h1'); const t = h.querySelectorAll('.brand-tag'); return { txt: h.innerText.trim(), n: t.length, tfs: t[0] ? parseFloat(getComputedStyle(t[0]).fontSize) : 0, hfs: parseFloat(getComputedStyle(h).fontSize) }; });
+  ok(wt.txt === WELCOME_TITLE && wt.n === (STAGE.brandTag ? 1 : 0) && (!STAGE.brandTag || (wt.tfs >= 13 && wt.tfs < wt.hfs)), `PC: 환영 화면 제목 = ${WELCOME_TITLE}, 꼬리표 노드 ${STAGE.brandTag ? 1 : 0}개(13px ≤ 크기 < 제목) ${JSON.stringify(wt)}`);
+  } catch (e) { ok(false, `시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
+  await ctx.close();
+}
+// BL: 꼬리표 값을 비우면(정식판 — 하니스 훅 window.__brandStage='') 환영 화면 제목에 꼬리표 노드가 없고 빈 괄호·빈 칸도 없다
+{
+  const { ctx, page } = await makeCtx({ w: 412, h: 900 });
+  try {
+  await ctx.addInitScript(() => { window.__brandStage = ''; });
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
+  const e = await page.evaluate(() => ({ html: document.querySelector('.setup-head h1').innerHTML, n: document.querySelectorAll('.brand-tag').length, title: document.title }));
+  ok(e.html === '밥장부에 오신 것을 환영합니다' && e.n === 0 && e.title === '밥장부', `꼬리표를 비우면 환영 화면 제목은 '밥장부에 오신 것을 환영합니다' 그대로·꼬리표 노드 0·탭 제목 '밥장부' ${JSON.stringify(e)}`);
   } catch (e) { ok(false, `시나리오가 끝까지 가지 못했다: ${String(e && e.message || e).split('\n')[0].slice(0, 140)}`); }
   await ctx.close();
 }
 for (const [tag, opt] of [['설치된 앱(안드로이드)', { ua: UA.androidChrome, standalone: true }], ['설치된 앱(아이폰 홈 화면)', { ua: UA.iphoneSafari, navStandalone: true }], ['설치된 앱(태블릿 가로)', { ua: UA.androidChrome, standalone: true, w: 1280, h: 800 }], ['설치된 앱(minimal-ui)', { ua: UA.androidChrome, displayMode: 'minimal-ui' }], ['설치된 앱(window-controls-overlay)', { ua: UA.androidChrome, displayMode: 'window-controls-overlay', w: 1280, h: 800 }]]) {
   const { ctx, page, problems, dialogs } = await makeCtx({ w: 412, h: 900, ...opt });
   try {
-  await page.goto(base); await page.waitForSelector('[data-a="setup-welcome-start"]');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   ok((await page.evaluate(() => (window.__prepaidTestHooks.installEnvNow ? window.__prepaidTestHooks.installEnvNow() : "(없음)"))) === 'installed', `${tag}: installed로 판별`);
   ok((await welcomeHtml(page)) === desktopWelcome, `${tag}: 환영 화면이 PC·예전과 바이트까지 같다(화면 변화 0)`);
   await page.evaluate(() => window.__fireInstallPrompt()); await page.waitForTimeout(150);
@@ -171,11 +188,11 @@ for (const outcome of ['accepted', 'dismissed']) {
   const tag = `안드로이드 크롬(${outcome})`;
   const { ctx, page, problems, dialogs } = await makeCtx({ ua: UA.androidChrome });
   try {
-  await page.goto(base); await page.waitForSelector('.setup-welcome');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('.setup-welcome');
   let t = await welcomeText(page);
   ok(t.includes('먼저 홈 화면에 추가해 주세요') && t.includes('⋮') && t.includes('[홈 화면에 추가]') && t.includes("'밥장부'"), `${tag}: 설치 창 전 — 메뉴(⋮) 안내와 아이콘 이름 '밥장부' (got ${t.slice(0, 200)})`);
   ok((await page.locator('#welcomeInstall [data-a="setup-welcome-start"].btn-primary').count()) === 1 && !(await page.locator('#installPromptBtn').count()), `${tag}: 설치 창 전 — 진한 버튼은 [시작하기](막지 않음)`);
-  ok(t.includes('밥장부에 오신 것을 환영합니다') && t.includes('돈을 받거나 보내지 않아요'), `${tag}: 인사·돈 안내는 그대로`);
+  ok(t.includes(WELCOME_TITLE) && t.includes('돈을 받거나 보내지 않아요'), `${tag}: 인사·돈 안내는 그대로`);
   ok(!/PWA|standalone|install|브라우저 저장소/i.test(t), `${tag}: 영어·개발 용어 없음`);
   await fits(page, `${tag} 설치 창 전 360×640`);
   // 설치 창 신호 — 설치 칸만 갈아끼운다(인사 상자 노드는 그대로)
@@ -209,7 +226,7 @@ for (const outcome of ['accepted', 'dismissed']) {
 for (const [tag, opt, where] of [['아이폰 사파리', { ua: UA.iphoneSafari }, '화면 아래'], ['아이패드 사파리(가로)', { ua: UA.ipadMac, mtp: 5, w: 1180, h: 820 }, '화면 위'], ['아이패드 사파리(세로)', { ua: UA.ipadMac, mtp: 5, w: 820, h: 1180 }, '화면 위']]) {
   const { ctx, page, problems, dialogs } = await makeCtx(opt);
   try {
-  await page.goto(base); await page.waitForSelector('.setup-welcome');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('.setup-welcome');
   const t = await welcomeText(page);
   ok((await page.locator('.install-steps li').count()) === 3 && t.includes(where) && t.includes('공유 버튼') && t.includes('[홈 화면에 추가]') && t.includes("'밥장부' 아이콘으로 열어 주세요"), `${tag}: 3단계 글(${where}의 공유 버튼 → [홈 화면에 추가] → '밥장부' 아이콘) (got ${t.slice(0, 260)})`);
   ok(t.includes('여기(사파리)에서 만든 장부는 홈 화면 앱에서 보이지 않아요'), `${tag}: 사파리 장부는 홈 화면 앱에서 안 보인다는 경고`);
@@ -228,7 +245,7 @@ for (const [tag, opt, where] of [['아이폰 사파리', { ua: UA.iphoneSafari }
   const tag = '아이폰 크롬';
   const { ctx, page, problems, dialogs } = await makeCtx({ ua: UA.iphoneChrome });
   try {
-  await page.goto(base); await page.waitForSelector('.setup-welcome');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('.setup-welcome');
   const t = await welcomeText(page);
   ok(t.includes('[홈 화면에 추가]') && t.includes('사파리') && t.includes('여기에서 만든 장부는 홈 화면 앱에서 보이지 않아요'), `${tag}: 공유 메뉴 안내·사파리·경고 (got ${t.slice(0, 220)})`);
   ok((await page.locator('#installUrlText').innerText()) === base, `${tag}: 주소 칸에 이 앱 주소(검색어 없음)`);
@@ -247,7 +264,7 @@ const intentRe = new RegExp('^intent://127\\.0\\.0\\.1:\\d+/#Intent;scheme=http;
 for (const [tag, ua, android] of [['카카오톡(안드로이드)', UA.kakaoAndroid, true], ['카카오톡(아이폰)', UA.kakaoIos, false], ['삼성 인터넷', UA.samsung, true]]) {
   const { ctx, page, problems, dialogs } = await makeCtx({ ua });
   try {
-  await page.goto(base); await page.waitForSelector('.setup-welcome');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('.setup-welcome');
   const t = await welcomeText(page);
   const samsung = tag === '삼성 인터넷';
   if (samsung) ok(t.includes('크롬으로 열어서 설치하는 것을 권해요') && t.includes('이 브라우저에서 시작') && t.includes('나중에 크롬으로 옮기려면 백업 파일로 옮겨야 해요'), `${tag}: 크롬 권유 + 탈출구 + 경고 (got ${t.slice(0, 220)})`);
@@ -264,17 +281,17 @@ for (const [tag, ua, android] of [['카카오톡(안드로이드)', UA.kakaoAndr
 // ── ④ 장부가 있는 상태의 홈 배너 ──────────────────────────────────────────────────────
 const pinHash = crypto.createHash('sha256').update('1234').digest('hex');
 async function seedLedger(page, extraMeta = {}) {
-  await page.evaluate(({ pinHash, t, extra }) => new Promise((res, rej) => {
+  await page.evaluate(({ pinHash, t, extra, tv }) => new Promise((res, rej) => {
     const r = indexedDB.open('prepaid-ledger-db');
     r.onsuccess = () => { const tx = r.result.transaction(['employees', 'transactions', 'meta'], 'readwrite');
       tx.objectStore('employees').put({ id: 'e1', org: '광진구청', orgKind: 'public', dept: '총무과', name: '홍길동', note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: t, updatedAt: t });
       tx.objectStore('transactions').put({ id: 't1', employeeId: 'e1', type: 'open', amount: 30000, beforeBalance: 0, afterBalance: 30000, reason: '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', txHash: '', prevHash: '', createdAt: t });
       const ms = tx.objectStore('meta');
-      const meta = { setupComplete: true, welcomeSeen: true, termsAgreedAt: t, storeRegisterPending: true, pinHash, shopName: '설치 시험 식당', departments: ['총무과'], ...extra };
+      const meta = { setupComplete: true, welcomeSeen: true, termsAgreedAt: t, termsAgreedVer: tv, storeRegisterPending: true, pinHash, shopName: '설치 시험 식당', departments: ['총무과'], ...extra };
       Object.entries(meta).forEach(([key, value]) => ms.put({ key, value }));
       tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error); };
     r.onerror = () => rej(r.error);
-  }), { pinHash, t: Date.now() - 60000, extra: extraMeta });
+  }), { pinHash, t: Date.now() - 60000, extra: extraMeta, tv: TERMS_VER });
 }
 async function unlock(page) {
   await page.waitForSelector('.cust-screen, [data-a="pin-key"]', { timeout: 10000 });
@@ -296,7 +313,7 @@ for (const [tag, opt, kind] of [
 ]) {
   const { ctx, page, problems, dialogs } = await makeCtx(opt);
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedLedger(page); await page.reload();
   // 잠금(손님) 화면에는 설치 안내가 끼어들지 않는다
   await page.waitForSelector('.cust-screen, [data-a="pin-key"]', { timeout: 10000 });
@@ -348,7 +365,7 @@ for (const [tag, opt, kind] of [
 for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w: 390, h: 844 }], ['아이폰 사파리', { ua: UA.iphoneSafari, w: 390, h: 844 }]]) {
   const { ctx, page, problems, dialogs } = await makeCtx(opt);
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedLedger(page); await page.reload(); await unlock(page);
   ok((await page.locator('#installBanner').count()) === 1, `${tag}: 그만 보기 전에는 홈에 설치 배너가 있다`);
   const keysBefore = await page.evaluate(() => window.__prepaidTestHooks.backupCoreMetaKeys ? window.__prepaidTestHooks.backupCoreMetaKeys() : null);
@@ -375,7 +392,7 @@ for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w
   const tag = '이 기기에 저장';
   const { ctx, page } = await makeCtx({ w: 412, h: 900, share: true });
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedLedger(page, { storeRegisterPending: false }); await page.reload(); await unlock(page);
   const openGuard = async () => {
     await page.locator('[data-a="screen"][data-screen="settings"]').click();
@@ -421,7 +438,7 @@ for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w
   const tag = '이 기기에 저장(서버 사본 있음)';
   const { ctx, page } = await makeCtx({ w: 412, h: 900 });
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   const t = Date.now() - 30000;
   await seedLedger(page, { storeRegisterPending: false, restaurantId: 'rid-install', relayStoreName: '설치 시험 식당', relayRegisteredAt: t, districtSyncedAt: t, myKeyBackedUpAt: t, lastCloudBackupAt: t, cloudBackupState: { lastOkAt: t, lastTryAt: t }, backupPassCheck: { hash: 'x', salt: 'y', iter: 1 }, lastBackupAt: t, ownBackupWhere: { how: 'save', at: t } });
   await page.reload(); await unlock(page);
@@ -460,7 +477,7 @@ for (const [tag, opt, title, skipSel] of [
   const { ctx, page, problems, dialogs } = await makeCtx(opt);
   try {
   // (가) 예전에 환영 화면을 지나간 브라우저(또는 전체 초기화 뒤) — 설정은 아직
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedMeta(page, { welcomeSeen: true }); await page.reload();
   let scr = await firstScreen(page);
   let t = await welcomeText(page);
@@ -488,7 +505,7 @@ for (const [tag, opt, title, skipSel] of [
 for (const [tag, opt] of [['설치된 앱(아이폰 홈 화면)', { ua: UA.iphoneSafari, navStandalone: true }], ['설치된 앱(안드로이드)', { ua: UA.androidChrome, standalone: true }], ['설치된 앱(태블릿 가로)', { ua: UA.androidChrome, standalone: true, w: 1280, h: 800 }], ['PC', { w: 1280, h: 900 }]]) {
   const { ctx, page, problems, dialogs } = await makeCtx(opt);
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedMeta(page, { welcomeSeen: true }); await page.reload();
   const scr = await firstScreen(page);
   ok(scr === 'step1' && (await page.locator('.setup-welcome, #installBox').count()) === 0, `⑥ ${tag}: 환영 화면을 지나간 뒤에는 예전처럼 곧장 1/3 (got ${scr})`);
@@ -501,7 +518,7 @@ for (const [tag, opt] of [['설치된 앱(아이폰 홈 화면)', { ua: UA.iphon
   const tag = '아이폰 사파리(설정 마침)';
   const { ctx, page, problems, dialogs } = await makeCtx({ ua: UA.iphoneSafari, w: 390, h: 844 });
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   await seedLedger(page); await page.reload(); await unlock(page);
   ok((await page.locator('.setup-welcome, #setupStoreName').count()) === 0 && (await page.locator('#installBanner').count()) === 1, `⑥ ${tag}: 설치 안내 화면이 아니라 홈 + 배너`);
   ok(problems.length === 0 && dialogs.length === 0, `⑥ ${tag}: 콘솔 오류·기본 팝업 0 (${problems.concat(dialogs).join(' | ')})`);
@@ -512,7 +529,7 @@ for (const [tag, opt] of [['설치된 앱(아이폰 홈 화면)', { ua: UA.iphon
 for (const [tag, opt, want] of [['아이폰 사파리', { ua: UA.iphoneSafari, w: 390, h: 844 }, 'welcome'], ['설치된 앱(아이폰 홈 화면)', { ua: UA.iphoneSafari, navStandalone: true, w: 390, h: 844 }, 'step1']]) {
   const { ctx, page, problems } = await makeCtx(opt);
   try {
-  await page.goto(base); await page.waitForSelector('#app');
+  await page.goto(base + "?e2e=1"); await page.waitForSelector('#app');
   // 처음 연 화면을 지나가 둔다(이번 실행에서 이미 '지나감' 상태) → 장부를 심고 → 같은 실행에서 전체 초기화
   await page.locator('[data-a="setup-welcome-start"]').first().click(); await page.waitForSelector('#setupStoreName');
   await seedLedger(page, { storeRegisterPending: false }); await page.reload(); await unlock(page);

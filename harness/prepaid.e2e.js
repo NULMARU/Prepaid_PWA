@@ -6,6 +6,20 @@ const fsp = require('fs/promises');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+// 1.0(I1): 약관 판 — 앱(TERMS_VER)과 같은 값을 한 곳(harness/service-stage.json)에서 읽는다. 설정을 마친 상태를 심는 고정 자료는 이 값을 termsAgreedVer로 함께 심는다(없으면 약관 동의 창이 화면을 덮는다).
+const TERMS_VER = require('./service-stage.json').termsVer;
+// BL(베타 표시): 이름 '밥장부' 바로 뒤 작은 꼬리표 — 앱 BRAND_STAGE와 같은 값. 머리글 innerText는 '밥장부'+꼬리표(사이 띄움은 CSS 여백), 탭 제목은 '밥장부 '+꼬리표.
+const BRAND_TAG = require('./service-stage.json').brandTag || '';
+const BRAND_H1 = '밥장부' + BRAND_TAG, BRAND_TITLE = BRAND_TAG ? '밥장부 ' + BRAND_TAG : '밥장부';
+// 약관 동의 창(#termsAgreeBtn)이 떠 있으면 체크하고 동의한다 — 새 기기 되찾기처럼 이 기기에 동의한 판이 없을 때 한 번 뜨는 것이 정상(1.0).
+async function agreeTermsIfShown(page, timeout = 0) {
+  if (timeout > 0) await page.waitForSelector('#termsAgreeBtn', { timeout }).catch(() => {});
+  if (!(await page.locator('#termsAgreeBtn').count())) return false;
+  await page.locator('#termsChk').check().catch(() => {});
+  await page.locator('#termsAgreeBtn').click();
+  await page.waitForSelector('#termsAgreeBtn', { state: 'detached', timeout: 5000 }).catch(() => {});
+  return true;
+}
 // beta.60: 앱의 passVerifierMake와 같은 모양의 백업 암호 검증자(PBKDF2-SHA256 60만 회) — 기기에 "백업 암호를 정해 둔 상태"를 심을 때 쓴다.
 function makePassCheck(pass) { const salt = crypto.randomBytes(16); return { v: 1, it: 600000, salt: salt.toString('base64'), hash: crypto.pbkdf2Sync(pass, salt, 600000, 32, 'sha256').toString('hex') }; }
 // 메인 시나리오의 기기 백업 암호(오래됨 배너 구간에서 심는다 — 복구 화면 ①②가 이 암호로 열린다).
@@ -44,7 +58,9 @@ function findChrome() {
 
 // beta.55(A-7): 서비스워커의 "HTML 3.5초 시한"을 검증하려고 HTML 응답을 붙잡아 둘 수 있다(기본 꺼짐 — 다른 시나리오 무영향).
 const serverCtl = { hangHtml: false, held: [] };
-function startServer() {
+// appHtml: index.html 대신 내줄 파일(1.0 I1 — 기준 앱과 비교). E2E_APP_HTML=<경로>면 전체 실행의 index.html을 그 사본으로(수정 전 앱으로 새 단언의 실패를 볼 때).
+function startServer(appHtml) {
+  appHtml = appHtml || process.env.E2E_APP_HTML || '';
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -56,7 +72,7 @@ function startServer() {
         res.end('Forbidden');
         return;
       }
-      const data = await fsp.readFile(file);
+      const data = await fsp.readFile(appHtml && name === '/index.html' ? appHtml : file);
       res.writeHead(200, { 'Content-Type': mime[path.extname(file)] || 'application/octet-stream' });
       res.end(data);
     } catch {
@@ -67,7 +83,8 @@ function startServer() {
   return new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => resolve({
       server,
-      url: `http://127.0.0.1:${server.address().port}/index.html`
+      // 보안(2026-12): 앱의 시험용 훅(E2E_HOOKS)은 localhost **그리고** ?e2e=1일 때만 켜진다 — 하니스 주소에 늘 ?e2e=1을 붙인다.
+      url: `http://127.0.0.1:${server.address().port}/index.html?e2e=1`
     }));
   });
 }
@@ -221,7 +238,7 @@ async function expandHomeGroups(page) {
   throw new Error('failed to expand every home group header');
 }
 
-// beta.53: 설정 > 직원 목록 관리의 직원 행은 기본 한 줄(이름·잔액·[관리 ▸])이다. 전화·수정·충전·조정·숨김은
+// beta.53: 설정 > 손님 목록 관리의 직원 행은 기본 한 줄(이름·잔액·[관리 ▸])이다. 전화·수정·충전·조정·숨김은
 //   그 직원을 펼쳐야 DOM에 생긴다 — 기존 시나리오는 단언을 무르게 하지 않고 '펼치기' 한 단계를 더 밟는다.
 async function expandEmpRow(page, id) {
   const tog = page.locator(`[data-a="toggle-emp"][data-id="${id}"]`);
@@ -570,7 +587,7 @@ async function runDistrictHeal(browser, url, cors) {
     await page.goto(url, { waitUntil: 'load' });
     const pinHash = crypto.createHash('sha256').update('1234').digest('hex');
     // beta.25에서 등록을 마친 기기 그대로: restaurantId는 있는데 district를 보낸 적이 없다.
-    await page.evaluate(({ hash, t }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
@@ -578,7 +595,7 @@ async function runDistrictHeal(browser, url, cors) {
         const tx = db.transaction(['meta'], 'readwrite');
         const ms = tx.objectStore('meta');
         ms.put({ key: 'setupComplete', value: true });
-        ms.put({ key: 'termsAgreedAt', value: t });
+        ms.put({ key: 'termsAgreedAt', value: t }); ms.put({ key: 'termsAgreedVer', value: tv });
         ms.put({ key: 'pinHash', value: hash });
         ms.put({ key: 'storeRegisterPending', value: false });
         ms.put({ key: 'restaurantId', value: 'rid-legacy-1' });
@@ -588,7 +605,7 @@ async function runDistrictHeal(browser, url, cors) {
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       };
-    }), { hash: pinHash, t: Date.now() });
+    }), { tv: TERMS_VER, hash: pinHash, t: Date.now() });
 
     // (1) 실패해도 조용히 — 화면에는 아무 표시도 남지 않고 districtSyncedAt도 찍히지 않는다.
     const dialogsBefore = dialogs.length;
@@ -665,7 +682,7 @@ async function runWipeDeregister(browser, url, cors) {
     await page.goto(url, { waitUntil: 'load' });
     const pinHash = crypto.createHash('sha256').update('1234').digest('hex');
     // 등록을 마친 기기 상태로 시드. districtSyncedAt을 찍어 부팅 자동 치유(register-key)가 돌지 않게 한다.
-    await page.evaluate(({ hash, t }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
@@ -674,7 +691,7 @@ async function runWipeDeregister(browser, url, cors) {
         const ms = tx.objectStore('meta');
         ms.put({ key: 'setupComplete', value: true });
         ms.put({ key: 'welcomeSeen', value: true });
-        ms.put({ key: 'termsAgreedAt', value: t });
+        ms.put({ key: 'termsAgreedAt', value: t }); ms.put({ key: 'termsAgreedVer', value: tv });
         ms.put({ key: 'pinHash', value: hash });
         ms.put({ key: 'storeRegisterPending', value: false });
         ms.put({ key: 'restaurantId', value: 'rid-wipe-1' });
@@ -685,7 +702,7 @@ async function runWipeDeregister(browser, url, cors) {
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       };
-    }), { hash: pinHash, t: Date.now() });
+    }), { tv: TERMS_VER, hash: pinHash, t: Date.now() });
     await page.reload({ waitUntil: 'load' });
     await unlockPin(page);
     await page.waitForSelector('[data-a="screen"][data-screen="settings"]', { timeout: 8000 });
@@ -701,7 +718,7 @@ async function runWipeDeregister(browser, url, cors) {
         const url = String(u);
         if (url.includes('/api/challenge')) {
           const pk = await crypto.subtle.importKey('spki', b2u(pub).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, new TextEncoder().encode('TESTTOKEN'));
+          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, new TextEncoder().encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(cc) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         return orig(u, o);
@@ -754,7 +771,7 @@ async function runWipeDeregister(browser, url, cors) {
     await installChallengeSpy(); // (B)의 오프라인 토글로 페이지 상태가 흔들려도 스파이를 보장
     await tapFullReset();
     await assert(deregCalls.length === 2, `an online wipe should deregister exactly once (got ${deregCalls.length - 1})`);
-    await assert(deregCalls[1].restaurant_id === 'rid-wipe-1' && deregCalls[1].auth_token === 'TESTTOKEN',
+    await assert(deregCalls[1].restaurant_id === 'rid-wipe-1' && deregCalls[1].auth_token === 'TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       'the wipe deregister must carry the restaurant id and the proven auth token');
     await page.waitForSelector('#setupStoreName', { timeout: 8000 });
     meta = (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
@@ -806,7 +823,7 @@ async function runSecurityHardening(browser, url, cors) {
 
     // 등록을 마친 기기 상태로 시드(PIN 1234는 구 형식 SHA-256 — 새 형식으로 자동 승격되어야 한다)
     const legacyPinHash = crypto.createHash('sha256').update('1234').digest('hex');
-    await page.evaluate(({ hash, t }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
@@ -815,7 +832,7 @@ async function runSecurityHardening(browser, url, cors) {
         const ms = tx.objectStore('meta');
         ms.put({ key: 'setupComplete', value: true });
         ms.put({ key: 'welcomeSeen', value: true });
-        ms.put({ key: 'termsAgreedAt', value: t });
+        ms.put({ key: 'termsAgreedAt', value: t }); ms.put({ key: 'termsAgreedVer', value: tv });
         ms.put({ key: 'pinHash', value: hash });
         ms.put({ key: 'shopName', value: '보안식당' });
         ms.put({ key: 'departments', value: ['총무과'] });
@@ -827,7 +844,7 @@ async function runSecurityHardening(browser, url, cors) {
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       };
-    }), { hash: legacyPinHash, t: Date.now() });
+    }), { tv: TERMS_VER, hash: legacyPinHash, t: Date.now() });
     // 잠금이 실제로 풀렸는지로 판정한다 — 홈의 빠른 버튼은 직원이 있을 때만 그려진다.
     const awaitUnlocked = () => page.waitForFunction(() => {
       const H = window.__prepaidTestHooks;
@@ -1055,7 +1072,7 @@ async function runSecurityHardening(browser, url, cors) {
       window.fetch = async (u, o) => {
         const s = String(u);
         if (s.includes('/api/challenge')) {
-          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('SECTOKEN'));
+          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('SECTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(ct) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (s.includes('/api/inbox?')) {
@@ -1073,7 +1090,7 @@ async function runSecurityHardening(browser, url, cors) {
     await page.locator('[data-a="relay-inbox"]').click();
     await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
     const inboxHeaders = await page.evaluate(() => window.__inboxHeaders);
-    await assert(inboxHeaders.length === 1 && inboxHeaders[0] === 'SECTOKEN',
+    await assert(inboxHeaders.length === 1 && inboxHeaders[0] === 'SECTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       `GET /api/inbox must carry the ownership proof token (got ${JSON.stringify(inboxHeaders)})`);
     const empsBefore = (await readDb(page)).employees.length;
     const alertsBefore = dialogs.filter(d => d.type === 'alert').length;
@@ -1250,8 +1267,9 @@ async function runBeta52(browser, url, cors) {
     acceptDownloads: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36'
   });
-  // 설정 진입 재확인 간격(15초)을 하니스에서만 0으로 — 앱은 localhost일 때만 이 값을 읽는다.
-  await context.addInitScript(() => { window.__inboxAttnMinMs = 0; });
+  // 1.0(I2, §12-5): 잠금 해제 확인은 '하루 한 번', 설정 진입은 '1분 안 중복 생략'이 됐다. 이 블록은 beta.52의 "알림 판정" 계약(늘었을 때만·손님 화면에서는 미룸·
+  //   같은 개수로 다시 울리지 않음)을 보므로 하루 규칙과 1분을 하니스에서만 끈다 — 앱은 localhost일 때만 이 값을 읽는다. 하루 규칙 자체는 inbox-check.e2e.mjs가 본다.
+  await context.addInitScript(() => { window.__inboxIntentMinMs = 0; window.__inboxPassiveDueOverride = true; });
   const page = await context.newPage();
   const dialogs = [];
   const problems = [];
@@ -1500,14 +1518,14 @@ async function runBeta55(browser, url, cors) {
   const md = ts => { const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; };
   const emp = (id, o) => Object.assign({ id, org: '', orgKind: '', dept: '총무과', name: id, note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: OLD_AT, updatedAt: OLD_AT }, o);
   const seed = async (page, rid, employees, transactions) => {
-    await page.evaluate(({ hash, t, rid, employees, transactions }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t, rid, employees, transactions }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const db = req.result;
         const tx = db.transaction(['meta', 'employees', 'transactions'], 'readwrite');
         const ms = tx.objectStore('meta');
-        [['setupComplete', true], ['welcomeSeen', true], ['termsAgreedAt', t], ['pinHash', hash], ['shopName', '베타식당'], ['departments', ['세무과', '총무과']],
+        [['setupComplete', true], ['welcomeSeen', true], ['termsAgreedAt', t], ['termsAgreedVer', tv], ['pinHash', hash], ['shopName', '베타식당'], ['departments', ['세무과', '총무과']],
           ['storeRegisterPending', false], ['restaurantId', rid], ['relayStoreName', '베타식당'], ['relayRegisteredAt', t], ['districtSyncedAt', t], ['myKeyBackedUpAt', t]]
           .forEach(([k, v]) => ms.put({ key: k, value: v }));
         employees.forEach(e => tx.objectStore('employees').put(e));
@@ -1515,11 +1533,11 @@ async function runBeta55(browser, url, cors) {
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       };
-    }), { hash: legacyPin, t: Date.now(), rid, employees, transactions });
+    }), { tv: TERMS_VER, hash: legacyPin, t: Date.now(), rid, employees, transactions });
     if (transactions.length) await resealChain(page);
   };
   const metaOf = async page => (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
-  // 설정 > 직원 목록 관리의 소속·부서 묶음은 접혀 있다 — 펼친 뒤 직원 행을 연다.
+  // 설정 > 손님 목록 관리의 소속·부서 묶음은 접혀 있다 — 펼친 뒤 직원 행을 연다.
   const openMgrGroup = async (page, dept) => {
     const head = page.locator(`.mgr-head[data-dept="${dept}"]`).first();
     await head.waitFor({ timeout: 8000 });
@@ -1830,7 +1848,7 @@ async function runBeta55(browser, url, cors) {
           if (window.__b55chal === 'hang') return new Promise(() => {});
           if (window.__b55chal === 'busy') return json({ error: 'too_many_challenges' }, 429);
           const pub = await crypto.subtle.importKey('spki', window.__b55b2u(window.__b55pub).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          return json({ challenge_ct: window.__b55u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B55TOKEN'))) });
+          return json({ challenge_ct: window.__b55u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B55TOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='))) });
         }
         if (s.includes('/api/inbox?')) return json(window.__b55inboxStatus === 200 ? window.__b55inbox : { error: 'not_found' }, window.__b55inboxStatus);
         if (s.includes('/api/approve')) { if (window.__b55approveHang) return new Promise(() => {}); return json('{"ok":true}'); }
@@ -1875,7 +1893,8 @@ async function runBeta55(browser, url, cors) {
       await openInbox();
       await page.waitForTimeout(2600);
       await check(await count(page, '.busy') === 0, 'B-04: a relay request that never answers must not leave the busy overlay up');
-      await check(/서버 응답이 너무 늦어요/.test(await toastText(page)), `B-04: a timeout must be explained in plain Korean (toast ${JSON.stringify(await toastText(page))})`);
+      // 1.0(I2, §3.9): 시간 초과 뒤 같은 출처 연결 확인이 성공하면(하니스의 정적 서버는 답한다) "인터넷은 되는데 서버가 답하지 않아요"(server_unreachable)로 말한다.
+      await check(/서버 응답이 너무 늦어요|인터넷은 연결돼 있는데 밥장부 서버가 답하지 않아요/.test(await toastText(page)), `B-04: a timeout must be explained in plain Korean (toast ${JSON.stringify(await toastText(page))})`);
     });
     await guard('B-04 approve timeout', async () => {
       await page.evaluate(async () => {
@@ -2082,21 +2101,21 @@ async function runBeta55b(browser, url, cors) {
   const emp = (id, o) => Object.assign({ id, org: '광진구청', orgKind: 'public', dept: '세무과', name: id, note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: T0, updatedAt: T0 }, o);
   const tx = (id, employeeId, type, amount, k, extra) => Object.assign({ id, employeeId, type, amount, beforeBalance: 0, afterBalance: 0, reason: type === 'use' ? '서명 확인' : '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', createdAt: T0 + k * 1000 }, extra || {});
   const seed = async (page, employees, transactions, metaExtra) => {
-    await page.evaluate(({ hash, t, employees, transactions, metaExtra }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t, employees, transactions, metaExtra }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const db = req.result;
         const x = db.transaction(['meta', 'employees', 'transactions'], 'readwrite');
         const ms = x.objectStore('meta');
-        const base = { setupComplete: true, welcomeSeen: true, termsAgreedAt: t, pinHash: hash, shopName: '화면식당', departments: ['세무과'], storeRegisterPending: false };
+        const base = { setupComplete: true, welcomeSeen: true, termsAgreedAt: t, termsAgreedVer: tv, pinHash: hash, shopName: '화면식당', departments: ['세무과'], storeRegisterPending: false };
         Object.entries(Object.assign(base, metaExtra || {})).forEach(([k, v]) => { if (v === undefined) ms.delete(k); else ms.put({ key: k, value: v }); });
         employees.forEach(e => x.objectStore('employees').put(e));
         transactions.forEach(v => x.objectStore('transactions').put(v));
         x.oncomplete = () => resolve(true);
         x.onerror = () => reject(x.error);
       };
-    }), { hash: legacyPin, t: Date.now(), employees, transactions, metaExtra: metaExtra || null });
+    }), { tv: TERMS_VER, hash: legacyPin, t: Date.now(), employees, transactions, metaExtra: metaExtra || null });
     if (transactions.length) await resealChain(page);
   };
   const lockSt = page => page.evaluate(() => window.__prepaidTestHooks.lockState());
@@ -2469,7 +2488,7 @@ async function runBeta55b(browser, url, cors) {
   await guard('terms', async () => {
     const { ctx, page } = await newPage();
     try {
-      await seed(page, [emp('t-1', { name: '약관이' })], [], { termsAgreedAt: undefined });
+      await seed(page, [emp('t-1', { name: '약관이' })], [], { termsAgreedAt: undefined, termsAgreedVer: undefined });
       await page.reload({ waitUntil: 'load' });
       await unlockPin(page);
       await page.waitForSelector('#termsAgreeBtn', { timeout: 15000 });
@@ -2543,7 +2562,7 @@ function makeBackupRelay(cors) {
       if (st.rate429 > 0) { st.rate429 -= 1; return reply(429, { error: 'rate_limited' }); }
       const pub = st.reg.get(String(b.restaurant_id || ''));
       if (!pub) return reply(404, { error: '등록된 공개키 없음' });
-      const tok = 'tok-' + crypto.randomBytes(8).toString('hex'); st.tokens.add(tok); st.challenges += 1;
+      const tok = crypto.randomBytes(32).toString('base64'); st.tokens.add(tok); st.challenges += 1;
       const key = crypto.createPublicKey({ key: Buffer.from(pub, 'base64'), format: 'der', type: 'spki' });
       const ct = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(tok, 'utf8'));
       return reply(200, { challenge_ct: ct.toString('base64') });
@@ -2578,7 +2597,7 @@ function makeBackupRelay(cors) {
       if (p === '/api/ledger-archive/challenge') {
         st.log.push({ t: 'achallenge' });
         if (!arc) return reply(404, { error: 'not_found' });
-        const tok = 'atok-' + crypto.randomBytes(8).toString('hex'); st.atokens.add(tok);
+        const tok = crypto.randomBytes(32).toString('base64'); st.atokens.add(tok);
         const key = crypto.createPublicKey({ key: Buffer.from(pub0, 'base64'), format: 'der', type: 'spki' });
         const ct = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(tok, 'utf8'));
         return reply(200, { challenge_ct: ct.toString('base64'), archived_at: arc.archived_at, keep_until: arc.keep_until, has_head: !!arc.head });
@@ -2779,7 +2798,7 @@ async function runBeta55c(browser, url, cors) {
       tx('c-t4', 'c-e1', 'use', 9000, 4, { signatureData: SIG, note: '점심' }), tx('c-t5', 'c-e2', 'use', 8000, 5, { signatureData: SIG }),
       tx('c-t6', 'c-e1', 'use', 9000, 6, { signatureData: SIG }), tx('c-t7', 'c-e3', 'topup', 10000, 7, { note: '추가 입금' })];
     const now = Date.now();
-    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '지킴식당', departments: ['세무과', '총무과'], orgName: '광진구청',
+    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '지킴식당', departments: ['세무과', '총무과'], orgName: '광진구청',
       storeRegisterPending: false, restaurantId: RID, relayStoreName: '지킴식당', relayRegisteredAt: now, districtSyncedAt: now, myKeyBackedUpAt: now }, employees: emps, transactions: base7 });
     await resealChain(page);
     pubA = (await metaOf(page)).pubKey;
@@ -2954,13 +2973,18 @@ async function runBeta55c(browser, url, cors) {
       await check(st.failSince > 0 && st.lastError === 'internal', `the failure must be recorded (got ${JSON.stringify(st)})`);
       await check((await page.locator('#guardState.warn').count()) === 1, 'the status box must show the failure');
       const cur = await metaOf(page); const old = Date.now() - 10 * DAY;
-      await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState, { lastOkAt: old, failSince: old, lastTryAt: Date.now() }), lastCloudBackupAt: old } });
+      // 1.0(I2, §2.4-2·5): 내 보관 백업이 서버 성공보다 새것이고 아직 7일 안이면 장부는 파일로 지켜지고 있어 홈 배너가 서지 않는다 —
+      //   "서버도 파일도 10일 넘게 못 남긴" 가게로 만든다(내 보관 백업 시각도 10일 전으로).
+      //   또 "그 뒤 새 기록"이 있어야 백업 알림 대상이다(7일 규칙 — 이 블록의 씨앗 거래는 20일 전) → 5일 전 충전 한 건을 더한다.
+      await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState, { lastOkAt: old, failSince: old, lastTryAt: Date.now() }), lastCloudBackupAt: old, lastBackupAt: old - 60000 },
+        transactions: [tx('c-tfd', 'c-e2', 'topup', 1000, 0, { createdAt: Date.now() - 5 * DAY, reason: '추가 선입금' })] });
+      await resealChain(page);
       await reloadUnlock(page);
-      await page.waitForSelector('.guard-banner', { timeout: 8000 });
-      const bt = await page.locator('.guard-banner').innerText();
+      await page.waitForSelector('.guard-banner', { timeout: 8000 }).catch(() => {});
+      const bt = await page.locator('.guard-banner').innerText({ timeout: 2000 }).catch(() => '');
+      relay.st.fail = ''; await putAll(page, { meta: { lastBackupAt: cur.lastBackupAt } });
       await check(/서버 백업이 10일째 안 되고 있어요/.test(bt), `after 10 days without a successful server backup the home banner must say so (got ${JSON.stringify(bt)})`);
       await shot(page, 'home-banner-390');
-      relay.st.fail = '';
     });
 
     // ── ⑦ 구서버(조각 API 404) → v1 한 덩어리(서명 제외·압축)로 폴백, 그 v1에서 되찾기도 된다 ──
@@ -3209,9 +3233,12 @@ async function runBeta55c(browser, url, cors) {
     // ── A3-4 서버 자동 백업이 켜져 있는데 8일 넘게 못 올라갔으면(오프라인이라 실패 기록조차 없어도) ✓가 아니다 ──
     await guard('a3-cloud-stale', async () => {
       const cur = await metaOf(page); const fp = await page.evaluate(() => window.__prepaidTestHooks.ledgerFp()); const old = Date.now() - 25 * DAY;
-      await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState || {}, { lastOkAt: old, fp, failSince: 0, lastTryAt: 0 }), lastCloudBackupAt: old } });
+      // 1.0(I2, §2.4-2): 내 보관 백업이 7일 안이면 장부는 파일로 지켜져 홈 배너가 서지 않는다 — "서버도 파일도 오래된" 가게로 본다(상자 = 배너 계약 그대로).
+      const ownKeep = cur.lastBackupAt;
+      await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState || {}, { lastOkAt: old, fp, failSince: 0, lastTryAt: 0 }), lastCloudBackupAt: old, lastBackupAt: old - 60000 } });
       relay.st.log.length = 0; await reloadUnlock(page); await page.waitForTimeout(600);
       const gs = await page.evaluate(() => window.__prepaidTestHooks.guardStatus());
+      await putAll(page, { meta: { lastBackupAt: ownKeep } });
       await check(relay.st.log.length === 0 && gs.level === 'warn' && /서버 백업이 25일째 안 되고 있어요/.test(gs.head) && gs.banner && gs.banner.head === gs.head,
         `A3-4 a server backup 25 days old with newer transactions must be a warning (box = banner), not ✓ (got ${JSON.stringify({ head: gs.head, banner: gs.banner, log: relay.st.log.length })})`);
     });
@@ -3271,6 +3298,7 @@ async function runBeta55c(browser, url, cors) {
       await B.page.waitForSelector('[data-a="pin-key"]', { timeout: 8000 });
       await typePin(B.page, ['1', '2', '3', '4', '1', '2', '3', '4']);
       await awaitUnlocked(B.page);
+      await agreeTermsIfShown(B.page, 3000);// 1.0: 새 기기 되찾기 뒤 약관 동의 창 한 번(약관 판은 기기 전용)
       const m = await metaOf(B.page); const db = await readDb(B.page);
       await check(m.pubKey === pubA && m.pubKey !== pubB0 && m.privKeyWrapped && m.restaurantId === RID && m.backupPassCheck && m.backupPassCheck.it === 600000 && m.myKeyBackedUpAt > 0,
         'the pass-backup must bring the shop key (same public key), the registration and a backup-password verifier to the new tablet');
@@ -3312,7 +3340,7 @@ async function runBeta55c(browser, url, cors) {
       // beta.60: 백업 암호를 정해 둔 가게라야 복구 화면에 ②가 있다(없으면 ③뿐 — beta60a가 따로 지킨다). 사장님 암호 owner-pass-60을 심는다.
       const vsalt = crypto.randomBytes(16);
       const ownerCheck = { v: 1, it: 600000, salt: vsalt.toString('base64'), hash: crypto.pbkdf2Sync('owner-pass-60', vsalt, 600000, 32, 'sha256').toString('hex') };
-      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '피해식당', departments: ['총무과'], backupPassCheck: ownerCheck },
+      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '피해식당', departments: ['총무과'], backupPassCheck: ownerCheck },
         employees: [emp('v-e1', '정피해', '총무과')], transactions: [tx('v-t1', 'v-e1', 'open', 30000, 1), tx('v-t2', 'v-e1', 'use', 9000, 2, { signatureData: SIG })] });
       await resealChain(p);
       await p.reload({ waitUntil: 'load' });
@@ -3356,6 +3384,7 @@ async function runBeta55c(browser, url, cors) {
       await p.waitForSelector('[data-a="pin-key"]', { timeout: 8000 });
       relay.st.log.length = 0;
       await typePin(p, ['1', '2', '3', '4', '1', '2', '3', '4']); await awaitUnlocked(p);
+      await agreeTermsIfShown(p, 3000);// 1.0: 새 기기 되찾기 뒤 약관 동의 창 한 번 — 동의하면 서버 일이 이어진다
       await p.waitForFunction(() => { const s = window.__prepaidTestHooks.cloudState(); return s && s.failSince > 0; }, null, { timeout: 15000 }).catch(() => {});
       const m = await metaOf(p); const gs = await p.evaluate(() => window.__prepaidTestHooks.guardStatus());
       await check(m.restaurantId === 'rid-fix54' && m.lastCloudBackupAt !== day1 && m.myKeyBackedUpAt !== day1 && gs.level === 'warn' && !gs.head.includes('✓'),
@@ -3372,7 +3401,7 @@ async function runBeta55c(browser, url, cors) {
       const plainFx = fx('beta54-plain.json'), keyFx = fx('beta54-key.json'), lockedFx = fx('beta54-locked.json'), cloudFx = fx('beta54-cloud-v1.json'), fxMeta = fx('beta54-fixtures.meta.json');
       await p.goto(url, { waitUntil: 'load' }); await p.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 }); await p.waitForTimeout(200);
       const now = Date.now();
-      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '미등록식당', departments: ['총무과'], storeRegisterPending: true },
+      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '미등록식당', departments: ['총무과'], storeRegisterPending: true },
         employees: [emp('u-e1', '최미등', '총무과')], transactions: [tx('u-t1', 'u-e1', 'open', 20000, 1), tx('u-t2', 'u-e1', 'use', 9000, 2, { signatureData: SIG })] });
       await resealChain(p);
       await reloadUnlock(p);
@@ -3571,7 +3600,7 @@ async function runBeta62(browser, url, cors) {
     await D.page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
     await D.page.waitForTimeout(200);
     const now = Date.now();
-    await putAll(D.page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '서명식당', departments: ['세무과'], orgName: '광진구청',
+    await putAll(D.page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '서명식당', departments: ['세무과'], orgName: '광진구청',
       storeRegisterPending: false, restaurantId: rid || RID, relayStoreName: '서명식당', relayRegisteredAt: now, districtSyncedAt: now, myKeyBackedUpAt: now, lastCloudBackupAt: now,
       deviceSecret: src.deviceSecret, privKeyWrapped: src.privKeyWrapped, pubKey: src.pubKey, keyCreatedAt: src.keyCreatedAt } });
     await reloadUnlock(D.page);
@@ -3612,7 +3641,7 @@ async function runBeta62(browser, url, cors) {
     txs.push(tx('v-0010', emps[10 % emps.length].id, 'void', 1000 + (10 % 7) * 500, k++, { targetTransactionId: 'u-0010', reason: '잘못 입력' }));
     signedCount = allSigs.length;
     const now = Date.now();
-    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '서명식당', shopTel: SHOPTEL, departments: ['세무과', '총무과'], orgName: '광진구청',
+    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '서명식당', shopTel: SHOPTEL, departments: ['세무과', '총무과'], orgName: '광진구청',
       storeRegisterPending: false, restaurantId: RID, relayStoreName: '서명식당', relayRegisteredAt: now, districtSyncedAt: now, myKeyBackedUpAt: now, lastCloudBackupAt: now }, employees: emps, transactions: txs });
     await resealChain(page);
     keyA = await metaOf(page); pubA = keyA.pubKey;
@@ -3894,7 +3923,7 @@ async function runBeta62(browser, url, cors) {
       const txs = [tx('qo1', 'q-e1', 'open', 900000, 1), tx('qo2', 'q-e2', 'open', 900000, 2)];
       sg.fresh.forEach((s, i) => txs.push(tx('qu' + String(i).padStart(3, '0'), i % 2 ? 'q-e2' : 'q-e1', 'use', 1000, 3 + i, { signatureData: s })));
       const now = Date.now();
-      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, pinHash: legacyPin, shopName: '상한식당', departments: ['세무과'], storeRegisterPending: false, restaurantId: RQ, relayStoreName: '상한식당', relayRegisteredAt: now, districtSyncedAt: now, myKeyBackedUpAt: now, lastCloudBackupAt: now }, employees: es, transactions: txs });
+      await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '상한식당', departments: ['세무과'], storeRegisterPending: false, restaurantId: RQ, relayStoreName: '상한식당', relayRegisteredAt: now, districtSyncedAt: now, myKeyBackedUpAt: now, lastCloudBackupAt: now }, employees: es, transactions: txs });
       await resealChain(p);
       relay.st.reg.set(RQ, (await metaOf(p)).pubKey);
       await reloadUnlock(p);
@@ -4018,7 +4047,7 @@ async function runBeta60a(browser, url, cors) {
     await p.goto(url, { waitUntil: 'load' });
     await p.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
     await p.waitForTimeout(200);
-    const meta = { setupComplete: true, welcomeSeen: true, termsAgreedAt: Date.now(), pinHash: legacyPin, shopName: '잠금식당', departments: ['총무과'] };
+    const meta = { setupComplete: true, welcomeSeen: true, termsAgreedAt: Date.now(), termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '잠금식당', departments: ['총무과'] };
     if (opts.pass) meta.backupPassCheck = mkVerifier(opts.pass);
     await putAll(p, opts.empty ? { meta } : { meta, employees: [emp('a-e1', '김잠금', '총무과'), emp('a-e2', '이복구', '총무과')],
       transactions: [tx('a-t1', 'a-e1', 'open', 50000, 1), tx('a-t2', 'a-e2', 'open', 30000, 2), tx('a-t3', 'a-e1', 'use', 9000, 3, { signatureData: SIG })] });
@@ -4274,6 +4303,10 @@ async function runBeta60a(browser, url, cors) {
     });
     // 가-1: 자료가 있는데 백업 암호를 정한 적 없으면 상자·홈 배너가 같은 문장으로 알리고 [지금 백업하기]로 이어진다.
     await guard('nopass-banner', async () => {
+      // 1.0(I2, §2.4-4·§9.2): 백업이 한 번도 없는 가게는 '⚠ 아직 백업이 한 번도 없어요'가 먼저이고 홈 배너는 첫 기록 7일 뒤부터다(이 씨앗은 5일 전).
+      //   이 단언은 "백업 암호 없음" 문장을 보므로, 암호 없이 남긴 내 보관 백업이 하루 전에 한 번 있었던 가게로 만든다.
+      await putAll(q, { meta: { lastBackupAt: Date.now() - DAY } });
+      await q.reload({ waitUntil: 'load' });
       await unlockPin(q);
       await q.waitForFunction(() => window.__prepaidTestHooks.lockState().locked === false, null, { timeout: 20000 });
       await q.waitForSelector('.guard-banner', { timeout: 8000 });
@@ -4380,21 +4413,21 @@ async function runBeta60b(browser, url, cors) {
   try {
     await page.goto(url, { waitUntil: 'load' });
     const legacyPin = crypto.createHash('sha256').update('1234').digest('hex');
-    await page.evaluate(({ hash, t, emps, rid }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t, emps, rid }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const tx = req.result.transaction(['meta', 'employees'], 'readwrite');
         const ms = tx.objectStore('meta');
         const put = (k, v) => ms.put({ key: k, value: v });
-        put('setupComplete', true); put('welcomeSeen', true); put('termsAgreedAt', t); put('pinHash', hash);
+        put('setupComplete', true); put('welcomeSeen', true); put('termsAgreedAt', t); put('termsAgreedVer', tv); put('pinHash', hash);
         put('shopName', '명단식당'); put('departments', ['가과', '나과', '다과', '라과', '마과']); put('storeRegisterPending', false);
         put('restaurantId', rid); put('relayStoreName', '명단식당'); put('relayRegisteredAt', t); put('districtSyncedAt', t);
         put('autoCloudBackup', false);
         emps.forEach(e => tx.objectStore('employees').put(e));
         tx.oncomplete = () => resolve(true); tx.onerror = () => reject(tx.error);
       };
-    }), { hash: legacyPin, t: Date.now(), emps: seedEmps, rid: RID });
+    }), { tv: TERMS_VER, hash: legacyPin, t: Date.now(), emps: seedEmps, rid: RID });
     await page.reload({ waitUntil: 'load' });
     await unlockPin(page);
     await page.waitForFunction(() => { const H = window.__prepaidTestHooks; return !!H && H.lockState && H.lockState().locked === false; }, null, { timeout: 15000 });
@@ -4532,7 +4565,7 @@ async function runBeta60b(browser, url, cors) {
       window.fetch = async (u, o) => {
         const s = String(u);
         const J = (b, st) => new Response(JSON.stringify(b), { status: st || 200, headers: { 'Content-Type': 'application/json' } });
-        if (s.includes('/api/challenge')) return J({ challenge_ct: u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B60BTOKEN'))) });
+        if (s.includes('/api/challenge')) return J({ challenge_ct: u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B60BTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='))) });
         if (s.includes('/api/inbox?')) return J(window.__b60bInbox);
         if (s.includes('/api/approve')) { window.__b60bApproved.push(JSON.parse(o.body)); return J({ ok: true }); }
         return orig(u, o);
@@ -4688,7 +4721,7 @@ async function runBeta60c(browser, url, cors) {
       tx('c60-t4', 'c60-e1', 'use', 9000, 4, { signatureData: SIG }), tx('c60-t5', 'c60-e2', 'use', 8000, 5, { signatureData: SIG }),
       tx('c60-t6', 'c60-e1', 'use', 9000, 6, { signatureData: SIG }), tx('c60-t7', 'c60-e3', 'topup', 10000, 7)];
     const now0 = Date.now();
-    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, pinHash: legacyPin, shopName: '전화식당', shopTel: TEL, shopAddr: '서울특별시 광진구 구의동 1', departments: ['세무과', '총무과'], orgName: '광진구청',
+    await putAll(page, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '전화식당', shopTel: TEL, shopAddr: '서울특별시 광진구 구의동 1', departments: ['세무과', '총무과'], orgName: '광진구청',
       storeRegisterPending: false, restaurantId: RID, relayStoreName: '전화식당', relayRegisteredAt: now0, districtSyncedAt: now0, myKeyBackedUpAt: now0 }, employees: emps, transactions: base7 });
     await resealChain(page);
     pubA = (await metaOf(page)).pubKey;
@@ -5008,7 +5041,7 @@ async function runBeta60c(browser, url, cors) {
       try {
         await p.goto(url, { waitUntil: 'load' });
         await p.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
-        await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: Date.now(), pinHash: legacyPin, shopName: '기관식당', departments: ['세무과'], orgName: '광진구청' },
+        await putAll(p, { meta: { setupComplete: true, welcomeSeen: true, termsAgreedAt: Date.now(), termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '기관식당', departments: ['세무과'], orgName: '광진구청' },
           employees: [emp('d-e1', '정기관', '세무과')], transactions: [tx('d-t1', 'd-e1', 'open', 20000, 1)] });
         await resealChain(p);
         // 기관 자료: late = 2.5초 뒤 응답, hang = 영영 응답 없음
@@ -5143,7 +5176,7 @@ async function runBeta60d(browser, url, cors) {
     await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
     await page.waitForTimeout(200);
     const now0 = Date.now();
-    await putMeta(page, { setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, pinHash: legacyPin, shopName: '보존식당', shopAddr: '서울특별시 광진구 구의동 1', departments: ['세무과'], orgName: '광진구청',
+    await putMeta(page, { setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '보존식당', shopAddr: '서울특별시 광진구 구의동 1', departments: ['세무과'], orgName: '광진구청',
       storeRegisterPending: false, restaurantId: RID, relayStoreName: '보존식당', relayRegisteredAt: now0, districtSyncedAt: now0, myKeyBackedUpAt: now0, autoCloudBackup: false,
       contactKakaoLink: KEEP, contactEmail: 'old@b60d.example' });
     await page.reload({ waitUntil: 'load' });
@@ -5164,7 +5197,7 @@ async function runBeta60d(browser, url, cors) {
       });
       await check(c.bg === 'rgb(194, 65, 12)' && c.img === 'none' && c.fg === 'rgb(255, 255, 255)', `[손님 셀프 조회] is orange (#c2410c) with white text (got ${JSON.stringify(c)})`);
       await check(c.ratio >= 4.5, `[손님 셀프 조회] text contrast must be at least 4.5:1 (got ${c.ratio.toFixed(2)})`);
-      await check(c.empBg === 'rgb(255, 255, 255)', `[직원 목록 관리] stays white (got ${c.empBg})`);
+      await check(c.empBg === 'rgb(255, 255, 255)', `[손님 목록 관리] stays white (got ${c.empBg})`);
       // 눌렀을 때(:active)·키보드 초점(:focus-visible)도 같은 주황 계열·흰 글씨로 대비 4.5:1 이상 — 규칙을 직접 읽는다(누르는 순간 화면이 바뀌므로).
       const rules = await page.evaluate(() => {
         const out = [];
@@ -5242,8 +5275,8 @@ async function runBeta60e(browser, url, cors) {
       `manifest start_url/display unchanged and no new id/scope key — a different id makes installed tablets a separate app (got ${JSON.stringify({ start_url: m.start_url, display: m.display, id: m.id, scope: m.scope })})`);
     const icons = JSON.stringify(m.icons);
     await check(icons === JSON.stringify([
-      { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-      { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]), `manifest icons unchanged (got ${icons})`);
+      { src: 'icons/bowl-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+      { src: 'icons/bowl-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]), `manifest icons = 밥그릇 아이콘 두 개(2026-12 사용자 요청으로 바꿈 — 주소를 바꿔야 설치된 기기가 새 아이콘을 받는다) (got ${icons})`);
     await check(typeof m.description === 'string' && m.description.includes('밥장부(선입금대장)'), `manifest description carries the 선입금대장 explanation (got ${JSON.stringify(m.description)})`);
     const twa = JSON.parse(await fsp.readFile(path.join(root, 'twa', 'twa-manifest.json'), 'utf8'));
     await check(twa.name === '밥장부' && twa.launcherName === '밥장부' && twa.packageId === 'kr.nulmaru.prepaid', `twa draft name/launcherName = 밥장부, packageId unchanged (got ${JSON.stringify({ n: twa.name, l: twa.launcherName, p: twa.packageId })})`);
@@ -5282,19 +5315,27 @@ async function runBeta60e(browser, url, cors) {
   try {
     await page.goto(url, { waitUntil: 'load' });
     await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
-    await check((await page.title()) === '밥장부', `the browser tab title is 밥장부 from the first screen (got ${JSON.stringify(await page.title())})`);
+    await check((await page.title()) === BRAND_TITLE, `the browser tab title is ${BRAND_TITLE} from the first screen (got ${JSON.stringify(await page.title())})`);
+    // BL: 환영 화면 제목에도 꼬리표 노드 하나(이름보다 작게, 13px 이상)
+    await guard('welcome-brand-tag', async () => {
+      const w = await page.evaluate(() => { const h = document.querySelector('.setup-head h1'); const t = h && h.querySelectorAll('.brand-tag'); return h ? { txt: h.innerText.trim(), n: t.length, tfs: t[0] ? parseFloat(getComputedStyle(t[0]).fontSize) : 0, hfs: parseFloat(getComputedStyle(h).fontSize), tag: t[0] ? t[0].textContent : '' } : null; });
+      await check(!!w && w.txt === BRAND_H1 + '에 오신 것을 환영합니다' && w.n === (BRAND_TAG ? 1 : 0) && (!BRAND_TAG || (w.tag === BRAND_TAG && w.tfs >= 13 && w.tfs < w.hfs)), `welcome title = ${BRAND_H1}에 오신 것을 환영합니다 with one small tag node (got ${JSON.stringify(w)})`);
+    });
     await page.waitForTimeout(200);
     const now0 = Date.now();
     // 가게 이름이 비어 있으면 앱 이름이 대신 나오는 자리(손님 화면 머리)를 보려고 shopName을 비워 둔다.
-    await putMeta({ setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, pinHash: legacyPin, shopName: '', departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, autoCloudBackup: false });
+    await putMeta({ setupComplete: true, welcomeSeen: true, termsAgreedAt: now0, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '', departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, autoCloudBackup: false });
     await page.reload({ waitUntil: 'load' });
     await unlockPin(page);
     await page.waitForSelector('[data-a="hand-to-customer"]', { timeout: 10000 });
 
     await guard('home-header', async () => {
       const h1 = (await page.locator('.top .title h1').innerText()).trim();
-      await check(h1 === '밥장부', `the home header title is 밥장부 (got ${JSON.stringify(h1)})`);
-      await check((await page.title()) === '밥장부', 'the tab title stays 밥장부 after unlocking');
+      await check(h1 === BRAND_H1, `the home header title is ${BRAND_H1} (got ${JSON.stringify(h1)})`);
+      await check((await page.title()) === BRAND_TITLE, `the tab title stays ${BRAND_TITLE} after unlocking`);
+      // BL: 꼬리표는 머리글 안 노드 하나, 이름보다 작고 13px 이상, 그라데이션 글자(투명)를 물려받지 않는다
+      const g = await page.evaluate(() => { const h = document.querySelector('.top .title h1'); const t = h.querySelectorAll('.brand-tag'); const cs = t[0] && getComputedStyle(t[0]); return { n: t.length, tag: t[0] ? t[0].textContent : '', tfs: cs ? parseFloat(cs.fontSize) : 0, hfs: parseFloat(getComputedStyle(h).fontSize), fill: cs ? cs.webkitTextFillColor : '' }; });
+      await check(g.n === (BRAND_TAG ? 1 : 0) && (!BRAND_TAG || (g.tag === BRAND_TAG && g.tfs >= 13 && g.tfs < g.hfs && !/rgba\(0, 0, 0, 0\)|transparent/.test(g.fill))), `home header brand tag: one node, 13px ≤ size < name, visible color (got ${JSON.stringify(g)})`);
       const t = await visible();
       await check(!/선입금대장/.test(t), `the home screen does not call the app 선입금대장 (got ${JSON.stringify(t.slice(0, 200))})`);
     });
@@ -5303,8 +5344,10 @@ async function runBeta60e(browser, url, cors) {
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
       await page.waitForSelector('.fold-head[data-card="info"]', { timeout: 8000 });
       const h1 = (await page.locator('.top .title h1').innerText()).trim();
-      await check(h1 === '밥장부', `the settings header title is 밥장부 (got ${JSON.stringify(h1)})`);
+      await check(h1 === BRAND_H1, `the settings header title is ${BRAND_H1} (got ${JSON.stringify(h1)})`);
       await openSettingsCard(page, 'info');
+      const nameLine = (await page.locator('.info-name').innerText().catch(() => '')).trim();
+      await check(nameLine === '앱 이름: ' + BRAND_H1, `앱 정보 name line = 앱 이름: ${BRAND_H1} (got ${JSON.stringify(nameLine)})`);
       const t = await visible();
       const all = t.match(/.{0,4}선입금대장.{0,1}/g) || [];
       await check(all.length === 1 && all[0].includes('밥장부(선입금대장)'), `settings shows 선입금대장 only once, as the explanation 밥장부(선입금대장) in 앱 정보 (got ${JSON.stringify(all)})`);
@@ -5313,7 +5356,7 @@ async function runBeta60e(browser, url, cors) {
     await guard('history-csv-name', async () => {
       await page.locator('[data-a="screen"][data-screen="history"]').click();
       await page.waitForSelector('[data-a="export-csv"]', { timeout: 8000 });
-      await check((await page.locator('.top .title h1').innerText()).trim() === '밥장부', 'the history header title is 밥장부');
+      await check((await page.locator('.top .title h1').innerText()).trim() === BRAND_H1, `the history header title is ${BRAND_H1}`);
       const d0 = downloads.length;
       await page.locator('[data-a="export-csv"]').click();
       for (let i = 0; i < 40 && downloads.length === d0; i++) await page.waitForTimeout(100);
@@ -5333,7 +5376,23 @@ async function runBeta60e(browser, url, cors) {
       await page.locator('[data-a="hand-to-customer"]').click();
       await page.waitForSelector('.cust-screen .cust-shop', { timeout: 8000 });
       const shop = (await page.locator('.cust-screen .cust-shop').innerText()).trim();
-      await check(shop === '밥장부', `with no shop name the customer screen head shows 밥장부 (got ${JSON.stringify(shop)})`);
+      await check(shop === BRAND_H1, `with no shop name the customer screen head shows ${BRAND_H1} (got ${JSON.stringify(shop)})`);
+    });
+    // BL: 정식판처럼 꼬리표 값을 비우면(하니스 훅 window.__brandStage='') 꼬리표 노드가 DOM에서 통째로 사라지고 빈 괄호·빈 칸이 남지 않는다
+    await guard('brand-stage-empty', async () => {
+      await page.evaluate(() => { window.__brandStage = ''; });
+      await page.locator('[data-a="lock-to-pin"]').click(); await page.waitForSelector('[data-a="pin-key"]');
+      await page.locator('[data-a="pin-to-cust"]').click(); await page.waitForSelector('.cust-screen .cust-shop', { timeout: 8000 });
+      const c = await page.evaluate(() => ({ html: document.querySelector('.cust-screen .cust-shop').innerHTML, n: document.querySelectorAll('.brand-tag').length, title: document.title }));
+      await check(c.html === '밥장부' && c.n === 0 && c.title === '밥장부', `with BRAND_STAGE empty: customer head is exactly 밥장부, no .brand-tag node, tab title 밥장부 (got ${JSON.stringify(c)})`);
+      await unlockPin(page); await page.waitForSelector('.top .title h1', { timeout: 10000 });
+      const h = await page.evaluate(() => ({ html: document.querySelector('.top .title h1').innerHTML, n: document.querySelectorAll('.brand-tag').length, title: document.title }));
+      await check(h.html === '밥장부' && h.n === 0 && h.title === '밥장부', `with BRAND_STAGE empty: home header h1 is exactly 밥장부 and no .brand-tag node (got ${JSON.stringify(h)})`);
+      await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head[data-card="info"]', { timeout: 8000 });
+      await openSettingsCard(page, 'info');
+      const i = await page.evaluate(() => ({ html: (document.querySelector('.info-name') || {}).innerHTML, n: document.querySelectorAll('.brand-tag').length }));
+      await check(i.html === '앱 이름: 밥장부' && i.n === 0, `with BRAND_STAGE empty: 앱 정보 name line has no tag (got ${JSON.stringify(i)})`);
+      await page.evaluate(() => { delete window.__brandStage; });
     });
     await check(problems.length === 0 && dialogs.length === 0, `no page error or native dialog (${JSON.stringify([...problems, ...dialogs].slice(0, 3))})`);
   } finally { await ctx.close().catch(() => {}); }
@@ -5345,7 +5404,7 @@ async function runBeta60e(browser, url, cors) {
 // ═════════════════════════════════════════════════════════════════════════════════════
 // beta.61 M — [이력] > [월별] 탭(읽기 전용). 계약서 .claude/reviews/beta61-contract.md 1절.
 //   달 넘기기(첫 거래 달 ~ 이번 달), 이 달 요약(쓴 금액·들어온 선금, 취소 제외, 발생일 기준, 조정은 따로 한 줄),
-//   소속·부서별 표(홈 그룹 순서), 지금 남은 선금(= 설정 > 직원 목록 관리의 잔액 합계), 오래 안 온 손님(60일).
+//   소속·부서별 표(홈 그룹 순서), 지금 남은 선금(= 설정 > 손님 목록 관리의 잔액 합계), 오래 안 온 손님(60일).
 //   시간에 기대는 값은 전부 검사 안의 "지금"으로 만든다(고정 날짜 금지 — beta.60 fixture 교훈).
 //   E2E_ONLY=beta61a 로 이 블록만, E2E_SOFT=1 로 단언별 실패 목록.
 // ═════════════════════════════════════════════════════════════════════════════════════
@@ -5434,20 +5493,20 @@ async function runBeta61a(browser, url, cors) {
   page.on('pageerror', e => problems.push(String(e && e.message || e)));
   page.on('dialog', async d => { dialogs.push(d.type() + ': ' + d.message()); await d.dismiss().catch(() => {}); });
   const seed = async (emps, txs) => {
-    await page.evaluate(({ hash, t, emps, txs }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t, emps, txs }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const x = req.result.transaction(['meta', 'employees', 'transactions'], 'readwrite');
         const ms = x.objectStore('meta');
-        Object.entries({ setupComplete: true, welcomeSeen: true, termsAgreedAt: t, pinHash: hash, shopName: '월별식당', departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, autoCloudBackup: false, lastBackupAt: t })
+        Object.entries({ setupComplete: true, welcomeSeen: true, termsAgreedAt: t, termsAgreedVer: tv, pinHash: hash, shopName: '월별식당', departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, autoCloudBackup: false, lastBackupAt: t })
           .forEach(([k, v]) => ms.put({ key: k, value: v }));
         x.objectStore('employees').clear(); x.objectStore('transactions').clear();
         emps.forEach(e => x.objectStore('employees').put(e));
         txs.forEach(v => x.objectStore('transactions').put(v));
         x.oncomplete = () => resolve(true); x.onerror = () => reject(x.error);
       };
-    }), { hash: legacyPin, t: NOW, emps, txs });
+    }), { tv: TERMS_VER, hash: legacyPin, t: NOW, emps, txs });
     if (txs.length) await resealChain(page);
   };
   const ledgerSnap = () => page.evaluate(() => new Promise(res => {
@@ -5524,7 +5583,7 @@ async function runBeta61a(browser, url, cors) {
       await check(r && JSON.stringify(r.rows) === JSON.stringify([['광진구청 세무과', 83500], ['광진구청 재무과', 38000], ['개인', 15000], ['튼튼상사', 42000]]),
         `remaining by group follows the home groups (0원 groups left out) (got ${JSON.stringify(r && r.rows)})`);
       await check(r && r.rows.reduce((s, x) => s + x[1], 0) === r.total, 'group lines add up to the total');
-      // 설정 > 직원 목록 관리의 "잔액 합계"와 같은 값
+      // 설정 > 손님 목록 관리의 "잔액 합계"와 같은 값
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
       await openSettingsCard(page, 'employees');
       const setTxt = (await page.locator('.mgr-summary .v').innerText()).trim();
@@ -5704,21 +5763,21 @@ async function runBeta61b(browser, url, cors) {
   try {
     await page.goto(url, { waitUntil: 'load' });
     const legacyPin = crypto.createHash('sha256').update('1234').digest('hex');
-    await page.evaluate(({ hash, t, emps, rid }) => new Promise((resolve, reject) => {
+    await page.evaluate(({ tv, hash, t, emps, rid }) => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const tx = req.result.transaction(['meta', 'employees'], 'readwrite');
         const ms = tx.objectStore('meta');
         const put = (k, v) => ms.put({ key: k, value: v });
-        put('setupComplete', true); put('welcomeSeen', true); put('termsAgreedAt', t); put('pinHash', hash);
+        put('setupComplete', true); put('welcomeSeen', true); put('termsAgreedAt', t); put('termsAgreedVer', tv); put('pinHash', hash);
         put('shopName', '이동식당'); put('departments', ['재무과', '총무과']); put('storeRegisterPending', false);
         put('restaurantId', rid); put('relayStoreName', '이동식당'); put('relayRegisteredAt', t); put('districtSyncedAt', t);
         put('autoCloudBackup', false); put('orgName', '광진구청');
         emps.forEach(e => tx.objectStore('employees').put(e));
         tx.oncomplete = () => resolve(true); tx.onerror = () => reject(tx.error);
       };
-    }), { hash: legacyPin, t: Date.now(), emps: seedEmps, rid: RID });
+    }), { tv: TERMS_VER, hash: legacyPin, t: Date.now(), emps: seedEmps, rid: RID });
     await page.reload({ waitUntil: 'load' });
     await unlockPin(page);
     await page.waitForFunction(() => { const H = window.__prepaidTestHooks; return !!H && H.lockState && H.lockState().locked === false; }, null, { timeout: 15000 });
@@ -5806,7 +5865,7 @@ async function runBeta61b(browser, url, cors) {
       window.fetch = async (u, o) => {
         const s = String(u);
         const J = (b, st) => new Response(JSON.stringify(b), { status: st || 200, headers: { 'Content-Type': 'application/json' } });
-        if (s.includes('/api/challenge')) return J({ challenge_ct: u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B61BTOKEN'))) });
+        if (s.includes('/api/challenge')) return J({ challenge_ct: u2b(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('B61BTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='))) });
         if (s.includes('/api/inbox?')) return J(window.__b61Inbox);
         if (s.includes('/api/approve')) return J({ ok: true });
         return orig(u, o);
@@ -6105,6 +6164,671 @@ async function runBeta61b(browser, url, cors) {
   return { passed, fails };
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════
+// 1.0 I1 엔진 — 서버 기능 상태 모델·서버 호출의 문·종료 표지(410 service_ended)·약관 판·새 meta 키 4개
+//   (계약서 .claude/reviews/release-2026-12/v1.0-contract.md §2.1·§2.3(가)·§4.3·§5.1). E2E_ONLY=v1i1 로 이 블록만, E2E_SOFT=1 로 단언별 실패 목록.
+//   화면 문구는 보지 않는다(I2~I4). 보는 것: 서버 요청(경로·순서)과 저장 값, 그리고 하니스 훅 serverState()·relayEnded() 등.
+//   E 같음: 등록 가게 + 지금 약관 판이면 기준 앱(라이브 태그, 기본 live-beta65 — E2E_BASELINE_REF)과 단계별 /api 요청·저장 meta가 같다.
+//   G 410 service_ended 한 번 → 종료 표지, 그 뒤 배경·버튼·재시작에도 서버 호출 0, 장부 작업(사용 등록·백업 파일)은 그대로.
+//   B 410이라도 본문이 다르면 종료로 보지 않는다.  C 앱 판 상수 종료(시험용 __serverEnd) → 처음부터 서버 호출 0, 예고 기간 계산.
+//   T 약관 판이 다르면 배경 호출 0 · 잠금을 풀면 동의 창 · 동의하면 두 값 저장 + 호출 재개.
+//   R 잘못 나간 410의 재확인(7일) — 200 배열이면 표지를 지우고, 7일 안이면 묻지 않고, 다시 410이면 확인 시각만 갱신.
+//   K 새 meta 키 4개: 백업 파일·백업 본문에 없음 · 되찾기 때 이 기기 값 유지 · 모양 검사 · 전체 초기화(종료 표지만 넘겨받음, 서버 없이 통과).
+// ═════════════════════════════════════════════════════════════════════════════════════
+async function runV1I1(browser, url, cors) {
+  const soft = !!process.env.E2E_SOFT;
+  const fails = [];
+  let passed = 0;
+  const check = async (cond, msg) => {
+    if (cond) { passed += 1; return true; }
+    fails.push(msg); console.log('  ✗ [v1i1] ' + msg);
+    if (!soft) throw new Error('[v1i1] ' + msg);
+    return false;
+  };
+  const guard = async (label, fn) => {
+    if (process.env.E2E_VERBOSE) console.log('  · ' + label);
+    try { await fn(); } catch (err) {
+      const m = String(err && err.message || err).split('\n')[0].slice(0, 240);
+      if (!soft) throw err;
+      if (!m.startsWith('[v1i1]')) { fails.push(`${label}: ${m}`); console.log(`  ✗ [v1i1] ${label}: ${m}`); }
+    }
+  };
+  const DAY = 86400000, RID = 'rid-v1i1', EMP = 'v1-e1';
+  const legacyPin = crypto.createHash('sha256').update('1234').digest('hex');
+  const H = (page, fn, arg) => page.evaluate(([f, a]) => { const h = window.__prepaidTestHooks; return h && typeof h[f] === 'function' ? h[f](a) : '__nohook__'; }, [fn, arg]).catch(() => '__err__');
+  const metaOf = async page => (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
+  const awaitUnlocked = page => page.waitForFunction(() => { const h = window.__prepaidTestHooks; return !!h && h.lockState && h.lockState().locked === false; }, null, { timeout: 20000 });
+  const unlock = async page => { await unlockPin(page); await awaitUnlocked(page); };
+  const ok200 = b => [200, b];
+  const mockNormal = p => p.startsWith('/api/inbox-count') ? ok200({ count: 1 }) : p.startsWith('/api/registered') ? ok200([RID]) : p.startsWith('/api/challenge') ? [404, { error: 'not_found' }] : [500, { error: 'harness: no mock' }];
+  const gone410 = () => [410, { error: 'service_ended', ended_at: '2026-12-20' }];
+  const newDev = async (u, mode, init) => {
+    const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+    // 새 명단 확인 간격 손잡이: 옛 앱(beta.65·I1)은 __inboxAttnMinMs, 1.0(I2)은 __inboxIntentMinMs·__inboxPassiveDueOverride를 읽는다 —
+    //   E는 "간격 규칙을 끈 채" 두 앱의 요청이 같은지 본다(하루 규칙의 효과는 E2·inbox-check.e2e.mjs가 따로 본다).
+    await ctx.addInitScript(s => { window.__inboxAttnMinMs = 0; window.__inboxIntentMinMs = 0; window.__inboxPassiveDueOverride = true; if (s) Object.assign(window, s); }, init || null);
+    const D = { ctx, api: [], dialogs: [], problems: [], downloads: [], mode };
+    // 모든 /api/** 를 목으로 막는다(라이브 서버에 닿지 않게) — 들어온 요청은 순서대로 적는다.
+    await ctx.route('**/api/**', async route => {
+      const r = route.request(); const pu = new URL(r.url());
+      if (r.method() !== 'OPTIONS') { let bk = ''; try { const b = r.postData(); if (b) bk = Object.keys(JSON.parse(b)).sort().join(','); } catch (e) { bk = '?'; } D.api.push({ m: r.method(), p: pu.pathname, q: pu.search, bk }); }
+      const [status, body] = D.mode(pu.pathname, r);
+      return route.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
+    });
+    const page = await ctx.newPage(); D.page = page;
+    page.on('dialog', async d => { D.dialogs.push({ type: d.type(), message: d.message() }); await d.accept().catch(() => {}); });
+    page.on('download', d => D.downloads.push(d));
+    page.on('pageerror', e => D.problems.push(String(e && e.message || e)));
+    return D;
+  };
+  const putAll = (page, o) => page.evaluate(o2 => new Promise((resolve, reject) => {
+    const req = indexedDB.open('prepaid-ledger-db');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const t = req.result.transaction(['meta', 'employees', 'transactions'], 'readwrite');
+      Object.entries(o2.meta || {}).forEach(([k, v]) => { if (v === null && (o2.del || []).includes(k)) t.objectStore('meta').delete(k); else t.objectStore('meta').put({ key: k, value: v }); });
+      (o2.employees || []).forEach(e => t.objectStore('employees').put(e));
+      (o2.transactions || []).forEach(x => t.objectStore('transactions').put(x));
+      t.oncomplete = () => resolve(true); t.onerror = () => reject(t.error);
+    };
+  }), o);
+  // 등록 가게(지금 약관 판) 한 곳을 심는다 — 직원 1명(잔액 30,000원), 통보 대기 1건. extra로 meta를 바꾼다(null + del이면 지움).
+  const seedReg = async (D, u, extra = {}, del = []) => {
+    const page = D.page;
+    await page.goto(u, { waitUntil: 'load' });
+    await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const now = Date.now(), T0 = now - 5 * DAY;
+    const meta = Object.assign({ setupComplete: true, welcomeSeen: true, termsAgreedAt: now - DAY, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '문식당', shopAddr: '서울특별시 광진구 구의동 1',
+      departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, restaurantId: RID, relayStoreName: '문식당', relayRegisteredAt: now - 20 * DAY, districtSyncedAt: now - 20 * DAY,
+      myKeyBackedUpAt: now - DAY, lastBackupAt: now - DAY, pendingNotify: [{ sid: 'v1-sum-1', at: now - DAY }] }, extra);
+    del.forEach(k => { meta[k] = null; });
+    await putAll(page, { meta, del, employees: [{ id: EMP, org: '광진구청', orgKind: 'public', dept: '세무과', name: '문지기', note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: T0, updatedAt: T0 }],
+      transactions: [{ id: 'v1-t1', employeeId: EMP, type: 'open', amount: 30000, beforeBalance: 0, afterBalance: 30000, reason: '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', createdAt: T0, updatedAt: T0 }] });
+    await resealChain(page);
+  };
+  const nApi = D => D.api.length;
+  const kinds = list => list.map(x => `${x.m} ${x.p}`);
+  const draw = async (page, sel) => {
+    const b = await page.locator(sel).boundingBox();
+    await page.mouse.move(b.x + 30, b.y + b.height * 0.6); await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.45, b.y + b.height * 0.3, { steps: 6 });
+    await page.mouse.move(b.x + b.width * 0.8, b.y + b.height * 0.7, { steps: 6 }); await page.mouse.up();
+  };
+  const goSettings = async page => { await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head', { timeout: 8000 }); await page.waitForTimeout(150); };
+  const goHome = async page => { await page.locator('[data-a="screen"][data-screen="home"]').click(); await page.waitForTimeout(250); };
+  const answerSaved = async page => {
+    await page.waitForSelector('.choice-modal', { timeout: 15000 }).catch(() => {});
+    if (await page.locator('.choice-modal [data-a="choice-pick"][data-val="yes"]').count()) await page.locator('.choice-modal [data-a="choice-pick"][data-val="yes"]').click();
+    else if (await page.locator('.choice-modal .btn-primary').count()) await page.locator('.choice-modal .btn-primary').first().click();
+    await page.waitForTimeout(250);
+  };
+  // 사용 등록(사장님 화면): 3,000원 + 서명 → 증표. 저장을 누른 뒤 증표가 뜨기까지 걸린 ms를 돌려준다.
+  const useOnce = async page => {
+    await goHome(page); await expandHomeGroups(page);
+    await page.locator(`[data-a="use"][data-id="${EMP}"]`).click();
+    await page.waitForSelector('#useAmount', { timeout: 8000 });
+    await page.locator('#useAmount').fill('3000');
+    await draw(page, '#signCanvas');
+    const t0 = Date.now();
+    await page.locator('[data-a="save-use"]').click();
+    await page.waitForSelector('.receipt-modal', { timeout: 10000 });
+    const ms = Date.now() - t0;
+    if (await page.locator('.receipt-modal [data-a="receipt-close"]').count()) await page.locator('.receipt-modal [data-a="receipt-close"]').click();
+    await page.waitForTimeout(250);
+    return ms;
+  };
+  const balanceOf = db => db.transactions.filter(t => t.employeeId === EMP).reduce((s, t) => s + (t.type === 'use' ? -Number(t.amount) : Number(t.amount)), 0);
+
+  // ── E: 등록 가게 + 지금 약관 판이면 기준 앱(beta.65)과 서버 요청·저장 meta가 같다 ──
+  await guard('E same-as-baseline', async () => {
+    const ref = process.env.E2E_BASELINE_REF || 'live-beta65';
+    const basePath = path.join(require('os').tmpdir(), `bapjangbu-v1i1-${ref.replace(/[^\w.-]/g, '_')}.html`);
+    fs.writeFileSync(basePath, require('child_process').execFileSync('git', ['-C', root, 'show', `${ref}:index.html`], { maxBuffer: 64 << 20 }));
+    const baseSrv = await startServer(basePath);
+    const VOLATILE = ['pubKey', 'privKeyWrapped', 'deviceSecret', 'keyCreatedAt', 'pinHash', 'chainTip'];
+    const normV = v => (typeof v === 'number' && v > 1e12) ? 'T' : Array.isArray(v) ? v.map(normV) : (v && typeof v === 'object') ? Object.fromEntries(Object.keys(v).sort().map(k => [k, normV(v[k])])) : (typeof v === 'string' && /^[0-9a-f]{40,}$/.test(v)) ? 'H' : v;
+    const runPhases = async u => {
+      const D = await newDev(u, mockNormal); const P = {};
+      const step = async (name, fn) => { const i0 = nApi(D); await fn(); P[name] = kinds(D.api.slice(i0)).sort(); };
+      try {
+        await seedReg(D, u);
+        await step('boot', async () => { await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(3000); });
+        await step('unlock', async () => { await unlock(D.page); await D.page.waitForTimeout(2500); });
+        await step('settings', async () => { await goSettings(D.page); await D.page.waitForTimeout(2000); });
+        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
+        await step('relock', async () => { await goHome(D.page); await D.page.locator('[data-a="hand-to-customer"]').first().click(); await D.page.waitForSelector('.cust-screen', { timeout: 8000 }); await D.page.waitForTimeout(600); await unlock(D.page); await D.page.waitForTimeout(2500); });
+        const m = await metaOf(D.page);
+        if (m.inboxCountCache && typeof m.inboxCountCache === 'object') m.inboxCountCache = m.inboxCountCache.n;   // 1.0(I2, §12-5 e): {n, at} — 건수만 비교
+        const meta = Object.fromEntries(Object.keys(m).sort().map(k => [k, VOLATILE.includes(k) ? '(기기마다 다름)' : normV(m[k])]));
+        return { P, meta, seq: kinds(D.api), problems: D.problems, dialogs: D.dialogs.length };
+      } finally { await D.ctx.close().catch(() => {}); }
+    };
+    try {
+      const base = await runPhases(baseSrv.url), cur = await runPhases(url);
+      const diffP = Object.keys(base.P).filter(k => JSON.stringify(base.P[k]) !== JSON.stringify(cur.P[k]));
+      await check(diffP.length === 0, `E: every phase sends the same /api requests as ${ref} (differs: ${diffP.map(k => `${k} ${JSON.stringify(base.P[k])} → ${JSON.stringify(cur.P[k])}`).join(' ; ')})`);
+      // 1.0(I2): 새 명단 확인 답을 받은 뒤에 /api/registered를 묻는다(답에 registered가 실려 오면 묻지 않으려고) — 그래서 GET 둘의 앞뒤만 바뀐다.
+      //   쓰기(POST)는 순서까지, 전체는 같은 묶음(경로별 횟수)인지로 본다.
+      const posts = q => q.filter(x => x.startsWith('POST'));
+      const bag = q => JSON.stringify([...q].sort());
+      await check(JSON.stringify(posts(base.seq)) === JSON.stringify(posts(cur.seq)) && bag(base.seq) === bag(cur.seq), `E: the whole /api sequence carries the same requests as ${ref} (POST order and per-path counts — ${JSON.stringify(base.seq)} → ${JSON.stringify(cur.seq)})`);
+      const mk = [...new Set([...Object.keys(base.meta), ...Object.keys(cur.meta)])].filter(k => JSON.stringify(base.meta[k]) !== JSON.stringify(cur.meta[k]));
+      await check(mk.length === 0, `E: the stored meta is the same as ${ref} (differs: ${mk.map(k => `${k} ${JSON.stringify(base.meta[k])} → ${JSON.stringify(cur.meta[k])}`).join(' ; ')})`);
+      await check(cur.seq.includes('GET /api/inbox-count') && cur.seq.includes('GET /api/registered') && cur.seq.includes('POST /api/challenge'),
+        `E: the comparison is not vacuous — background and button calls actually went out (${JSON.stringify(cur.seq)})`);
+      await check(cur.problems.length === 0 && cur.dialogs === base.dialogs, `E: no page errors and the same number of native dialogs (${JSON.stringify(cur.problems.slice(0, 2))}, ${base.dialogs}→${cur.dialogs})`);
+    } finally { baseSrv.server.close(); }
+  });
+
+  // ── E2(I2): 등록 가게 + 지금 약관 판이면 I1 끝의 앱과 비교해 **새 명단 자동 확인 횟수만** 준다(§12-5 하루 한 번) ──
+  //   두 앱 모두 간격 손잡이 없이(실제 규칙) 같은 조작을 한다. 마지막 단계는 I1의 15초 간격이 지나도록 기다린 뒤 다시 잠갔다 푼다 —
+  //   I1은 거기서 또 묻고, I2는 하루 한 번이라 묻지 않는다(비교가 공허하지 않게). 그 밖의 요청(경로·쿼리·본문 키)과 저장 meta는 같아야 한다.
+  await guard('E2 only-auto-inbox-checks-drop', async () => {
+    const i1Html = process.env.E2E_I1_HTML || path.join(root, '.claude/snapshots/2026-12-12-I1-H-Cidx-done/files/index.html');
+    if (!fs.existsSync(i1Html)) { console.log(`   (E2 건너뜀 — I1 사본 없음: ${i1Html})`); return; }
+    const i1Srv = await startServer(i1Html);
+    const VOLATILE = ['pubKey', 'privKeyWrapped', 'deviceSecret', 'keyCreatedAt', 'pinHash', 'chainTip'];
+    const normV = v => (typeof v === 'number' && v > 1e12) ? 'T' : Array.isArray(v) ? v.map(normV) : (v && typeof v === 'object') ? Object.fromEntries(Object.keys(v).sort().map(k => [k, normV(v[k])])) : (typeof v === 'string' && /^[0-9a-f]{40,}$/.test(v)) ? 'H' : v;
+    const AUTO = ['GET /api/inbox-count', 'GET /api/registered'];
+    const REAL = { __inboxAttnMinMs: 15000, __inboxIntentMinMs: 60000, __inboxPassiveDueOverride: false };   // 앱의 실제 값 그대로(undefined는 초기화 스크립트 인자에서 빠져 손잡이가 남는다)
+    const runPhases = async u => {
+      const D = await newDev(u, mockNormal, REAL); const P = {};
+      const step = async (name, fn) => { const i0 = nApi(D); await fn(); P[name] = D.api.slice(i0).map(x => `${x.m} ${x.p}${x.q}${x.bk ? ' {' + x.bk + '}' : ''}`).sort(); };
+      try {
+        await seedReg(D, u);
+        await step('boot', async () => { await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(3000); });
+        await step('unlock', async () => { await unlock(D.page); await D.page.waitForTimeout(2500); });
+        await step('settings', async () => { await goSettings(D.page); await D.page.waitForTimeout(2000); });
+        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
+        await step('relock-later', async () => { await D.page.waitForTimeout(16000); await goHome(D.page); await D.page.locator('[data-a="hand-to-customer"]').first().click(); await D.page.waitForSelector('.cust-screen', { timeout: 8000 }); await D.page.waitForTimeout(600); await unlock(D.page); await D.page.waitForTimeout(2500); });
+        const m = await metaOf(D.page);
+        if (m.inboxCountCache && typeof m.inboxCountCache === 'object') m.inboxCountCache = m.inboxCountCache.n;   // I2는 {n,at}, I1은 숫자 — 건수만 비교
+        const meta = Object.fromEntries(Object.keys(m).sort().map(k => [k, VOLATILE.includes(k) ? '(기기마다 다름)' : normV(m[k])]));
+        return { P, meta, problems: D.problems, dialogs: D.dialogs.length };
+      } finally { await D.ctx.close().catch(() => {}); }
+    };
+    try {
+      const base = await runPhases(i1Srv.url), cur = await runPhases(url);
+      const strip = a => a.filter(x => !AUTO.some(k => x.startsWith(k)));
+      const cnt = (a, k) => a.filter(x => x.startsWith(k)).length;
+      const diffP = Object.keys(base.P).filter(k => JSON.stringify(strip(base.P[k])) !== JSON.stringify(strip(cur.P[k])));
+      await check(diffP.length === 0, `E2: apart from the automatic new-list checks, every phase sends exactly the same /api requests (path·query·body keys) as I1 (differs: ${diffP.map(k => `${k} ${JSON.stringify(strip(base.P[k]))} → ${JSON.stringify(strip(cur.P[k]))}`).join(' ; ')})`);
+      const more = Object.keys(base.P).filter(k => AUTO.some(a => cnt(cur.P[k], a) > cnt(base.P[k], a)));
+      await check(more.length === 0, `E2: no phase asks inbox-count/registered more often than I1 (more in: ${more.join(',')} — ${JSON.stringify(cur.P)})`);
+      const tot = (R, k) => Object.values(R.P).reduce((n, a) => n + cnt(a, k), 0);
+      const per = R => Object.fromEntries(Object.entries(R.P).map(([k, a]) => [k, cnt(a, AUTO[0])]));
+      await check(tot(cur, AUTO[0]) >= 1 && tot(cur, AUTO[0]) < tot(base, AUTO[0]), `E2: the automatic inbox-count checks drop (I1 ${tot(base, AUTO[0])} ${JSON.stringify(per(base))} → I2 ${tot(cur, AUTO[0])} ${JSON.stringify(per(cur))}; the first check of the day still goes out)`);
+      const mk = [...new Set([...Object.keys(base.meta), ...Object.keys(cur.meta)])].filter(k => JSON.stringify(base.meta[k]) !== JSON.stringify(cur.meta[k]));
+      await check(mk.length === 0, `E2: the stored meta is the same as I1 (inboxCountCache compared by count — differs: ${mk.map(k => `${k} ${JSON.stringify(base.meta[k])} → ${JSON.stringify(cur.meta[k])}`).join(' ; ')})`);
+      await check(cur.problems.length === 0 && cur.dialogs === base.dialogs, `E2: no page errors and the same number of native dialogs (${JSON.stringify(cur.problems.slice(0, 2))}, ${base.dialogs}→${cur.dialogs})`);
+    } finally { i1Srv.server.close(); }
+  });
+
+  // ── G: 410 service_ended 한 번 → 종료 표지, 그 뒤 서버 호출 0, 장부 작업은 그대로 ──
+  await guard('G service_ended 410', async () => {
+    const D = await newDev(url, gone410);
+    const page = D.page;
+    try {
+      await seedReg(D, url);
+      const i0 = nApi(D);
+      await page.reload({ waitUntil: 'load' });
+      let m = {};
+      for (let i = 0; i < 40; i++) { m = await metaOf(page); if (m.serverEnded) break; await page.waitForTimeout(200); }
+      await check(!!m.serverEnded && m.serverEnded.on === '2026-12-20' && m.serverEnded.at > 0 && m.serverEnded.checkedAt > 0 && m.inboxCountCache == null,
+        `G: one 410 {error:'service_ended'} must store the end marker {at,on:ended_at,checkedAt} and clear the inbox cache (got ${JSON.stringify({ se: m.serverEnded, c: m.inboxCountCache })})`);
+      await check(m.restaurantId === RID && Array.isArray(m.pendingNotify) && m.pendingNotify.length === 1 && !!m.pubKey, 'G: the end marker keeps the store number, the shop key and the notify queue');
+      await page.waitForTimeout(1500);
+      const iMark = nApi(D);
+      await check(iMark - i0 <= 6, `G: only the calls already in flight at boot may reach the server (got ${iMark - i0}: ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+      await check(await H(page, 'serverState') === 'ended' && await H(page, 'relayEnded') === true, `G: serverState() must be 'ended' (got ${await H(page, 'serverState')})`);
+      await unlock(page); await page.waitForTimeout(1500);
+      await goSettings(page); await page.waitForTimeout(800);
+      await openSettingsCard(page, 'enroll-auto');
+      if (await page.locator('[data-a="relay-inbox"]').count()) { await page.locator('[data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
+      // [지금 백업하기]: 서버 몫은 건너뛰고 파일은 만든다
+      await openSettingsCard(page, 'ledger');
+      const dl0 = D.downloads.length;
+      await page.locator('[data-a="backup-now"]').first().click();
+      await ownPlainBackupFromDialog(page);
+      await answerSaved(page);
+      await check(D.downloads.length === dl0 + 1, `G: [지금 백업하기] still makes the backup file after the end (downloads ${D.downloads.length - dl0})`);
+      const ms = await useOnce(page);
+      const db = await readDb(page);
+      await check(balanceOf(db) === 27000 && db.transactions.length === 2, `G: a 사용 등록 still saves after the end (balance ${balanceOf(db)}, ${db.transactions.length} rows)`);
+      await check(ms < 3000, `G: saving the 사용 등록 does not wait on the server (${ms}ms)`);
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(1500); await unlock(page); await page.waitForTimeout(2000);
+      await goSettings(page); await page.waitForTimeout(800);
+      await check(nApi(D) === iMark, `G: after the end marker there must be zero server calls — background, buttons and after restart (got ${JSON.stringify(kinds(D.api.slice(iMark)))})`);
+      m = await metaOf(page);
+      await check(!!m.serverEnded && m.serverEnded.on === '2026-12-20', 'G: the end marker survives a restart');
+      await check(D.problems.length === 0, `G: no page errors (${JSON.stringify(D.problems.slice(0, 2))})`);
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+
+  // ── B: 410이라도 본문이 다르면 종료로 보지 않는다 ──
+  await guard('B 410 other body', async () => {
+    const D = await newDev(url, p => p.startsWith('/api/inbox-count') ? [410, { error: 'gone', ended_at: '2026-12-20' }] : mockNormal(p));
+    const page = D.page;
+    try {
+      await seedReg(D, url);
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(2500);
+      const m = await metaOf(page);
+      await check(!m.serverEnded && await H(page, 'serverState') === 'on', `B: a 410 whose body is not service_ended must not end the server features (got ${JSON.stringify(m.serverEnded)}, ${await H(page, 'serverState')})`);
+      const i1 = nApi(D);
+      await unlock(page); await goSettings(page); await page.waitForTimeout(1500);
+      await check(kinds(D.api.slice(i1)).includes('GET /api/inbox-count'), `B: calls keep going after that 410 (got ${JSON.stringify(kinds(D.api.slice(i1)))})`);
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+
+  // ── C: 앱 판 상수의 종료일이 지났으면(시험용 __serverEnd) 처음부터 서버 호출 0 ──
+  await guard('C constant end', async () => {
+    const D = await newDev(url, mockNormal, { __serverEnd: { notice: '', end: '2000-01-01' } });
+    const page = D.page;
+    try {
+      await seedReg(D, url);
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(2000);
+      await check(await H(page, 'serverState') === 'ended' && await H(page, 'serverEndNotice') === null, `C: a past constant end date means serverState() 'ended' (got ${await H(page, 'serverState')})`);
+      await unlock(page); await page.waitForTimeout(1200);
+      await goSettings(page); await openSettingsCard(page, 'enroll-auto');
+      if (await page.locator('[data-a="relay-inbox"]').count()) { await page.locator('[data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
+      await openSettingsCard(page, 'ledger');
+      await page.locator('[data-a="backup-now"]').first().click();
+      await page.waitForSelector('.choice-modal', { timeout: 15000 });
+      await page.locator('.choice-modal [data-a="choice-pick"][data-val="none"]').click(); await page.waitForTimeout(300);
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(1200); await unlock(page); await page.waitForTimeout(1500);
+      await check(D.api.length === 0, `C: zero server calls with a past constant end date — boot, buttons, restart (got ${JSON.stringify(kinds(D.api))})`);
+      const m = await metaOf(page);
+      await check(!m.serverEnded, 'C: the constant end does not write the 410 marker (it is the app constant, not a server answer)');
+      const notice = await page.evaluate(() => { window.__serverEnd = { notice: '2000-01-01', end: '2999-12-31' }; const h = window.__prepaidTestHooks; return h && h.serverEndNotice ? { n: h.serverEndNotice(), e: h.relayEnded() } : null; });
+      await check(!!notice && notice.e === false && notice.n && notice.n.end === '2999-12-31', `C: inside the notice window serverEndNotice() gives the end date and the server is not ended yet (got ${JSON.stringify(notice)})`);
+      await page.evaluate(() => { window.__serverEnd = { notice: '', end: '2000-01-01' }; });
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+
+  // ── T: 약관 판이 다르면 배경 호출 0 → 잠금 해제 뒤 동의 창 → 동의하면 저장 두 값 + 호출 재개 ──
+  await guard('T terms version', async () => {
+    const D = await newDev(url, mockNormal);
+    const page = D.page;
+    try {
+      const agreedAt0 = Date.now() - 3 * DAY;
+      await seedReg(D, url, { termsAgreedVer: '2000-01', termsAgreedAt: agreedAt0 });
+      const i0 = nApi(D);
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(2500);
+      await check(nApi(D) === i0, `T: an older agreed terms version means zero background calls at boot (got ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+      await check(await H(page, 'serverState') === 'terms' && await H(page, 'termsCurrent') === false, `T: serverState() must be 'terms' (got ${await H(page, 'serverState')})`);
+      await unlock(page);
+      const shown = await page.waitForSelector('#termsAgreeBtn', { timeout: 6000 }).then(() => true, () => false);
+      await check(shown, 'T: after the owner unlocks, the terms window opens (agreed version differs)');
+      await page.waitForTimeout(1500);
+      await check(nApi(D) === i0, `T: still zero server calls before agreeing (got ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+      if (shown) { await page.locator('#termsChk').check(); await page.locator('#termsAgreeBtn').click(); }
+      let resumed = false;
+      for (let i = 0; i < 30 && !resumed; i++) { await page.waitForTimeout(200); resumed = kinds(D.api.slice(i0)).includes('GET /api/inbox-count'); }
+      const m = await metaOf(page);
+      await check(m.termsAgreedVer === TERMS_VER && m.termsAgreedAt > agreedAt0, `T: agreeing stores termsAgreedVer=${TERMS_VER} and a new termsAgreedAt together (got ${JSON.stringify({ v: m.termsAgreedVer, at: m.termsAgreedAt > agreedAt0 })})`);
+      await check(resumed && await H(page, 'serverState') === 'on', `T: after agreeing the background calls resume (got ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+      await check(D.problems.length === 0, `T: no page errors (${JSON.stringify(D.problems.slice(0, 2))})`);
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+
+  // ── R: 종료 표지 다시 확인(7일) ──
+  await guard('R end recheck', async () => {
+    const now = Date.now();
+    // R1: 마지막 확인이 8일 전 + 200 배열 → 표지를 지운다(호출은 그 한 번)
+    {
+      const D = await newDev(url, p => p.startsWith('/api/registered') ? ok200([]) : mockNormal(p));
+      try {
+        await seedReg(D, url, { serverEnded: { at: now - 10 * DAY, on: '2026-12-01', checkedAt: now - 8 * DAY } });
+        const i0 = nApi(D);
+        await D.page.reload({ waitUntil: 'load' });
+        let m = {};
+        for (let i = 0; i < 30; i++) { m = await metaOf(D.page); if (!m.serverEnded) break; await D.page.waitForTimeout(200); }
+        const first = D.api.slice(i0)[0];
+        await check(!m.serverEnded && !!first && first.p === '/api/registered' && first.q.includes('__diag_alive'), `R1: 7+ days after the last check one probe (/api/registered?ids=__diag_alive) that answers 200 + array clears the end marker (got ${JSON.stringify({ se: m.serverEnded, first })})`);
+        await D.page.waitForTimeout(800);
+        await check(await H(D.page, 'serverState') !== 'ended', 'R1: after clearing, the server features are no longer ended');
+      } finally { await D.ctx.close().catch(() => {}); }
+    }
+    // R2: 마지막 확인이 하루 전 → 묻지 않는다
+    {
+      const D = await newDev(url, mockNormal);
+      try {
+        await seedReg(D, url, { serverEnded: { at: now - 3 * DAY, on: '2026-12-01', checkedAt: now - DAY } });
+        const i0 = nApi(D);
+        await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(2000); await unlock(D.page); await D.page.waitForTimeout(1500);
+        const m = await metaOf(D.page);
+        await check(nApi(D) === i0 && !!m.serverEnded, `R2: within 7 days of the last check nothing is asked and the marker stays (got ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+      } finally { await D.ctx.close().catch(() => {}); }
+    }
+    // R3: 다시 물었는데 또 410 service_ended → 표지는 그대로, 확인 시각만 갱신
+    {
+      const D = await newDev(url, gone410);
+      try {
+        const checked0 = now - 8 * DAY;
+        await seedReg(D, url, { serverEnded: { at: now - 10 * DAY, on: '2026-12-01', checkedAt: checked0 } });
+        const i0 = nApi(D);
+        await D.page.reload({ waitUntil: 'load' });
+        let m = {};
+        for (let i = 0; i < 30; i++) { m = await metaOf(D.page); if (m.serverEnded && m.serverEnded.checkedAt > checked0) break; await D.page.waitForTimeout(200); }
+        await check(!!m.serverEnded && m.serverEnded.on === '2026-12-01' && m.serverEnded.checkedAt > checked0 && nApi(D) - i0 === 1, `R3: a probe that gets 410 again keeps the marker and only moves checkedAt (got ${JSON.stringify({ se: m.serverEnded, calls: nApi(D) - i0 })})`);
+      } finally { await D.ctx.close().catch(() => {}); }
+    }
+  });
+
+  // ── K: 새 meta 키 4개(termsAgreedVer·serverEnded·termsLaterVer·backupNag) ──
+  const V1KEYS = ['termsAgreedVer', 'serverEnded', 'termsLaterVer', 'backupNag'];
+  await guard('K static lists', async () => {
+    const src = fs.readFileSync(process.env.E2E_APP_HTML || path.join(root, 'index.html'), 'utf8');// 이 실행이 띄운 앱의 소스
+    const arr = name => { const i = src.indexOf(`const ${name}=[`); return i < 0 ? '' : src.slice(i, src.indexOf('];', i)); };
+    const bc = (src.match(/function backupCore\(\)\{const\{([^}]*)\}=state\.data\.meta/) || [])[1] || '';
+    const fp = (src.match(/if\(opts\.forgotPin\)\{\[([^\]]*)\]/) || [])[1] || '';
+    const miss = V1KEYS.flatMap(k => [[arr('META_KEYS'), 'META_KEYS'], [arr('META_DEVICE_KEYS'), 'META_DEVICE_KEYS'], [bc, 'backupCore'], [fp, 'forgotPin']].filter(([s]) => !s.includes(`'${k}'`) && !s.split(',').map(x => x.trim()).includes(k)).map(([, n]) => `${k}∉${n}`));
+    await check(miss.length === 0, `K: the four new keys are in META_KEYS · META_DEVICE_KEYS · backupCore exclusion · forgotPin keep-list (missing: ${miss.join(', ')})`);
+  });
+  await guard('K backup file + restore + shape', async () => {
+    const D = await newDev(url, mockNormal);
+    const page = D.page;
+    try {
+      const nag = { told: true, snoozeUntil: Date.now() + 5 * DAY };
+      await seedReg(D, url, { termsLaterVer: '2026-11', backupNag: nag });
+      await page.reload({ waitUntil: 'load' }); await unlock(page); await page.waitForTimeout(1200);
+      const keysOut = await H(page, 'backupCoreMetaKeys');
+      await check(Array.isArray(keysOut) && keysOut.length > 5 && V1KEYS.every(k => !keysOut.includes(k)), `K: none of the four keys rides in the backup body (backupCore — files and server backup) (got ${JSON.stringify(Array.isArray(keysOut) ? keysOut.filter(k => V1KEYS.includes(k)) : keysOut)})`);
+      await goSettings(page); await openSettingsCard(page, 'ledger');
+      const dl0 = D.downloads.length;
+      await page.locator('[data-a="backup-now"]').first().click();
+      await ownPlainBackupFromDialog(page);
+      await answerSaved(page);
+      const file = JSON.parse(await fsp.readFile(await D.downloads[dl0].path(), 'utf8'));
+      await check(V1KEYS.every(k => !(k in file.payload.meta)), `K: the plain backup file carries none of the four keys (got ${JSON.stringify(V1KEYS.filter(k => k in file.payload.meta))})`);
+      // 손으로 고친 백업(네 키에 엉뚱한 값)을 같은 기기에서 되찾아도 이 기기 값이 이긴다
+      file.payload.meta.termsAgreedVer = '1999-01'; file.payload.meta.termsLaterVer = '1999-02'; file.payload.meta.backupNag = { told: false };
+      file.payload.meta.serverEnded = { at: Date.now(), on: '2026-01-01', checkedAt: Date.now() }; delete file.checksum;
+      // 1.0(I2, §2.4-5a): 백업을 하면 미뤄 둔 백업 알림 기한(snoozeUntil)은 비운다 — 방금 [지금 백업하기]로 파일을 남겼으니 이 기기 값은 {told:true}.
+      const devNag = (await metaOf(page)).backupNag;
+      await check(JSON.stringify(devNag) === JSON.stringify({ told: true }), `K: a backup clears the snoozed backup reminder (backupNag ${JSON.stringify(devNag)})`);
+      await page.waitForSelector('#restoreFile', { state: 'attached' });
+      await page.locator('#restoreFile').setInputFiles({ name: 'v1keys.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file), 'utf8') });
+      await confirmInAppRestore(page);
+      await page.waitForTimeout(500);
+      const m = await metaOf(page);
+      await check(m.termsAgreedVer === TERMS_VER && m.termsLaterVer === '2026-11' && JSON.stringify(m.backupNag) === JSON.stringify(devNag) && !m.serverEnded,
+        `K: restoring keeps this device's values of the four keys (got ${JSON.stringify(V1KEYS.map(k => [k, m[k]]))})`);
+      await check(await H(page, 'serverState') === 'on', 'K: a backup file cannot end the server features of this device');
+      // 모양 검사: 21자 판 이름·모르는 필드·깨진 종료 표지는 버린다
+      await putAll(page, { meta: { termsLaterVer: 'x'.repeat(21), backupNag: { told: true, snoozeUntil: 123, junk: 1 }, serverEnded: { at: 'x', on: 'nope' } } });
+      await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(1200);
+      const v = await H(page, 'v1Meta');
+      await check(v && v !== '__nohook__' && v.termsLaterVer === undefined && JSON.stringify(v.backupNag) === '{"told":true,"snoozeUntil":123}' && !v.serverEnded && await H(page, 'serverState') !== 'ended',
+        `K: normMeta drops a >20-char version, unknown backupNag fields and a malformed end marker (got ${JSON.stringify(v)})`);
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+  await guard('K full reset', async () => {
+    const D = await newDev(url, mockNormal);
+    const page = D.page;
+    try {
+      const se = { at: Date.now() - 2 * DAY, on: '2026-12-01', checkedAt: Date.now() - DAY };
+      await seedReg(D, url, { serverEnded: se, termsLaterVer: '2026-11', backupNag: { told: true } });
+      await page.reload({ waitUntil: 'load' }); await unlock(page); await page.waitForTimeout(1000);
+      const i0 = nApi(D);
+      await goSettings(page);
+      await page.locator('details', { hasText: '위험 작업' }).locator('summary').click();
+      await page.locator('[data-a="full-reset"]').click();
+      if (await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="dereg"]', { timeout: 5000 }).then(() => true, () => false)) await page.locator('.choice-modal [data-a="choice-pick"][data-val="dereg"]').click();
+      await page.waitForSelector('#setupStoreName, [data-a="setup-welcome-start"]', { timeout: 20000 });
+      await page.waitForTimeout(500);
+      const m = await metaOf(page);
+      await check(!m.restaurantId && !m.setupComplete && m.termsAgreedVer === undefined && m.termsLaterVer === undefined && m.backupNag === undefined,
+        `K: a full reset clears termsAgreedVer · termsLaterVer · backupNag (got ${JSON.stringify(V1KEYS.map(k => [k, m[k]]))})`);
+      await check(!!m.serverEnded && m.serverEnded.on === se.on && m.serverEnded.at === se.at, `K: a full reset carries the end marker over — a server fact, not ledger (got ${JSON.stringify(m.serverEnded)})`);
+      await check(nApi(D) === i0, `K: an ended device wipes without any server call (no deregister) (got ${JSON.stringify(kinds(D.api.slice(i0)))})`);
+    } finally { await D.ctx.close().catch(() => {}); }
+  });
+
+  console.log(`v1.0 I1: ${passed} checks passed${fails.length ? `, ${fails.length} failed` : ''}`);
+  return { passed, fails };
+}
+
+// ── 보안 수정 묶음(2026-12, AP 구역) ─────────────────────────────────────────────────────────────
+//   ① 액자(iframe) 안이면 장부를 열지 않고 안내 한 줄만 ② 시험용 훅은 localhost **그리고** ?e2e=1일 때만(시간 상수는 사본만)
+//   ③ 서버가 준 챌린지를 푼 값이 서버 토큰 모양일 때만 돌려보낸다 ④ 직접 전달 확인창의 "누구나 만들 수 있어요" 한 줄(확인창은 하나)
+//   ⑤ 백업 파일을 되찾을 때 파일의 서버 주소(relayServer)는 버린다. 백업 암호 규칙·kdf.it 범위는 harness/backup-pass.e2e.mjs가 본다.
+//   E2E_ONLY=secap 로 이 블록만, E2E_SOFT=1 로 단언별 실패 목록(E2E_APP_HTML=<사본>이면 수정 전 앱으로).
+async function runSecAp(browser, url, cors) {
+  const soft = !!process.env.E2E_SOFT;
+  const fails = [];
+  let passed = 0;
+  const check = async (cond, msg) => {
+    if (cond) { passed += 1; return true; }
+    fails.push(msg); console.log('  ✗ [secap] ' + msg);
+    if (!soft) throw new Error('[secap] ' + msg);
+    return false;
+  };
+  const guard = async (label, fn) => {
+    if (process.env.E2E_VERBOSE) console.log('  · ' + label);
+    try { await fn(); } catch (err) {
+      const m = String(err && err.message || err).split('\n')[0].slice(0, 240);
+      if (!soft) throw err;
+      if (!m.startsWith('[secap]')) { fails.push(`${label}: ${m}`); console.log(`  ✗ [secap] ${label}: ${m}`); }
+    }
+  };
+  const DAY = 86400000, RID = '3040000-101-2020-00099';
+  const origin = new URL(url).origin, plainUrl = origin + '/index.html';
+  const legacyPin = crypto.createHash('sha256').update('1234').digest('hex');
+  const metaOf = async page => (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
+  const putMeta = (page, meta) => page.evaluate(m => new Promise((resolve, reject) => {
+    const req = indexedDB.open('prepaid-ledger-db');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { const t = req.result.transaction('meta', 'readwrite'); Object.entries(m).forEach(([k, v]) => t.objectStore('meta').put({ key: k, value: v })); t.oncomplete = () => resolve(true); t.onerror = () => reject(t.error); };
+  }), meta);
+  const ctxs = [];
+  const newDev = async (opts = {}) => {
+    const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }); ctxs.push(ctx);
+    const D = { ctx, api: [], dialogs: [], errors: [], files: [], tokenMode: 'good', token: '', pub: '', confirm: false };
+    // 모든 /api/** 를 목으로(라이브에 닿지 않게). 들어온 요청은 머리글·본문까지 적는다(토큰이 실렸는지 본다).
+    await ctx.route('**/api/**', async route => {
+      const r = route.request(), pu = new URL(r.url());
+      D.api.push({ m: r.method(), p: pu.pathname, q: pu.search, h: r.headers(), body: r.postData() || '' });
+      const J = (s, b) => route.fulfill({ status: s, contentType: 'application/json', headers: cors, body: JSON.stringify(b) });
+      if (pu.pathname === '/api/inbox-count') return J(200, { count: 1, registered: true });
+      if (pu.pathname === '/api/registered') return J(200, [RID]);
+      if (pu.pathname === '/api/challenge') {
+        if (!D.pub) return J(404, { error: 'not_found' });
+        D.token = D.tokenMode === 'good' ? crypto.randomBytes(32).toString('base64') : D.tokenMode;
+        const key = crypto.createPublicKey({ key: Buffer.from(D.pub, 'base64'), format: 'der', type: 'spki' });
+        return J(200, { challenge_ct: crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(D.token, 'utf8')).toString('base64') });
+      }
+      if (pu.pathname === '/api/inbox') return J(200, []);
+      return J(500, { error: 'harness: no mock' });
+    });
+    if (opts.init) await ctx.addInitScript(opts.init);
+    const page = await ctx.newPage(); D.page = page;
+    page.on('dialog', async d => { D.dialogs.push({ type: d.type(), message: d.message() }); if (d.type() === 'confirm' && !D.confirm) await d.dismiss().catch(() => {}); else await d.accept().catch(() => {}); });
+    page.on('pageerror', e => D.errors.push(String(e && e.message || e)));
+    page.on('download', async d => { try { D.files.push({ name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), 'utf8') }); } catch (e) { D.files.push({ name: 'ERR', text: '' }); } });
+    return D;
+  };
+  // 설정을 마친 가게 하나를 심는다(장부 열쇠는 앱이 처음 열 때 만든 것 그대로). reg=true면 등록된 가게.
+  const seed = async (D, u, { reg = false, extra = {}, emp = false } = {}) => {
+    const page = D.page;
+    await page.goto(u, { waitUntil: 'load' });
+    await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const now = Date.now();
+    D.pub = (await metaOf(page)).pubKey || '';
+    const meta = Object.assign({ setupComplete: true, welcomeSeen: true, termsAgreedAt: now - DAY, termsAgreedVer: TERMS_VER, pinHash: legacyPin, shopName: '보안식당', shopAddr: '서울특별시 광진구 구의동 1',
+      departments: ['세무과'], orgName: '광진구청', storeRegisterPending: false, lastBackupAt: now - DAY, backupNag: { told: true } },
+      reg ? { restaurantId: RID, relayStoreName: '보안식당', relayRegisteredAt: now - 20 * DAY, districtSyncedAt: now - 20 * DAY, myKeyBackedUpAt: now - DAY, lastCloudBackupAt: now - DAY } : {}, extra);
+    await putMeta(page, meta);
+    if (emp) {
+      const T0 = now - 3 * DAY;
+      await page.evaluate(o => new Promise((resolve, reject) => { const req = indexedDB.open('prepaid-ledger-db'); req.onsuccess = () => { const t = req.result.transaction(['employees', 'transactions'], 'readwrite'); t.objectStore('employees').put(o.e); t.objectStore('transactions').put(o.t); t.oncomplete = () => resolve(true); t.onerror = () => reject(t.error); }; req.onerror = () => reject(req.error); }),
+        { e: { id: 'sa-e1', org: '광진구청', orgKind: 'public', dept: '세무과', name: '보안가', note: '', isDeleted: false, phone: '', phoneConsent: false, yearMonth: '', createdAt: T0, updatedAt: T0 },
+          t: { id: 'sa-t1', employeeId: 'sa-e1', type: 'open', amount: 30000, beforeBalance: 0, afterBalance: 30000, reason: '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', createdAt: T0, updatedAt: T0 } });
+      await resealChain(page);
+    }
+    await page.reload({ waitUntil: 'load' });
+    await unlockPin(page);
+    await page.waitForFunction(() => { const h = window.__prepaidTestHooks; return !!h && h.lockState && h.lockState().locked === false; }, null, { timeout: 20000 });
+    await page.waitForTimeout(400);
+  };
+
+  // ── ① 액자 안이면 그리지 않는다 ──
+  await guard('A frame', async () => {
+    const D = await newDev();
+    await D.ctx.route(origin + '/__secap_frame.html', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset="utf-8"><title>frame</title><iframe id="f" src="/index.html?e2e=1" style="width:390px;height:700px;border:0"></iframe>' }));
+    await D.page.goto(origin + '/__secap_frame.html', { waitUntil: 'load' });
+    await D.page.waitForTimeout(2500);
+    const fr = D.page.frames().find(f => f !== D.page.mainFrame() && f.url().includes('/index.html'));
+    await check(!!fr, 'A: the app iframe must exist on the host page');
+    const txt = fr ? (await fr.locator('#app').innerText().catch(() => '')).replace(/\s+/g, ' ') : '';
+    await check(txt.includes('다른 화면 안에서는 열리지 않아요') && txt.includes('app.bapjangbu.com'), `A: inside a frame the app must show only the one-line notice (got ${JSON.stringify(txt.slice(0, 120))})`);
+    const inner = fr ? await fr.evaluate(async () => ({ ui: document.querySelectorAll('.pin-screen, .setup-welcome, [data-a="setup-welcome-start"], [data-a]').length, hooks: typeof window.__prepaidTestHooks, dbs: (await indexedDB.databases()).map(d => d.name), fs: parseFloat(getComputedStyle(document.querySelector('#app p') || document.body).fontSize) })) : {};
+    await check(inner.ui === 0 && inner.hooks === 'undefined', `A: no app screen, button or test hook inside a frame (got ${JSON.stringify(inner)})`);
+    await check(Array.isArray(inner.dbs) && !inner.dbs.includes('prepaid-ledger-db'), `A: the framed app must not even open the ledger storage (got ${JSON.stringify(inner.dbs)})`);
+    await check(inner.fs >= 15, `A: the notice text is at least 15px (got ${inner.fs})`);
+    // 대조: 같은 앱을 맨 위 창으로 열면 그대로 그린다.
+    const p2 = await D.ctx.newPage(); await p2.goto(url, { waitUntil: 'load' });
+    await check(await p2.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 }).then(() => true, () => false), 'A: the same app at the top level still draws its first screen');
+    await check(D.errors.length === 0, `A: no page error (${D.errors[0] || ''})`);
+  });
+
+  // ── ② 시험용 훅 ──
+  await guard('B hooks', async () => {
+    const probe = page => page.evaluate(() => { const h = window.__prepaidTestHooks || {}; return { has: !!window.__prepaidTestHooks, dec: typeof h.decryptBlob, end: typeof h.relayEndRecheck, v1: typeof h.v1Meta, run: typeof h.cloudBackupRun, ended: typeof h.relayEnded === 'function' ? h.relayEnded() : null }; });
+    const forceEnd = () => { window.__serverEnd = { notice: '', end: '2000-01-01' }; };
+    // (가) localhost + ?e2e=1 → 켜짐(대조)
+    const A = await newDev({ init: forceEnd });
+    await A.page.goto(url, { waitUntil: 'load' }); await A.page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    const a = await probe(A.page);
+    await check(a.dec === 'function' && a.end === 'function' && a.ended === true, `B: localhost + ?e2e=1 turns the test hooks on (control, got ${JSON.stringify(a)})`);
+    // (나) localhost, ?e2e=1 없음 → 꺼짐
+    const B = await newDev({ init: forceEnd });
+    await B.page.goto(plainUrl, { waitUntil: 'load' }); await B.page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    const b = await probe(B.page);
+    await check(b.has && b.dec === 'undefined' && b.end === 'undefined' && b.v1 === 'undefined' && b.run === 'undefined' && b.ended === false, `B: localhost without ?e2e=1 exposes no network/decrypt hook and ignores __serverEnd (got ${JSON.stringify(b)})`);
+    // (다) 라이브 주소 + ?e2e=1 → 꺼짐. 앱 파일은 리포에서 그대로 내준다(네트워크에 나가지 않는다).
+    const C = await newDev({ init: forceEnd });
+    await C.ctx.route('https://app.bapjangbu.com/**', async r => {
+      const p = new URL(r.request().url()).pathname, name = p === '/' ? '/index.html' : decodeURIComponent(p);
+      const file = name === '/index.html' && process.env.E2E_APP_HTML ? process.env.E2E_APP_HTML : path.resolve(root, '.' + name);
+      try { const body = fs.readFileSync(file); return r.fulfill({ status: 200, contentType: name.endsWith('.html') ? 'text/html; charset=utf-8' : name.endsWith('.json') ? 'application/json' : name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream', body }); }
+      catch (e) { return r.fulfill({ status: 404, body: 'nf' }); }
+    });
+    await C.page.goto('https://app.bapjangbu.com/index.html?e2e=1', { waitUntil: 'load' }); await C.page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    const c = await probe(C.page);
+    await check(c.has && c.dec === 'undefined' && c.end === 'undefined' && c.v1 === 'undefined' && c.ended === false, `B: on the live address ?e2e=1 turns nothing on (got ${JSON.stringify(c)})`);
+    // (라) 시간 상수: localhost + ?e2e=1이면 하니스가 줄인 값이 듣고, ?e2e=1이 없으면 사본이라 듣지 않는다(자동 잠금 90초 그대로).
+    const shrinkLock = async (D, u) => {
+      await seed(D, u);
+      await D.page.evaluate(() => { window.__prepaidTestHooks.TIMERS.autoLock = 1200; });
+      await D.page.locator('[data-a="screen"][data-screen="history"]').click(); await D.page.waitForTimeout(200);
+      await D.page.locator('[data-a="screen"][data-screen="home"]').click(); await D.page.waitForTimeout(3500);
+      return D.page.evaluate(() => window.__prepaidTestHooks.lockState().locked);
+    };
+    const A2 = await newDev(), B2 = await newDev();
+    const lockedE2E = await shrinkLock(A2, url), lockedPlain = await shrinkLock(B2, plainUrl);
+    await check(lockedE2E === true, `B: with ?e2e=1 the harness can shorten TIMERS (control, locked=${lockedE2E})`);
+    await check(lockedPlain === false, `B: without ?e2e=1 the exposed TIMERS is only a copy — writing to it changes nothing (locked=${lockedPlain})`);
+    const prod = await B2.page.evaluate(() => window.__prepaidTestHooks.TIMERS.custIdle);
+    await check(prod === 30000, `B: the TIMERS copy still reads the production values (custIdle=${prod})`);
+  });
+
+  // ── ③ 챌린지 토큰 모양 + ④ 직접 전달 확인창 ──
+  await guard('C token + D direct', async () => {
+    const D = await newDev();
+    await seed(D, url, { reg: true });
+    await check(!!D.pub, 'C: the seeded shop has its own key');
+    await D.page.locator('[data-a="screen"][data-screen="settings"]').click(); await D.page.waitForSelector('.fold-head', { timeout: 8000 });
+    await openSettingsCard(D.page, 'enroll-auto');
+    const before = D.api.length;
+    D.tokenMode = 'TESTTOKEN';                                   // 서버 토큰 모양이 아니다
+    await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500);
+    const after = D.api.slice(before);
+    const leaked = after.filter(x => x.p !== '/api/challenge' && (JSON.stringify(x.h).includes('TESTTOKEN') || x.body.includes('TESTTOKEN') || x.q.includes('TESTTOKEN')));
+    await check(after.some(x => x.p === '/api/challenge') && !after.some(x => x.p === '/api/inbox') && leaked.length === 0,
+      `C: a decrypted challenge that is not shaped like a server token is never sent back (got ${JSON.stringify(after.map(x => x.m + ' ' + x.p))})`);
+    if (await D.page.locator('.modal [data-a="close-modal"], .modal [data-a="modal-close"]').count()) await D.page.locator('.modal [data-a="close-modal"], .modal [data-a="modal-close"]').first().click().catch(() => {});
+    await D.page.keyboard.press('Escape').catch(() => {});
+    await D.page.waitForTimeout(400);
+    const before2 = D.api.length;
+    D.tokenMode = 'good';
+    await D.page.locator('[data-a="relay-inbox"]').click({ timeout: 5000 }).catch(async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); });
+    await D.page.waitForTimeout(2500);
+    const inbox = D.api.slice(before2).filter(x => x.p === '/api/inbox' && x.m === 'GET');
+    await check(inbox.length === 1 && inbox[0].h['x-auth-token'] === D.token && /^[A-Za-z0-9+/]{43}=$/.test(D.token), `C: a real server-shaped token is still sent (got ${JSON.stringify(inbox.map(x => x.h['x-auth-token']))} vs ${D.token})`);
+    await D.page.keyboard.press('Escape').catch(() => {});
+    if (await D.page.locator('.modal [data-a="close-modal"]').count()) await D.page.locator('.modal [data-a="close-modal"]').first().click().catch(() => {});
+    await D.page.waitForTimeout(400);
+
+    // ④ 직접 전달 파일(공개키만으로 누구나 만들 수 있는 모양)을 열면 확인창은 하나, 그 안에 "누구나 만들 수 있어요" 한 줄.
+    const items = [{ name: '전달가', dept: '재무과', amount: 10000 }, { name: '전달나', dept: '재무과', amount: 20000 }];
+    const batch_hash = crypto.createHash('sha256').update(items.map(i => i.name + '|' + i.dept + '|' + i.amount).sort().join('\n')).digest('hex');
+    const aes = crypto.randomBytes(32), iv = crypto.randomBytes(12); const ci = crypto.createCipheriv('aes-256-gcm', aes, iv);
+    const ct = Buffer.concat([ci.update(Buffer.from(JSON.stringify({ items, batch_hash }))), ci.final(), ci.getAuthTag()]);
+    const key = crypto.createPublicKey({ key: Buffer.from(D.pub, 'base64'), format: 'der', type: 'spki' });
+    const encKey = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, aes);
+    const file = { type: 'direct-transfer', transfer_id: 'secap' + crypto.randomBytes(6).toString('hex'), restaurant_id: RID, institution: '광진구청', department: '재무과', year_month: '2026-12',
+      summary: { batch_hash, total_amount: 30000, member_count: 2 }, ciphertext: { encKey: encKey.toString('base64'), iv: iv.toString('base64'), ct: ct.toString('base64') } };
+    const dBefore = D.dialogs.length, empBefore = (await readDb(D.page)).employees.length;
+    await D.page.setInputFiles('#directTransferFile', { name: '전달.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await D.page.waitForTimeout(3000);
+    const dl = D.dialogs.slice(dBefore);
+    const conf = dl.filter(x => x.type === 'confirm');
+    await check(conf.length === 1 && conf[0].message.includes('이 형식의 파일은 누구나 만들 수 있어요') && conf[0].message.includes('보낸 담당자에게 직접 확인한 경우에만 받으세요') && conf[0].message.includes('직접 전달은 서버 인증을 거치지 않아요'),
+      `D: one confirm only, and it says anyone can make this kind of file (got ${JSON.stringify(dl.map(x => x.type + ': ' + x.message.slice(0, 60)))})`);
+    await check(dl.length === 1 && (await readDb(D.page)).employees.length === empBefore, `D: no second question, and [취소] imports nothing (dialogs ${dl.length})`);
+    await check(D.errors.length === 0, `C/D: no page error (${D.errors[0] || ''})`);
+  });
+
+  // ── ⑤ 되찾기: 파일의 서버 주소는 받지 않는다 ──
+  await guard('E relayServer', async () => {
+    const X = await newDev();
+    await seed(X, url, { emp: true, extra: { relayServer: 'https://relay.example.invalid' } });
+    await X.page.locator('[data-a="screen"][data-screen="settings"]').click(); await X.page.waitForSelector('.fold-head', { timeout: 8000 });
+    await openSettingsCard(X.page, 'ledger'); await X.page.waitForSelector('[data-a="backup-now"]');
+    await X.page.click('[data-a="backup-now"]'); await X.page.waitForSelector('.choice-modal');
+    await X.page.click('.choice-modal [data-a="choice-pick"][data-val="save"]'); await X.page.waitForSelector('#keyPassPlain');
+    await X.page.click('#keyPassPlain'); await X.page.click('[data-a="pass-ok"]');
+    const t0 = Date.now(); while (!X.files.length && Date.now() - t0 < 15000) await X.page.waitForTimeout(100);
+    await X.page.waitForSelector('.choice-modal', { timeout: 8000 }).catch(() => {});
+    if (await X.page.locator('.choice-modal [data-a="choice-pick"][data-val="yes"]').count()) await X.page.click('.choice-modal [data-a="choice-pick"][data-val="yes"]');
+    const f = X.files[0]; let obj = null; try { obj = JSON.parse(f.text); } catch (e) {}
+    await check(!!obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer === 'https://relay.example.invalid', `E: the plain backup file carries the server address written on the old device (got ${JSON.stringify(obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer)})`);
+    const Y = await newDev(); const page = Y.page;
+    await page.goto(url, { waitUntil: 'load' }); await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+    await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName'); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
+    await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(f.text, 'utf8') });
+    for (let i = 0; i < 6; i++) {
+      const got = await page.waitForSelector('.choice-modal, [data-a="pin-key"]', { timeout: 20000 }).then(() => true, () => false);
+      if (!got || !(await page.locator('.choice-modal').count())) break;
+      await page.locator('.choice-modal .btn-primary').first().click(); await page.waitForTimeout(500);
+    }
+    await page.waitForSelector('[data-a="pin-key"]', { timeout: 20000 });
+    for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(200); }
+    await page.waitForTimeout(400);
+    for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(200); }
+    await page.waitForTimeout(1500);
+    const m = await metaOf(page);
+    await check(m.shopName === '보안식당' && (await readDb(page)).employees.length === 1, `E: the ledger itself is restored (shop ${m.shopName})`);
+    await check(!m.relayServer, `E: the restored device keeps its own (default) server address, not the file's (got ${JSON.stringify(m.relayServer)})`);
+    await check(Y.errors.length === 0 && X.errors.length === 0, `E: no page error (${Y.errors[0] || X.errors[0] || ''})`);
+  });
+
+  for (const c of ctxs) await c.close().catch(() => {});
+  console.log(`[secap] ${passed} checks passed${fails.length ? `, ${fails.length} failed` : ''}`);
+  return { passed, fails };
+}
+
+const FIRST_NAG_AUTOCLOSE = `(() => { const T = '첫 기록을 적었어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { window.__firstNagAutoClosed = (window.__firstNagAutoClosed || 0) + 1; try { if (window.__firstNagHit) window.__firstNagHit(); } catch (e2) {} b.click(); } } catch (e) {} }, 120); })();`;
+// 1.0(I4, I2 적대 검증 N-3): 자동으로 닫은 횟수를 블록마다 센다(Node 쪽 — 다시 읽기(reload)에도 사라지지 않게). 끝에 블록별 기대값과 맞춰 본다 —
+//   첫 기록 창이 등록 가게나 두 번째 저장처럼 엉뚱한 곳에 떠도 조용히 닫고 통과하지 않게. 기대값은 각 블록이 '서버 사본이 없는 가게의 첫 기록'을 만드는 횟수다.
+const NAG = { block: 'main', hits: {} };
+const NAG_EXPECT = { main: 1, runSearchOnboarding: 0, runDistrictHeal: 0, runWipeDeregister: 0, runSecurityHardening: 0, runBeta52: 0, runBeta55: 0, runBeta55b: 0, runBeta55c: 0, runBeta60a: 0, runBeta60b: 0, runBeta60c: 0, runBeta60d: 0, runBeta60e: 0, runBeta61a: 0, runBeta61b: 0, runBeta62: 0, runV1I1: 0, runSecAp: 0 };
+async function nagBlock(name, fn) { const prev = NAG.block; NAG.block = name; try { return await fn(); } finally { NAG.block = prev; } }
+function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); return bad; }
 async function main() {
   await fsp.mkdir(path.join(root, 'harness', 'screenshots'), { recursive: true }).catch(() => {});
   const { server, url } = await startServer();
@@ -6113,6 +6837,13 @@ async function main() {
     headless: true,
     ...(chromePath ? { executablePath: chromePath } : {})
   });
+  // 1.0(I2, §2.4-4a · §9.2): 서버 사본이 없는 가게가 첫 기록을 적으면 "첫 기록을 적었어요 — 백업 파일을 하나 만들어 둘까요?" 창이 한 번 뜬다.
+  //   이 하니스의 시나리오들은 그 창과 무관한 흐름(직원 등록·CSV·빠른 등록 뒤 이어지는 조작)을 보므로, 모든 컨텍스트에 "그 창이 뜨면 [나중에 할게요]"를
+  //   누르는 도우미를 심는다(누른 횟수는 window.__firstNagAutoClosed). 창 자체의 계약은 harness/mode.e2e.mjs (g)가 본다. E2E_FIRST_NAG_KEEP=1이면 끈다.
+  if (!process.env.E2E_FIRST_NAG_KEEP) {
+    const origNewContext = browser.newContext.bind(browser);
+    browser.newContext = async (...a) => { const c = await origNewContext(...a); const label = NAG.block; await c.exposeBinding('__firstNagHit', () => { NAG.hits[label] = (NAG.hits[label] || 0) + 1; }); await c.addInitScript(FIRST_NAG_AUTOCLOSE); return c; };
+  }
   // E2E_ONLY=beta55 — beta.55 블록만 돌린다(수정 전 코드에서 단언별 실패를 확인할 때 E2E_SOFT=1과 함께 쓴다).
   // E2E_ONLY=beta55b — beta.55 A1b(화면) 블록만.
   if (process.env.E2E_ONLY === 'beta55b') {
@@ -6194,6 +6925,22 @@ async function main() {
     } finally { await browser.close(); server.close(); }
     return;
   }
+  // E2E_ONLY=v1i1 — 1.0 I1(서버 기능 상태 모델·문·종료 표지·약관 판·새 meta 키) 블록만.
+  if (process.env.E2E_ONLY === 'v1i1') {
+    try {
+      const r = await runV1I1(browser, url, { 'Access-Control-Allow-Origin': '*' });
+      process.exitCode = r.fails.length ? 1 : 0;
+    } finally { await browser.close(); server.close(); }
+    return;
+  }
+  // E2E_ONLY=secap — 보안 수정 묶음(2026-12, AP 구역: 액자·시험용 훅·챌린지 토큰 모양·직접 전달 문구·서버 주소) 블록만.
+  if (process.env.E2E_ONLY === 'secap') {
+    try {
+      const r = await runSecAp(browser, url, { 'Access-Control-Allow-Origin': '*' });
+      process.exitCode = r.fails.length ? 1 : 0;
+    } finally { await browser.close(); server.close(); }
+    return;
+  }
   if (process.env.E2E_ONLY === 'beta55') {
     try {
       const r = await runBeta55(browser, url, { 'Access-Control-Allow-Origin': '*' });
@@ -6262,28 +7009,30 @@ async function main() {
 
   try {
     // beta.26 신설 시나리오는 "새 설치" 상태가 필요하므로 각자 독립 컨텍스트에서 먼저 돌린다.
-    await runSearchOnboarding(browser, url, cors);
-    await runDistrictHeal(browser, url, cors);
-    await runWipeDeregister(browser, url, cors);
-    await runSecurityHardening(browser, url, cors);
-    await runBeta52(browser, url, cors);
-    await runBeta55(browser, url, cors);
-    await runBeta55b(browser, url, cors);
-    { const r55c = await runBeta55c(browser, url, cors); if (r55c.fails.length) throw new Error('[beta.55c] ' + r55c.fails[0]); }
-    { const r60a = await runBeta60a(browser, url, cors); if (r60a.fails.length) throw new Error('[beta.60a] ' + r60a.fails[0]); }
-    { const r60b = await runBeta60b(browser, url, cors); if (r60b.fails.length) throw new Error('[beta.60b] ' + r60b.fails[0]); }
-    { const r60c = await runBeta60c(browser, url, cors); if (r60c.fails.length) throw new Error('[beta.60c] ' + r60c.fails[0]); }
-    { const r60d = await runBeta60d(browser, url, cors); if (r60d.fails.length) throw new Error('[beta.60d] ' + r60d.fails[0]); }
-    { const r60e = await runBeta60e(browser, url, cors); if (r60e.fails.length) throw new Error('[beta.60e] ' + r60e.fails[0]); }
-    { const r61a = await runBeta61a(browser, url, cors); if (r61a.fails.length) throw new Error('[beta.61a] ' + r61a.fails[0]); }
-    { const r61b = await runBeta61b(browser, url, cors); if (r61b.fails.length) throw new Error('[beta.61b] ' + r61b.fails[0]); }
-    { const r62 = await runBeta62(browser, url, cors); if (r62.fails.length) throw new Error('[beta.62] ' + r62.fails[0]); }
+    await nagBlock('runSearchOnboarding', () => runSearchOnboarding(browser, url, cors));
+    await nagBlock('runDistrictHeal', () => runDistrictHeal(browser, url, cors));
+    await nagBlock('runWipeDeregister', () => runWipeDeregister(browser, url, cors));
+    await nagBlock('runSecurityHardening', () => runSecurityHardening(browser, url, cors));
+    await nagBlock('runBeta52', () => runBeta52(browser, url, cors));
+    await nagBlock('runBeta55', () => runBeta55(browser, url, cors));
+    await nagBlock('runBeta55b', () => runBeta55b(browser, url, cors));
+    { const r55c = await nagBlock('runBeta55c', () => runBeta55c(browser, url, cors)); if (r55c.fails.length) throw new Error('[beta.55c] ' + r55c.fails[0]); }
+    { const r60a = await nagBlock('runBeta60a', () => runBeta60a(browser, url, cors)); if (r60a.fails.length) throw new Error('[beta.60a] ' + r60a.fails[0]); }
+    { const r60b = await nagBlock('runBeta60b', () => runBeta60b(browser, url, cors)); if (r60b.fails.length) throw new Error('[beta.60b] ' + r60b.fails[0]); }
+    { const r60c = await nagBlock('runBeta60c', () => runBeta60c(browser, url, cors)); if (r60c.fails.length) throw new Error('[beta.60c] ' + r60c.fails[0]); }
+    { const r60d = await nagBlock('runBeta60d', () => runBeta60d(browser, url, cors)); if (r60d.fails.length) throw new Error('[beta.60d] ' + r60d.fails[0]); }
+    { const r60e = await nagBlock('runBeta60e', () => runBeta60e(browser, url, cors)); if (r60e.fails.length) throw new Error('[beta.60e] ' + r60e.fails[0]); }
+    { const r61a = await nagBlock('runBeta61a', () => runBeta61a(browser, url, cors)); if (r61a.fails.length) throw new Error('[beta.61a] ' + r61a.fails[0]); }
+    { const r61b = await nagBlock('runBeta61b', () => runBeta61b(browser, url, cors)); if (r61b.fails.length) throw new Error('[beta.61b] ' + r61b.fails[0]); }
+    { const r62 = await nagBlock('runBeta62', () => runBeta62(browser, url, cors)); if (r62.fails.length) throw new Error('[beta.62] ' + r62.fails[0]); }
+    { const rv1 = await nagBlock('runV1I1', () => runV1I1(browser, url, cors)); if (rv1.fails.length) throw new Error('[v1i1] ' + rv1.fails[0]); }
+    { const rsa = await nagBlock('runSecAp', () => runSecAp(browser, url, cors)); if (rsa.fails.length) throw new Error('[secap] ' + rsa.fails[0]); }
 
     await page.goto(url, { waitUntil: 'load' });
 
     const manifest = JSON.parse(await fsp.readFile(path.join(root, 'manifest.json'), 'utf8'));
-    const icon192 = manifest.icons && manifest.icons.find(icon => icon.src === 'icons/icon-192.png' && icon.sizes === '192x192' && icon.type === 'image/png');
-    const icon512 = manifest.icons && manifest.icons.find(icon => icon.src === 'icons/icon-512.png' && icon.sizes === '512x512' && icon.type === 'image/png');
+    const icon192 = manifest.icons && manifest.icons.find(icon => icon.src === 'icons/bowl-192.png' && icon.sizes === '192x192' && icon.type === 'image/png');
+    const icon512 = manifest.icons && manifest.icons.find(icon => icon.src === 'icons/bowl-512.png' && icon.sizes === '512x512' && icon.type === 'image/png');
     await assert(Boolean(icon192), 'manifest should contain 192x192 PNG icon');
     await assert(Boolean(icon512), 'manifest should contain 512x512 PNG icon');
     for (const icon of [icon192, icon512]) {
@@ -6420,18 +7169,19 @@ async function main() {
     // ── beta.27→29: 설정 카드 아코디언 ──────────────────────────────────────────
     //   beta.29에서 등록(자동/수동)·직원 목록까지 전부 1단 접힘으로 통일했다(사용자 결정). 계약은 셋이다.
     //     ① 모든 카드는 기본 접힘이되 **제목과 한 줄 요약은 항상 보인다**(무엇이 들어 있는지 모르는 접힘 금지).
-    //     ② 그룹 제목(직원 선금대장 등록·장부 지키기·가게 기본설정)은 섹션 헤더로 **항상 보인다** — 2단 중첩 접힘 금지.
+    //     ② 그룹 제목(손님 선금대장 등록·장부 지키기·가게 기본설정)은 섹션 헤더로 **항상 보인다** — 2단 중첩 접힘 금지.
     //     ③ 머리글을 누르면 열리고 그 안의 버튼에 실제로 닿는다(기능이 사라진 게 아니라 접힌 것뿐이다).
     // 이 시점은 미등록 상태라 '가게 연락처(contact)' 카드는 아직 없다(등록 후에만 렌더).
-    // beta.30: 부서 목록 관리는 직원 목록 관리 바로 아래다(등록·직원 관리와 같은 일감 — 사용자 지시).
+    // beta.30: 부서 목록 관리는 손님 목록 관리 바로 아래다(등록·직원 관리와 같은 일감 — 사용자 지시).
     const foldedKeys = (await page.locator('.fold-head').evaluateAll(els => els.map(e => e.dataset.card)));
     // beta.55(A2): [장부 안전 저장·복원·검사]와 [폰을 잃어버려도 장부 되찾기]는 [장부 지키기] 카드 하나(data-card='ledger')로 합쳤다.
-    await assert(JSON.stringify(foldedKeys) === JSON.stringify(['enroll-auto', 'enroll-manual', 'employees', 'depts', 'ledger', 'basic', 'pin', 'info']),
-      `the collapsible settings cards must be exactly [자동·수동·직원 목록·부서·장부 지키기·가게 정보·PIN·앱 정보] in order (got ${JSON.stringify(foldedKeys)})`);
+    // 1.0(PN): 가게 기본설정 맨 아래(PIN 다음)에 [바쁠 때 임시 저장] 카드(data-card='hold') — 켜지 않은 가게에도 켜는 자리로 보인다(HOLD_FEATURE).
+    await assert(JSON.stringify(foldedKeys) === JSON.stringify(['enroll-auto', 'enroll-manual', 'employees', 'depts', 'ledger', 'basic', 'pin', 'hold', 'info']),
+      `the collapsible settings cards must be exactly [자동·수동·직원 목록·부서·장부 지키기·가게 정보·PIN·임시 저장·앱 정보] in order (got ${JSON.stringify(foldedKeys)})`);
     // 위계 시각화(beta.30): 하위 카드 제목은 섹션 헤더(주항목)보다 15% 작아야 한다(20px → 17px).
     const titleSizes = await page.evaluate(() => {
       const px = el => parseFloat(getComputedStyle(el).fontSize);
-      const groupHead = [...document.querySelectorAll('.section-head:not(.fold-head) .section-title')].find(t => t.textContent.includes('직원 선금대장 등록'));
+      const groupHead = [...document.querySelectorAll('.section-head:not(.fold-head) .section-title')].find(t => t.textContent.includes('손님 선금대장 등록'));
       const cardTitle = document.querySelector('.fold-head[data-card="enroll-auto"] .section-title');
       return { group: groupHead ? px(groupHead) : 0, card: cardTitle ? px(cardTitle) : 0 };
     });
@@ -6441,7 +7191,7 @@ async function main() {
     await assert(foldedOpen.every(v => v === 'false'), `every collapsible settings card must start collapsed (got ${JSON.stringify(foldedOpen)})`);
     // 그룹 제목(섹션 헤더)은 접히지 않고 항상 보인다 — 접힘은 카드 1단까지만.
     const settingsAppText = await page.locator('.app').innerText();
-    for (const groupTitle of ['직원 선금대장 등록', '장부 지키기', '가게 기본설정']) {
+    for (const groupTitle of ['손님 선금대장 등록', '장부 지키기', '가게 기본설정']) {
       await assert(settingsAppText.includes(groupTitle), `the group header "${groupTitle}" must stay visible while its cards are collapsed`);
     }
     // 접힌 수동 등록의 본문은 DOM에 없고, 펼치면 빠른 등록 폼이 그대로 나타난다.
@@ -6525,12 +7275,12 @@ async function main() {
     await page.locator('[data-a="save-employee"]').click();
     await page.waitForTimeout(150);
 
-    // ② 직원 목록 관리 하단의 인라인 빠른 등록 폼: 부서 자동 생성 + 직원 생성 + 초기 충전(기존 open 트랜잭션 로직 재사용)
+    // ② 손님 목록 관리 하단의 인라인 빠른 등록 폼: 부서 자동 생성 + 직원 생성 + 초기 충전(기존 open 트랜잭션 로직 재사용)
     await assert(await count(page, '[data-a="quick-add-employee"]') === 1, 'inline quick-add form should replace the standalone employee-registration section');
     await assert(await count(page, '.section-title:has-text("직원 등록")') === 0, 'the old standalone "직원 등록" section must be removed');
-    await assert((await page.locator('.section-title', { hasText: '직원 목록 관리' }).count()) === 1, '직원 관리 section should be renamed to 직원 목록 관리');
-    // 용어 체계: 상위 그룹 "직원 선금대장 등록" 아래 [자동 등록]·[수동 등록] 두 카드
-    await assert((await page.locator('.section-title', { hasText: '직원 선금대장 등록' }).count()) === 1, 'settings should group enrollment under a single 직원 선금대장 등록 heading');
+    await assert((await page.locator('.section-title', { hasText: '손님 목록 관리' }).count()) === 1, '직원 관리 section should be renamed to 손님 목록 관리');
+    // 용어 체계: 상위 그룹 "손님 선금대장 등록" 아래 [자동 등록]·[수동 등록] 두 카드
+    await assert((await page.locator('.section-title', { hasText: '손님 선금대장 등록' }).count()) === 1, 'settings should group enrollment under a single 손님 선금대장 등록 heading');
     await assert((await page.locator('.section-title', { hasText: '자동 등록 — 공공기관에서 보낸 명단 받기' }).count()) === 1, 'the relay card should be titled 자동 등록 — 공공기관에서 보낸 명단 받기');
     await assert((await page.locator('.section-title', { hasText: '수동 등록' }).count()) === 1, 'a 수동 등록 card should hold the manual enrollment actions (beta.40: 제목에서 "— 직접 입력하기" 제거)');
     // 돈 오해 차단 문구는 자동 등록 카드 본문에 있다 — beta.29부터 접혀 있으므로 펼쳐서 확인한다.
@@ -6599,12 +7349,12 @@ async function main() {
     await page.waitForTimeout(150);
     await assert(await page.locator('.dept-tags .dept-tag', { hasText: 'Dept Q' }).count() > 0, 'quick add should auto-create the missing department');
 
-    // ②-1 홈 하단에서 옮겨온 "활성 직원 N명 · 잔액 합계" 요약은 [직원 목록 관리] 카드 상단에 있어야 한다.
-    //      (새 .section-title을 만들지 않는다 — e2e 계약상 "직원 목록 관리" 제목은 정확히 1개)
+    // ②-1 홈 하단에서 옮겨온 "활성 직원 N명 · 잔액 합계" 요약은 [손님 목록 관리] 카드 상단에 있어야 한다.
+    //      (새 .section-title을 만들지 않는다 — e2e 계약상 "손님 목록 관리" 제목은 정확히 1개)
     await openSettingsCard(page, 'employees');
     const mgrSummary = await page.locator('.mgr-summary').innerText();
-    await assert(mgrSummary.includes('활성 직원 2명') && mgrSummary.includes('잔액 합계 39,000원'), `직원 목록 관리 카드 상단에 활성 직원 수·잔액 합계 요약이 있어야 한다 (got "${mgrSummary.replace(/\n/g, ' ')}")`);
-    await assert((await page.locator('.section-title').allInnerTexts()).filter(t => t.includes('직원 목록 관리')).length === 1, 'the moved summary must not introduce a second 직원 목록 관리 section title');
+    await assert(mgrSummary.includes('손님 2명') && mgrSummary.includes('잔액 합계 39,000원'), `손님 목록 관리 카드 상단에 활성 직원 수·잔액 합계 요약이 있어야 한다 (got "${mgrSummary.replace(/\n/g, ' ')}")`);
+    await assert((await page.locator('.section-title').allInnerTexts()).filter(t => t.includes('손님 목록 관리')).length === 1, 'the moved summary must not introduce a second 손님 목록 관리 section title');
 
     const afterQuickAdd = await readDb(page);
     const empA = afterQuickAdd.employees.find(e => e.name === 'User A');
@@ -6613,7 +7363,7 @@ async function main() {
     const openTxQ = afterQuickAdd.transactions.find(tx => tx.employeeId === empQ.id && tx.type === 'open');
     await assert(Boolean(openTxQ) && Number(openTxQ.amount) === 12000, 'quick add initial balance should be recorded via the existing charge (open) transaction logic');
 
-    // ③ 직원 목록 관리 행에서 전화번호 등록 + 문자 안내 동의 (이 폰에만 저장)
+    // ③ 손님 목록 관리 행에서 전화번호 등록 + 문자 안내 동의 (이 폰에만 저장)
     await page.locator(`[data-a="toggle-dept"][data-dept="Dept Q"]`).click();
     await expandEmpRow(page, empQ.id);// beta.53: 직원 행은 한 줄로 시작 — 펼쳐야 전화 칸이 보인다
     // beta.55(C12): 전화번호는 앱 안 입력창으로 받는다(기본 팝업 없음).
@@ -6634,12 +7384,12 @@ async function main() {
     await assert(await count(page, '.group-head') === 2, 'home should render one collapsible header per group (Dept A / Dept Q)');
     await assert(await count(page, '.card.employee') === 0, 'with more than one group, home groups must start collapsed');
     const collapsedHead = await page.locator('.group-head').first().innerText();
-    await assert(/직원 \d+명/.test(collapsedHead), `a collapsed group header must show the member count (got "${collapsedHead.replace(/\n/g, ' ')}")`);
+    await assert(/손님 \d+명/.test(collapsedHead), `a collapsed group header must show the member count (got "${collapsedHead.replace(/\n/g, ' ')}")`);
     await assert(/[\d,]+원/.test(collapsedHead), `a collapsed group header must show the balance subtotal (got "${collapsedHead.replace(/\n/g, ' ')}")`);
     await assert(collapsedHead.includes('▶'), 'a collapsed group header must show a ▶ affordance');
     const headBox = await page.locator('.group-head').first().boundingBox();
     await assert(Boolean(headBox) && headBox.height >= 48, `a group header must be a comfortable tap target on a phone (got ${headBox && Math.round(headBox.height)}px)`);
-    // 하단 요약은 홈에서 제거되어 설정 > 직원 목록 관리로 옮겨졌다.
+    // 하단 요약은 홈에서 제거되어 설정 > 손님 목록 관리로 옮겨졌다.
     await assert(!(await page.locator('.app').innerText()).includes('잔액 합계'), 'the "잔액 합계" summary must no longer sit at the bottom of home');
 
     // (e) 검색 결과가 딱 1명이면 그룹 헤더 없이 "확대 카드" 한 장만 남는다(손님 앞에서 동료 정보 비노출).
@@ -7001,12 +7751,12 @@ async function main() {
     }), { ts: prevTs });
     await resealChain(page);
 
-    // (3) beta.29: 홈 상단 [장부 저장] 상시 버튼 폐지 → ① [직원 목록 관리] 바로가기 ② 30일 백업 리마인더 배너로 대체.
+    // (3) beta.29: 홈 상단 [장부 저장] 상시 버튼 폐지 → ① [손님 목록 관리] 바로가기 ② 30일 백업 리마인더 배너로 대체.
     await page.reload({ waitUntil: 'load' });
     await unlock();
     await page.waitForSelector('[data-a="screen"][data-screen="home"]');
     await assert(await count(page, '[data-a="monthly-backup-now"]') === 0, 'the always-on [장부 저장] top-bar button must be gone (beta.29)');
-    await assert(await count(page, '.top .tool [data-a="go-employees"]') === 1, 'the home top bar must carry the [직원 목록 관리] shortcut instead');
+    await assert(await count(page, '.top .tool [data-a="go-employees"]') === 1, 'the home top bar must carry the [손님 목록 관리] shortcut instead');
     await assert(await count(page, '.top .tool [data-a="reset-filter"]') === 0, '[검색 초기화] must leave the top bar (it moves next to the search input)');
     // 검색 ✕: 지울 것이 없으면 없다 → 검색어를 넣으면 검색창 옆에 나타나고, 누르면 검색어가 지워진다.
     await assert(await count(page, '.filter-row [data-a="reset-filter"]') === 0, 'the search-clear ✕ must not render while there is nothing to clear');
@@ -7018,11 +7768,11 @@ async function main() {
     await page.waitForTimeout(150);
     await assert((await page.locator('#searchInput').inputValue()) === '', 'tapping ✕ must clear the search query');
     await assert(await count(page, '.filter-row [data-a="reset-filter"]') === 0, 'the ✕ must disappear again once the query is cleared');
-    // [직원 목록 관리] 바로가기: 설정 화면의 직원 목록 카드를 자동 펼침으로 연다(모달 아님 — 모달 중첩 미지원 구조).
+    // [손님 목록 관리] 바로가기: 설정 화면의 직원 목록 카드를 자동 펼침으로 연다(모달 아님 — 모달 중첩 미지원 구조).
     await page.locator('.top .tool [data-a="go-employees"]').click();
     await page.waitForTimeout(200);
     await assert((await page.locator('.fold-head[data-card="employees"]').getAttribute('aria-expanded')) === 'true',
-      'the home [직원 목록 관리] shortcut must open settings with the employees card expanded');
+      'the home [손님 목록 관리] shortcut must open settings with the employees card expanded');
     await assert(await count(page, '.mgr-summary') === 1, 'the expanded employees card must show its summary right away');
     await page.locator('[data-a="screen"][data-screen="home"]').click();
     await page.waitForTimeout(150);
@@ -7049,10 +7799,21 @@ async function main() {
     await page.waitForSelector('[data-a="screen"][data-screen="home"]');
     await assert(await count(page, '.guard-banner[data-a="backup-now"]') === 1, 'a 40-day-old backup with newer transactions must raise the backup banner');
     await assert((await page.locator('.guard-banner').innerText()).includes('백업한 지 오래됐어요'), 'the stale banner must say the ledger has not been backed up for a long time');
-    // ✕로 닫으면 이번 실행 동안만 숨는다(다른 배너와 같은 규칙).
+    // 1.0(I2, §2.4-5a · R3): ✕는 '이번 실행 동안'이 아니라 7일 미루기다(기기에 backupNag.snoozeUntil) — 다시 열어도 그 사이에는 뜨지 않는다.
     await page.locator('.guard-banner [data-a="dismiss-guard-banner"]').click();
     await page.waitForTimeout(150);
-    await assert(await count(page, '.guard-banner') === 0, 'dismissing the banner must hide it for this session');
+    await assert(await count(page, '.guard-banner') === 0, 'dismissing the banner must hide it');
+    await page.reload({ waitUntil: 'load' });
+    await unlock();
+    await page.waitForTimeout(400);
+    {
+      const nag = (await readDb(page)).meta.find(r => r.key === 'backupNag');
+      const z = nag && nag.value && nag.value.snoozeUntil;
+      await assert(await count(page, '.guard-banner') === 0 && typeof z === 'number' && Math.abs(z - (Date.now() + 7 * 86400000)) < 3600000,
+        `the dismissed backup banner must stay away after reopening — snoozed 7 days on the device (backupNag ${JSON.stringify(nag && nag.value)})`);
+    }
+    // 미룬 기한을 지우고(= 7일이 지난 날) 다시 열면 배너가 돌아온다 → 이어서 배너 본문을 누르는 흐름을 본다.
+    await page.evaluate(() => new Promise((resolve, reject) => { const req = indexedDB.open('prepaid-ledger-db'); req.onerror = () => reject(req.error); req.onsuccess = () => { const tx = req.result.transaction(['meta'], 'readwrite'); tx.objectStore('meta').put({ key: 'backupNag', value: { told: true } }); tx.oncomplete = () => resolve(true); tx.onerror = () => reject(tx.error); }; }));
     await page.reload({ waitUntil: 'load' });
     await unlock();
     await page.waitForSelector('.guard-banner', { timeout: 8000 });
@@ -7126,7 +7887,7 @@ async function main() {
         const url = String(u);
         if (url.includes('/api/challenge')) {
           const pub = await crypto.subtle.importKey('spki', b2u(pubKey).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('TESTTOKEN'));
+          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(ct) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (url.includes('/api/ledger-backup')) {
@@ -7324,7 +8085,7 @@ async function main() {
         const url = String(u);
         if (url.includes('/api/challenge')) {
           const pub = await crypto.subtle.importKey('spki', b2u(pubKey).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('TESTTOKEN'));
+          const ct = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, new TextEncoder().encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(ct) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (url.includes('/api/contact')) return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -7591,7 +8352,9 @@ async function main() {
     await page.waitForTimeout(300);
     {
       const m46 = (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
-      await assert(m46.inboxCountCache === 2, `a successful inbox-count must persist the last-known badge to meta.inboxCountCache (got ${JSON.stringify(m46.inboxCountCache)})`);
+      // 1.0(I2, §12-5 e): 저장 모양은 {n, at}(마지막으로 답을 받은 시각 — 하루 한 번 규칙이 재시작 뒤에도 이어진다).
+      const c46 = m46.inboxCountCache;
+      await assert(!!c46 && typeof c46 === 'object' && c46.n === 2 && c46.at > 0, `a successful inbox-count must persist the last-known badge and when it was checked to meta.inboxCountCache {n, at} (got ${JSON.stringify(c46)})`);
     }
     // (b) 조회 실패(네트워크 오류) = 배지 유지 — 지우지 않는다
     inboxCountBody = 'netfail';
@@ -7974,7 +8737,7 @@ async function main() {
         if (url.includes('/api/approve')) { window.__approveCalls.push(url); return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } }); }
         if (url.includes('/api/challenge')) {
           const pk = await crypto.subtle.importKey('spki', b2u(pubKey).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKEN'));
+          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(cc) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (url.includes('/api/ledger-backup')) return new Response('{"ok":true,"updated_at":"2026-08-01T00:00:00Z"}', { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -8100,7 +8863,7 @@ async function main() {
         }
         if (url.includes('/api/challenge')) {
           const pk = await crypto.subtle.importKey('spki', b2u(pubKey).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKEN'));
+          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(cc) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (url.includes('/api/ledger-backup')) return new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -8502,7 +9265,7 @@ async function main() {
     const pinHash = crypto.createHash('sha256').update('1234').digest('hex');
     // 시드 → 리로드 → PIN 해제까지 한 번에. 직원·거래는 매번 새로 깔고(clear) 나머지 메타는 인자로 덧붙인다.
     const seedHome = async (emps, extraMeta = {}) => {
-      await page.evaluate(({ emps, hash, t, extraMeta }) => new Promise((resolve, reject) => {
+      await page.evaluate(({ tv, emps, hash, t, extraMeta }) => new Promise((resolve, reject) => {
         const req = indexedDB.open('prepaid-ledger-db');
         req.onerror = () => reject(req.error);
         req.onsuccess = () => {
@@ -8515,7 +9278,7 @@ async function main() {
             ts.put({ id: 'grp-tx-' + i, employeeId: e.id, type: 'open', amount: e.amount || 1000, beforeBalance: 0, afterBalance: e.amount || 1000, reason: '초기 선입금 등록', note: '', targetTransactionId: null, signatureData: '', signatureHash: '', txHash: '', prevHash: '', createdAt: t });
           });
           ms.put({ key: 'setupComplete', value: true });
-          ms.put({ key: 'termsAgreedAt', value: t });
+          ms.put({ key: 'termsAgreedAt', value: t }); ms.put({ key: 'termsAgreedVer', value: tv });
           ms.put({ key: 'storeRegisterPending', value: false });
           ms.put({ key: 'pinHash', value: hash });
           ms.put({ key: 'shopName', value: 'Harness Shop' });
@@ -8524,7 +9287,7 @@ async function main() {
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => reject(tx.error);
         };
-      }), { emps, hash: pinHash, t: Date.now(), extraMeta });
+      }), { tv: TERMS_VER, emps, hash: pinHash, t: Date.now(), extraMeta });
       await resealChain(page);
       await page.reload({ waitUntil: 'load' });
       await unlock();
@@ -8533,7 +9296,7 @@ async function main() {
     const groupTitles = async () => (await page.locator('.group-title').allInnerTexts()).map(t => t.trim());
     const filterOptions = async () => (await page.locator('#deptFilterSelect option').allInnerTexts()).map(t => t.trim());
     const balanceOfId = (db, id) => db.transactions.filter(tx => tx.employeeId === id).reduce((s, tx) => s + (tx.type === 'use' ? -Number(tx.amount || 0) : Number(tx.amount || 0)), 0);
-    // 설정 > 직원 목록 관리는 부서별 아코디언이다(펼침 상태가 세션 내 유지됨) — 이름으로 행을 찾아 [수정]을 연다.
+    // 설정 > 손님 목록 관리는 부서별 아코디언이다(펼침 상태가 세션 내 유지됨) — 이름으로 행을 찾아 [수정]을 연다.
     const openEditFor = async (name) => {
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
       await openSettingsCard(page, 'employees');// beta.29: 직원 목록 카드도 접힌다
@@ -8571,7 +9334,7 @@ async function main() {
         const url = String(u);
         if (url.includes('/api/challenge')) {
           const pk = await crypto.subtle.importKey('spki', b2u(pub).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, new TextEncoder().encode('TESTTOKEN'));
+          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, new TextEncoder().encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return new Response(JSON.stringify({ challenge_ct: u2b(cc) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
         if (url.includes('/api/ledger-backup')) return new Response('{"ok":true,"updated_at":"2026-07-01T00:00:00Z"}', { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -8614,7 +9377,7 @@ async function main() {
     await assert(bfDb.employees.filter(e => !e.isDeleted).length === 4, 'the roster should add exactly one new employee (2 matched + 1 new)');
     let bfTitles = await groupTitles();
     await assert(bfTitles.length === 1 && bfTitles[0] === '강남구청 세무과', `a partially-matched roster must leave one single home group titled "기관명 부서명", not split the department in two (got ${JSON.stringify(bfTitles)})`);
-    await assert((await page.locator('.group-meta').first().innerText()).includes('직원 4명'), 'the single group should hold all four employees');
+    await assert((await page.locator('.group-meta').first().innerText()).includes('손님 4명'), 'the single group should hold all four employees');
     await assert(await count(page, '.card.empty') === 0, 'the stale department filter must heal itself instead of showing an empty home');
     await assert((await page.locator('#deptFilterSelect').inputValue()) === '', 'a department filter whose group key no longer exists should fall back to 전체 소속');
 
@@ -8670,7 +9433,7 @@ async function main() {
       `home groups must sort 공공기관(기관→부서) first, then ALL other groups as one 가나다 block (expected ${JSON.stringify(ordExpected)}, got ${JSON.stringify(ordTitles)})`);
     const ordOpts = (await filterOptions()).slice(1);
     await assert(ordOpts.join('|') === ordExpected.join('|'), `the department filter must follow the same group order (got ${JSON.stringify(ordOpts)})`);
-    // 설정 > 직원 목록 관리도 같은 원칙으로 정렬된다(그룹핑 키는 결합 라벨 그대로 — 순서만 맞춘다).
+    // 설정 > 손님 목록 관리도 같은 원칙으로 정렬된다(그룹핑 키는 결합 라벨 그대로 — 순서만 맞춘다).
     await page.locator('[data-a="screen"][data-screen="settings"]').click();
     await openSettingsCard(page, 'employees');// beta.29: 직원 목록 카드도 접힌다
     await page.waitForTimeout(200);
@@ -8679,7 +9442,7 @@ async function main() {
     // 정렬 1차키는 회사명('한빛물산')이므로 "한빛물산 영업1팀"은 홈의 '한빛물산'과 같은 자리에 들어간다.
     const mgrExpected = ['강남구청 세무과', '강남구청 총무과', '서초구청 세무과', '가나상사', '가정지원과', '개인', '한빛물산 영업1팀', '흥부식당 배달팀'];
     await assert(mgrTitles.join('|') === mgrExpected.join('|'),
-      `설정 > 직원 목록 관리 groups must follow the same order as home (expected ${JSON.stringify(mgrExpected)}, got ${JSON.stringify(mgrTitles)})`);
+      `설정 > 손님 목록 관리 groups must follow the same order as home (expected ${JSON.stringify(mgrExpected)}, got ${JSON.stringify(mgrTitles)})`);
     await page.locator('[data-a="screen"][data-screen="home"]').click();
     await page.waitForTimeout(150);
 
@@ -8807,7 +9570,7 @@ async function main() {
     await assert(await count(page, '.group-head') === 2 && await count(page, '.card.employee') === 0, 'clearing the 소속 filter must return to the normal state (both collapsed)');
 
     // ───────────────────────────────────────────────────────────────
-    // (6-b) beta.53 현장 보고: 개인 손님 20명(소속 '개인' 한 그룹)을 수동 등록하자 설정 > 직원 목록 관리가 끝없이 길어지고,
+    // (6-b) beta.53 현장 보고: 개인 손님 20명(소속 '개인' 한 그룹)을 수동 등록하자 설정 > 손님 목록 관리가 끝없이 길어지고,
     //       홈도 그룹이 하나라서 20명이 늘 펼쳐진 채 접을 수조차 없었다.
     //   ① 설정 직원 행은 기본 한 줄(이름·잔액·[관리 ▸]) — 펼친 직원만 전화·수정·충전·조정·숨김이 생긴다.
     //   ② 홈 그룹이 하나여도 인원이 HOME_SINGLE_GROUP_AUTO_OPEN_MAX(8) 초과면 접힌 채 시작하고 탭으로 열고 닫는다.
@@ -8820,7 +9583,7 @@ async function main() {
       await assert(await count(page, '.card.employee') === 0, 'beta.53: a single home group with 20 members must start collapsed (it used to be force-opened)');
       await assert((await page.locator('.group-head').getAttribute('aria-expanded')) === 'false', 'a collapsed single big group must report aria-expanded=false');
       await assert((await page.locator('.group-head').getAttribute('data-filter')) === null, 'with no search or filter the header must not be in filter mode');
-      await assert((await page.locator('.group-head').innerText()).includes('직원 20명'), 'the collapsed header must still show the member count');
+      await assert((await page.locator('.group-head').innerText()).includes('손님 20명'), 'the collapsed header must still show the member count');
       await page.locator('.group-head').click();
       await page.waitForTimeout(150);
       await assert(await count(page, '.card.employee') === 20 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'true', 'tapping the single big group must open all 20 members');
@@ -8863,7 +9626,7 @@ async function main() {
       }));
       await assert(one.open.join(',') === 'p-05' && one.phone === 1 && one.topupIds.join(',') === 'p-05', `toggling one row must expand only that employee (got ${JSON.stringify(one)})`);
       await assert(one.aria === 'true' && one.label.includes('접기'), `an expanded row must say [접기 ▾] and report aria-expanded=true (got ${JSON.stringify(one)})`);
-      await assert(one.detail.includes('개인') && one.detail.includes('현재 잔액 14,000원') && one.detail.includes('번호 등록'), `the expanded detail must keep the existing 소속·잔액·전화 content (got "${one.detail.replace(/\n/g, ' ')}")`);
+      await assert(one.detail.includes('개인') && one.detail.includes('현재 잔액 14,000원') && one.detail.includes('문자 받을 번호 등록'), `the expanded detail must keep the existing 소속·잔액·전화 content (got "${one.detail.replace(/\n/g, ' ')}")`);
       // 펼친 행 안의 버튼은 같은 data-a 그대로 동작한다 — 충전 모달
       await page.locator('[data-a="topup"][data-id="p-05"]').click();
       await page.waitForSelector('#topupAmount', { timeout: 5000 });
@@ -8995,7 +9758,7 @@ async function main() {
       await page.locator('.group-head').click();
       await page.waitForTimeout(150);
       await assert(await count(page, '.card.employee') === 0 && (await page.locator('.group-head').getAttribute('aria-expanded')) === 'false', `beta.65: a single small group must collapse on tap (got ${await count(page, '.card.employee')} cards)`);
-      await assert((await page.locator('.group-head').innerText()).includes('▶') && (await page.locator('.group-head').innerText()).includes('직원 8명'), 'the collapsed small group must show ▶ and keep its member count');
+      await assert((await page.locator('.group-head').innerText()).includes('▶') && (await page.locator('.group-head').innerText()).includes('손님 8명'), 'the collapsed small group must show ▶ and keep its member count');
       await page.locator('.group-head').click();
       await page.waitForTimeout(150);
       await assert(await count(page, '.card.employee') === 8, 'beta.65: and expand again on the next tap');
@@ -9453,7 +10216,10 @@ async function main() {
       'choice-pick',
       // beta.60: 복구 화면 ① [백업 암호로 비밀번호 다시 정하기]와 그 다음 화면의 [그만두기]. 원장을 쓰지 않는다 — ①은 이 기기의 백업 암호가
       //   맞을 때만 '새 비밀번호 정하기'(메모리 상태)로 넘어가고, 백업 암호를 정한 적 없는 기기에서는 무동작이다(beta60a가 봉인).
-      'pin-recover-pass', 'pin-newpin-cancel'].sort();
+      'pin-recover-pass', 'pin-newpin-cancel',
+      // 1.0(PN): 손님 화면의 임시 저장 셋 — [확인 번호로 임시 저장]·번호 판 숫자·판 [뒤로]. 쓸 수 있는 것은 meta.holdQueue 한 건 더하기와
+      //   meta.holdFails(틀린 횟수)뿐이다(앱의 holdLockedWrite가 두 키 밖을 거절). 판이 열려 있지 않으면 무동작 — 아래 8-e2 스윕과 hold.e2e LOCK이 봉인.
+      'cust-hold-start', 'hold-key', 'hold-pad-back'].sort();
     await assert(!lockAllowed.includes('cust-compose-back'), 'the removed [뒤로] action (cust-compose-back) must not linger in the lock allowlist');
     await assert(!lockAllowed.includes('cust-amt-next'), 'the removed intermediate step (cust-amt-next) must not linger in the lock allowlist');
     await assert(JSON.stringify(lockAllowed) === JSON.stringify(expectedAllowed), `the lock allowlist must stay exactly the PIN/customer actions (got ${JSON.stringify(lockAllowed)})`);
@@ -11418,7 +12184,7 @@ async function main() {
         if (url.includes('/api/ledger-backup')) return json('{"ok":true,"updated_at":"2026-08-01T00:00:00Z"}');
         if (url.includes('/api/challenge')) {
           const pk = await crypto.subtle.importKey('spki', b2u(pubKey).buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKEN'));
+          const cc = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pk, enc.encode('TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='));
           return json(JSON.stringify({ challenge_ct: u2b(cc) }));
         }
         return orig(u, o);
@@ -11720,6 +12486,7 @@ async function main() {
       `the browser console must stay clean — ${consoleUnexpected.length} unexpected error/warning(s): ${JSON.stringify([...new Set(consoleUnexpected)].slice(0, 5))}`);
     await assert(consoleOverflow.length === 0,
       `known harness-induced console noise must not grow: ${JSON.stringify(consoleOverflow)}`);
+    { const nagBad = nagCheck(Object.keys(NAG_EXPECT)); await assert(nagBad.length === 0 || !!process.env.E2E_FIRST_NAG_KEEP, `first-record nag auto-close count per block must match (a nag in the wrong place must not pass silently): ${JSON.stringify(nagBad)}`); }
     await assert(!consoleProblems.some(m => /innerHTML/.test(m)),
       `no render may fail with an innerHTML replacement error (onInput→render re-entrancy): ${JSON.stringify(consoleProblems.filter(m => /innerHTML/.test(m)).slice(0, 2))}`);
 
