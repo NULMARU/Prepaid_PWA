@@ -21,6 +21,6 @@
   },
   "homepage": "https://github.com/NULMARU/Prepaid_PWA#readme",
   "devDependencies": {
-    "playwright": "^1.61.1"
+    "playwright": "1.66.0"
   }
 }

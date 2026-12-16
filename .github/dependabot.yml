@@ -1,0 +1,28 @@
+# 의존성 갱신 알림(무료) — 주 1회, 한국 시각 월요일 오전.
+# · github-actions: pages.yml의 액션은 커밋 SHA로 고정돼 있다. 새 판이 나오면 SHA와 줄 끝 태그 주석을 함께 바꾸는 끌어오기 요청이 온다.
+# · npm: 리포 루트의 Playwright(하니스·CI 기동 스모크 전용 — 앱에 실리지 않는다). package.json과 package-lock.json을 함께 바꾼다.
+#   ⚠️ Playwright를 올리면 브라우저 빌드도 바뀐다 — CI는 그 버전의 install로 받으니 그대로 맞지만, 로컬 하니스는 `npm ci` 뒤
+#   `npx playwright install chromium`이 필요하다. 합치기 전에 로컬에서 verify-all을 한 번 돌릴 것.
+# server/(wrangler)는 운영자가 배포 때 직접 올리므로 여기서 다루지 않는다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 2

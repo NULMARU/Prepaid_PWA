@@ -1,6 +1,18 @@
 node_modules/
-package-lock.json
+# package-lock.json은 커밋한다 — CI가 npm ci로 같은 Playwright 버전을 받는다(2026-12 보안 점검 20번)
 test-results/
+
+# 비밀값·서명 키 — 어떤 폴더에 생겨도 커밋되지 않게(2026-12 보안 점검 참고). twa/에서 빌드하면 서명 키가 생긴다.
+.env*
+.dev.vars
+.dev.vars.*
+*.pem
+*.keystore
+*.jks
+*.p12
+
+# 배포 때 GitHub Actions가 만드는 앱 주소 폴더(허용 목록) — 로컬에서 같은 단계를 돌려 봐도 커밋하지 않는다
+/_site/
 .DS_Store
 harness/screenshots/
 
