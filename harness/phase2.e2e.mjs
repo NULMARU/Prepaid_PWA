@@ -1,9 +1,25 @@
 // 다자간 연동 엔드투엔드 검증 (Cloudflare/실키 불필요).
 // 실제 Worker 로직(handle) + 메모리 store + 목 LOCALDATA로 암호 전 구간 증명.
 import worker, { handle, makeMemoryStore, makeD1Store, maybeWeeklySnapshot, buildAdminSnapshot, nextDailyRunAfter } from '../server/src/worker.js';
+import * as WORKER from '../server/src/worker.js'; // 보완(V1) 단위 검사용 — 없는 이름은 undefined(수정 전 서버에서도 하니스가 뜬다)
 
 const subtle = globalThis.crypto.subtle;
 const encU = new TextEncoder(), decU = new TextDecoder();
+// 시험용 가게 식별번호(2026-12 보안 수정): 서버는 관리번호 모양(`0000000-000-0000-00000`)과 진단용 `__diag_…`만 받는다.
+// 하니스 안의 이름표('MGT-0001' 등)를 같은 실행 안에서 늘 같은 관리번호 모양 값으로 바꾼다. 앞자리 9는 실제 개방자치단체코드와 겹치지 않게.
+const vidSeen = new Map();
+function vid(label, mid = '101') {
+  const s = String(label);
+  if (s.startsWith('__diag_')) return s;
+  let h = 0xcbf29ce484222325n;
+  for (const ch of s) { h ^= BigInt(ch.codePointAt(0)); h = (h * 0x100000001b3n) & 0xffffffffffffffffn; }
+  const d = h.toString().padStart(20, '0');
+  const id = '9' + d.slice(0, 6) + '-' + mid + '-' + d.slice(6, 10) + '-' + d.slice(10, 15);
+  const prev = vidSeen.get(id);
+  if (prev != null && prev !== s) throw new Error('vid 충돌: ' + prev + ' / ' + s);
+  vidSeen.set(id, s);
+  return id;
+}
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? '✅' : '❌') + ' ' + m); };
 
@@ -33,11 +49,11 @@ function assignDuplicateSuffix(rows){const g=new Map();rows.forEach(r=>{const k=
 // 실제로 있고 상호가 일치하는지"를 대조한다. 아래 call()은 /api/register-key 호출을 만나면
 // 그 가게를 자동으로 카탈로그에 등재해 준다(기존 시나리오가 전부 '실존 가게'로 동작하게).
 // 실존/이름 불일치·공공API 장애 회귀는 등재를 건너뛰는 callRaw()로 직접 호출해 검증한다.
-const publicCatalog = new Map([['MGT-0001', '정식김밥'], ['MGT-0002', '한밭식당']]);
+const publicCatalog = new Map([[vid('MGT-0001'), '정식김밥'], [vid('MGT-0002'), '한밭식당']]);
 const seedStore = (id, name) => publicCatalog.set(String(id), String(name == null ? '' : name));
 
 const callRaw = (store, env, method, path, body) =>
-  handle(new Request('http://x' + path, body !== undefined
+  handle(new Request('http://localhost' + path, body !== undefined
     ? { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
     : { method }), env, store);
 const call = (store, env, method, path, body) => {
@@ -47,7 +63,7 @@ const call = (store, env, method, path, body) => {
 };
 // 헤더(X-Agency-Token 등)까지 지정해야 하는 호출용.
 const callH = (store, env, method, path, body, headers) =>
-  handle(new Request('http://x' + path, { method, headers: { 'content-type': 'application/json', ...(headers||{}) }, body: body !== undefined ? JSON.stringify(body) : undefined }), env, store);
+  handle(new Request('http://localhost' + path, { method, headers: { 'content-type': 'application/json', ...(headers||{}) }, body: body !== undefined ? JSON.stringify(body) : undefined }), env, store);
 
 // 소유 증명 챌린지-응답 전 과정을 실제 RSA 키로 수행 → auth_token(base64) 문자열 반환.
 async function getAuthToken(store, env, restaurant_id, privateKey) {
@@ -151,7 +167,17 @@ function memoryTweak(store) {
     counter(name) { return d().counters.get(name) || 0; },
     setCounter(name, v) { d().counters.set(name, v); },
     seedLegacyKeycheck(k) { if (store._seedLegacyKeycheck) store._seedLegacyKeycheck(k); else d().keychecks.set(k.institution + '\u0000' + k.department + '\u0000' + k.restaurant_id, { ...k }); },
-    agePending(sid, ts) { const x = d().summaries.find(y => y.id === sid); if (x) x.created_at = ts; }
+    agePending(sid, ts) { const x = d().summaries.find(y => y.id === sid); if (x) x.created_at = ts; },
+    // ── 2026-12 보안 수정 ──
+    seenAt(kind, key) { return d().seenAt ? (d().seenAt.get(kind + '\u0000' + key) ?? null) : undefined; },
+    setSeenAt(kind, key, ts) { if (d().seenAt) d().seenAt.set(kind + '\u0000' + key, ts); },
+    seenHas(kind, key) { return ({ inst: d().seenInstitutions, dept: d().seenDepartments, rest: d().seenRestaurants })[kind].has(key); },
+    personRows(rid) { return d().keychecksPerson ? [...d().keychecksPerson.values()].filter(x => x.restaurant_id === rid).map(x => ({ ...x })) : []; },
+    setPersonCheckedAt(rid, ts) { for (const x of (d().keychecksPerson || new Map()).values()) if (x.restaurant_id === rid) x.checked_at = ts; },
+    registeredAt(rid) { const k = d().keys.get(rid); return k ? k.registered_at : null; },
+    hasKey(rid) { return d().keys.has(rid); },
+    realBackupTotal() { return store._realBackupTotal ? store._realBackupTotal() : null; },
+    counterNames() { return [...d().counters.keys()]; }
   };
 }
 function d1Tweak(db, hooks) {
@@ -187,6 +213,27 @@ function d1Tweak(db, hooks) {
     openChallenges(rid) { return one('SELECT COUNT(*) c FROM auth_challenge WHERE restaurant_id=? AND expires_at>?', rid, Date.now()).c; },
     otpAttempts(emailHash) { const r = one('SELECT attempts FROM agency_otp WHERE email=?', emailHash); return r ? r.attempts : null; },
     pendingCount(rid) { return one("SELECT COUNT(*) c FROM deposit_summary WHERE restaurant_id=? AND status='PENDING'", rid).c; },
+    // ── 2026-12 보안 수정 ──
+    seenAt(kind, key) {
+      const [tb, col] = ({ inst: ['seen_institution', 'name'], dept: ['seen_department', 'key'], rest: ['seen_restaurant', 'restaurant_id'] })[kind];
+      try { const r = one('SELECT last_seen_at FROM ' + tb + ' WHERE ' + col + '=?', key); return r ? r.last_seen_at : null; } catch (_) { return undefined; }
+    },
+    setSeenAt(kind, key, ts) {
+      const [tb, col] = ({ inst: ['seen_institution', 'name'], dept: ['seen_department', 'key'], rest: ['seen_restaurant', 'restaurant_id'] })[kind];
+      db.prepare('UPDATE ' + tb + ' SET last_seen_at=? WHERE ' + col + '=?').run(ts, key);
+    },
+    seenHas(kind, key) {
+      const [tb, col] = ({ inst: ['seen_institution', 'name'], dept: ['seen_department', 'key'], rest: ['seen_restaurant', 'restaurant_id'] })[kind];
+      return !!one('SELECT 1 c FROM ' + tb + ' WHERE ' + col + '=?', key);
+    },
+    personRows(rid) { try { return db.prepare('SELECT * FROM agency_keycheck_person WHERE restaurant_id=?').all(rid).map(x => ({ ...x })); } catch (_) { return []; } },
+    setPersonCheckedAt(rid, ts) { db.prepare('UPDATE agency_keycheck_person SET checked_at=? WHERE restaurant_id=?').run(ts, rid); },
+    registeredAt(rid) { const r = one('SELECT registered_at FROM public_key_registry WHERE restaurant_id=?', rid); return r ? r.registered_at : null; },
+    hasKey(rid) { return !!one('SELECT 1 c FROM public_key_registry WHERE restaurant_id=?', rid); },
+    counterNames() { return db.prepare('SELECT name FROM stats_counter').all().map(x => x.name); },
+    realBackupTotal() {
+      return one('SELECT (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive_seg) c').c;
+    },
     // 실제 D1 경로의 단계 실패: feedback 테이블을 잠시 다른 이름으로 치워 그 단계만 던지게 한다.
     // 고아 조각 단계는 조각 테이블을 치워 실패시킨다(같은 테이블을 쓰는 ⑤⑥도 그 실행에서는 함께 실패한다).
     failCleanupStep(name) {
@@ -226,7 +273,7 @@ async function beta55Suite(label, store, tw) {
   let r, jb;
 
   // ── 0) 핵심 흐름(T4): 등록 → 제출 → 수신함 → 승인 → 72시간 만료 cron → 해제·30일 휴지통 비우기 ──
-  const RC = P + 'CORE';
+  const RC = vid(P + 'CORE');
   const kC = await mk();
   r = await reg(RC, kC, { district: '서울특별시 광진구' });
   ok(r.status === 200, T('핵심: 등록 200'));
@@ -268,7 +315,7 @@ async function beta55Suite(label, store, tw) {
   ok((await call(store, env, 'POST', '/api/challenge', { restaurant_id: RC })).status === 404, T('핵심: 비운 뒤 챌린지 404'));
 
   // ── 1) E-1: 무인증 챌린지로 슬롯을 채워도 사장님은 챌린지를 받아 쓸 수 있다 ──
-  const R1 = P + 'CHAL';
+  const R1 = vid(P + 'CHAL');
   const k1 = await mk();
   await reg(R1, k1);
   for (let i = 0; i < 5; i++) await call(store, env, 'POST', '/api/challenge', { restaurant_id: R1 }); // 공격자가 5칸을 채움
@@ -285,22 +332,22 @@ async function beta55Suite(label, store, tw) {
   ok(tw.openChallenges(R1) <= 5, T('E-1: 미만료 챌린지 행 수 상한 5 유지'));
 
   // ── 2) E-2c: 공개키는 실제 RSA-OAEP 공개키여야 한다 ──
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: P + 'BADKEY', restaurant_name: '깨진키식당', public_key: 'QUJDRA==' });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'BADKEY'), restaurant_name: '깨진키식당', public_key: 'QUJDRA==' });
   ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('E-2c: 열리지 않는 공개키는 400 invalid_public_key'));
-  r = await call(store, env, 'GET', '/api/public-key?restaurant_id=' + P + 'BADKEY');
+  r = await call(store, env, 'GET', '/api/public-key?restaurant_id=' + vid(P + 'BADKEY'));
   ok(r.status === 404, T('E-2c: 거절된 키는 저장되지 않음'));
   const kp1024 = await subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: P + 'WEAKKEY', restaurant_name: '약한키식당', public_key: b64(await subtle.exportKey('spki', kp1024.publicKey)) });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'WEAKKEY'), restaurant_name: '약한키식당', public_key: b64(await subtle.exportKey('spki', kp1024.publicKey)) });
   ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('E-2c: 1024비트 RSA는 400(2048~4096만)'));
   const kpEc = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: P + 'ECKEY', restaurant_name: '타원키식당', public_key: b64(await subtle.exportKey('spki', kpEc.publicKey)) });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'ECKEY'), restaurant_name: '타원키식당', public_key: b64(await subtle.exportKey('spki', kpEc.publicKey)) });
   ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('E-2c: RSA가 아닌 공개키(EC)는 400'));
   // 다른 열쇠 재등록(소유 증명) 경로도 같은 검사를 거친다.
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R1, restaurant_name: '시험식당' + R1, public_key: 'QUJDRA==', auth_token: await tok(R1, k1) });
   ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('E-2c: 키 교체 경로도 깨진 키는 400'));
 
   // ── 3) E-2b: 운영자가 휴지통에 넣은 가게는 7일간 다른 열쇠로 인수할 수 없다 ──
-  const R3 = P + 'LOCK';
+  const R3 = vid(P + 'LOCK');
   const k3 = await mk(), k3b = await mk();
   await reg(R3, k3);
   r = await callH(store, env, 'POST', '/api/admin/deregister', { restaurant_id: R3, confirm_id: R3, reason_code: 'squatting' }, ADMH);
@@ -325,7 +372,7 @@ async function beta55Suite(label, store, tw) {
   r = await reg(R3, k3b);
   ok(r.status === 200 && !(await jsonOf(r)).reactivated, T('E-2b: 7일이 지나면 다른 열쇠 인수 200(선착순 인수 규칙 그대로)'));
   // 사장님 스스로의 해제(소유 증명)는 잠그지 않는다.
-  const R3o = P + 'SELF';
+  const R3o = vid(P + 'SELF');
   const k3o = await mk(), k3o2 = await mk();
   await reg(R3o, k3o);
   await call(store, env, 'POST', '/api/deregister', { restaurant_id: R3o, auth_token: await tok(R3o, k3o) });
@@ -333,7 +380,7 @@ async function beta55Suite(label, store, tw) {
   ok(r.status === 200, T('E-2b: 사장님이 직접 해제한 가게는 잠금 없이 인수 가능(폐업·양도 경로)'));
 
   // ── 4) E-2a: 인수 때 옛 백업(머리·조각)을 지우지 않고, 새 주인에게 숨기고, 30일 뒤 cron이 지운다 ──
-  const R4 = P + 'TAKE';
+  const R4 = vid(P + 'TAKE');
   const k4 = await mk(), k4b = await mk();
   await reg(R4, k4);
   await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: R4, auth_token: await tok(R4, k4), gen: 'oldgen-0001', seg_no: 0, blob: 'b2xkLXNlZw==', blob_hash: 'hs0' });
@@ -371,7 +418,7 @@ async function beta55Suite(label, store, tw) {
   r = await callH(store, env, 'GET', '/api/admin/registry', undefined, ADMH);
   ok((((await jsonOf(r)).restaurants || []).find(x => x.restaurant_id === R4) || {}).has_backup === true, T('관리자 목록: 머리가 있으면 has_backup true'));
   // 인수 직후 새 주인이 새 머리를 올리면 옛 머리는 그 자리에서 대체된다.
-  const R4c = P + 'TAKE2';
+  const R4c = vid(P + 'TAKE2');
   const k4c = await mk(), k4d = await mk();
   await reg(R4c, k4c);
   await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: R4c, auth_token: await tok(R4c, k4c), blob: 'b2xk', blob_hash: 'o' });
@@ -402,9 +449,9 @@ async function beta55Suite(label, store, tw) {
   ok(toks2.length === 1, T('E-4: 맞는 OTP를 동시에 4번 보내도 토큰은 정확히 1개'));
 
   // ── 6) E-5: 제출 대상 활성 확인 · 가게별 미수령 상한 30 · inbox 50건 ──
-  r = await submit(P + 'NOSUCH', 'nosuch-sid-0001');
+  r = await submit(vid(P + 'NOSUCH'), 'nosuch-sid-0001');
   ok(r.status === 404 && (await jsonOf(r)).error === 'not_registered', T('E-5: 등록되지 않은 가게로 제출 404 not_registered'));
-  const R6t = P + 'SUBTRASH';
+  const R6t = vid(P + 'SUBTRASH');
   const k6t = await mk();
   await reg(R6t, k6t);
   r = await submit(R6t, 'trash-sid-0001');
@@ -415,26 +462,27 @@ async function beta55Suite(label, store, tw) {
   r = await submit(R6t, 'trash-sid-0001');
   jb = await jsonOf(r);
   ok(r.status === 200 && jb.deduped === true && jb.summary_id === trashSid.summary_id, T('E-5: 이미 접수된 건의 재시도는 해제 뒤에도 멱등 응답(deduped)'));
-  const R6 = P + 'CAP';
+  const R6 = vid(P + 'CAP');
   const k6 = await mk();
   await reg(R6, k6);
   let capOk = true, firstSid = null;
+  // 2026-12(보완 V1): 이 묶음은 토큰 없는 제출 = '도메인 없음' 한 묶음 → 조직 도메인 상한 30건(보낸 사람·가게 전체 상한은 sec12·secV1).
   for (let i = 0; i < 30; i++) {
     const rr = await submit(R6, 'cap-sid-' + String(i).padStart(4, '0'));
     if (rr.status !== 200) capOk = false;
     if (i === 0) firstSid = (await jsonOf(rr)).summary_id;
   }
-  ok(capOk, T('E-5: 미수령 30건까지는 200'));
+  ok(capOk, T('E-5: 같은 묶음 미수령 30건까지는 200'));
   r = await submit(R6, 'cap-sid-0030');
   jb = await jsonOf(r);
-  ok(r.status === 429 && jb.error === 'too_many_pending' && jb.max === 30, T('E-5: 31번째는 429 too_many_pending(max 30)'));
+  ok(r.status === 429 && jb.error === 'too_many_pending' && jb.max === 30 && jb.scope === 'domain', T('E-5: 31번째는 429 too_many_pending(max 30, scope domain — 2026-12 보완)'));
   r = await submit(R6, 'cap-sid-0005');
   ok(r.status === 200 && (await jsonOf(r)).deduped === true, T('E-5: 상한에 차도 같은 접수번호 재시도는 멱등 200'));
   await call(store, env, 'POST', '/api/approve', { summary_id: firstSid, status: 'APPROVED', restaurant_id: R6, auth_token: await tok(R6, k6) });
   r = await submit(R6, 'cap-sid-0030');
   ok(r.status === 200, T('E-5: 1건을 받으면 다시 접수 가능'));
   // inbox는 한 번에 최대 50건(오래된 것부터). 상한 도입 전 쌓인 상태를 store에 직접 만들어 확인한다.
-  const R6i = P + 'INBOX';
+  const R6i = vid(P + 'INBOX');
   const k6i = await mk();
   await reg(R6i, k6i);
   const base = Date.now() - 60 * 60 * 1000;
@@ -451,10 +499,10 @@ async function beta55Suite(label, store, tw) {
   ok(Array.isArray(jb) && jb.length && jb[0].summary_id === P + 'ib-s-54' && jb.every((x, i) => i === 0 || x.summary.created_at >= jb[i - 1].summary.created_at),
     T('E-5: inbox 순서는 예전과 같이 오래된 것부터'));
   r = await submit(R6i, 'ib-new-0001');
-  ok(r.status === 429, T('E-5: 이미 30건 넘게 쌓인 가게는 새 제출 429'));
+  ok(r.status === 429, T('E-5: 이미 많이 쌓인 가게(같은 보낸 쪽 55건)는 새 제출 429'));
 
   // ── 7) E-8: 진단 id 제외는 접두사 '__diag_' 그대로만(LIKE 와일드카드 오동작 수정) ──
-  const RD = 'XY' + 'diag_' + label.length + '_' + P.slice(3, 4);
+  const RD = vid('XY' + 'diag_' + label.length + '_' + P.slice(3, 4));
   const kD = await mk(), kDiag = await mk();
   await reg(RD, kD, { district: '서울특별시 성북구' });
   await reg('__diag_' + P + 'x', kDiag, { district: '서울특별시 성북구' });
@@ -464,7 +512,7 @@ async function beta55Suite(label, store, tw) {
   ok(!jb.some(x => x.restaurant_id.startsWith('__diag_')), T('E-8: "__diag_" 진단 id는 계속 제외'));
 
   // ── 8) E-10: cron 한 단계가 실패해도 다음 단계는 계속된다 ──
-  const R8 = P + 'CRONSTEP';
+  const R8 = vid(P + 'CRONSTEP');
   const k8 = await mk();
   await reg(R8, k8);
   await call(store, env, 'POST', '/api/deregister', { restaurant_id: R8, auth_token: await tok(R8, k8) });
@@ -487,7 +535,7 @@ async function beta55Suite(label, store, tw) {
     T('D-3: 같은 이메일 60초 재요청 → rate_limited + scope:"email" + retry_after_s(1~60)'));
   let ipJ = null;
   for (let i = 0; i < 7; i++) {
-    const rr = await handle(new Request('http://x/api/agency/request-otp', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': IPB + '7' }, body: JSON.stringify({ email: 'b55-ip-' + i + '-' + label.length + '@gwangjin.go.kr' }) }), env, store);
+    const rr = await handle(new Request('http://localhost/api/agency/request-otp', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': IPB + '7' }, body: JSON.stringify({ email: 'b55-ip-' + i + '-' + label.length + '@gwangjin.go.kr' }) }), env, store);
     if (rr.status === 429) { ipJ = { i, ...(await jsonOf(rr)) }; break; }
   }
   ok(!!ipJ && ipJ.i === 5 && ipJ.error === 'rate_limited' && ipJ.scope === 'ip' && ipJ.retry_after_s > 60 && ipJ.retry_after_s <= 3600,
@@ -498,7 +546,7 @@ async function beta55Suite(label, store, tw) {
   r = await call(store, env, 'POST', '/api/agency/request-otp', { email: emK });
   r = await call(store, env, 'POST', '/api/agency/verify-otp', { email: emK, otp: (await jsonOf(r)).dev_otp });
   const AGT = { 'X-Agency-Token': (await jsonOf(r)).token };
-  const R10 = P + 'KC';
+  const R10 = vid(P + 'KC');
   const k10 = await mk(), k10b = await mk();
   await reg(R10, k10);
   const fpOf = async (spki) => { const h = hexOf(await subtle.digest('SHA-256', unb64(spki))).slice(0, 8).toUpperCase(); return h.slice(0, 4) + '-' + h.slice(4); };
@@ -519,7 +567,7 @@ async function beta55Suite(label, store, tw) {
   ok((((await jsonOf(r)).keychecks || []).find(x => x.restaurant_id === R10) || {}).fingerprint === await fpOf(k10b.spki), T('D-7: 확인 목록에는 새 지문'));
 
   // ── 11) 조각 백업 API(§4.13) ──
-  const RS = P + 'SEG';
+  const RS = vid(P + 'SEG');
   const kS = await mk();
   await reg(RS, kS);
   const seg = async (body) => call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RS, auth_token: await tok(RS, kS), ...body });
@@ -617,40 +665,40 @@ async function beta55Suite(label, store, tw) {
   const putSegs = async (rid, gen, from, to, ts) => { for (let n = from; n < to; n++) await store.upsertLedgerSeg({ restaurant_id: rid, gen, seg_no: n, blob: 'QQ==', blob_hash: null, updated_at: ts }); };
   const putHead = async (rid, gen, ts) => store.upsertLedgerBackup({ restaurant_id: rid, blob: 'aGVhZA==', blob_hash: 'h', updated_at: ts, gen });
   // O1: 머리 세대(40일) + 오래된 고아(20일) + 최근 고아(3일) + 나이가 섞인 고아(20일·2일) + 진행 중 세대(1일)
-  const O1 = P + 'ORPH1';
+  const O1 = vid(P + 'ORPH1');
   await putSegs(O1, 'headgen-0001', 0, 2, N0 - 40 * DAY); await putHead(O1, 'headgen-0001', N0 - 40 * DAY + 1);
   await putSegs(O1, 'orphan-old-01', 0, 3, N0 - 20 * DAY);
   await putSegs(O1, 'orphan-new-01', 0, 1, N0 - 3 * DAY);
   await putSegs(O1, 'mixedage-001', 0, 1, N0 - 20 * DAY); await putSegs(O1, 'mixedage-001', 1, 2, N0 - 2 * DAY);
   await putSegs(O1, 'current-0001', 0, 1, N0 - 1 * DAY);
   // O2: 모두 조용한 가게 — 머리 세대 60일, 고아 50일, 가장 최근 세대 30일(14일보다 오래돼도 '진행 중'으로 지킨다)
-  const O2 = P + 'ORPH2';
+  const O2 = vid(P + 'ORPH2');
   await putSegs(O2, 'headgen-0002', 0, 2, N0 - 60 * DAY); await putHead(O2, 'headgen-0002', N0 - 60 * DAY + 1);
   await putSegs(O2, 'orphan-0002', 0, 1, N0 - 50 * DAY);
   await putSegs(O2, 'latest-0002', 0, 2, N0 - 30 * DAY);
   // O3: 머리가 한 번도 오지 않은 가게 — 가장 최근 세대만 남긴다
-  const O3 = P + 'ORPH3';
+  const O3 = vid(P + 'ORPH3');
   await putSegs(O3, 'nohead-A-03', 0, 2, N0 - 30 * DAY);
   await putSegs(O3, 'nohead-B-03', 0, 1, N0 - 20 * DAY);
   // O4: 조각 1개짜리 가게 — 머리 세대의 유일한 조각이 머리 뒤에 다시 올라갔다(시각이 머리보다 늦다). 그 뒤 새 세대가 끊김.
   //     '머리 시각 이전 행이 있는 세대'로 판정하면 머리 세대를 잃는다 — '가장 먼저 시작된 세대'로 지켜야 한다.
-  const O4 = P + 'ORPH4';
+  const O4 = vid(P + 'ORPH4');
   await putSegs(O4, 'single-0004', 0, 1, N0 - 40 * DAY); await putHead(O4, 'single-0004', N0 - 40 * DAY + 1);
   await putSegs(O4, 'single-0004', 0, 1, N0 - 30 * DAY);
   await putSegs(O4, 'newgen-0004', 0, 1, N0 - 20 * DAY);
   // O5: 오래된 머리 세대 하나뿐 — 손대지 않는다
-  const O5 = P + 'ORPH5';
+  const O5 = vid(P + 'ORPH5');
   await putSegs(O5, 'only-00005', 0, 3, N0 - 100 * DAY); await putHead(O5, 'only-00005', N0 - 100 * DAY + 1);
   // O7(반례 — 오케스트레이터 검토): 머리 세대 G1(조각 1개) 뒤에 고아 G2가 생기고(같은 열쇠의 두 번째 기기 등),
   //     그 뒤 G1의 유일한 조각이 다시 올라가 G1의 시작 시각이 G2보다 늦어졌다. 진행 중 세대 G3도 있다.
   //     '가장 먼저 시작된 세대' 추정이면 G2를 지키고 진짜 머리 세대 G1을 지운다 → 머리에 저장된 gen으로 정확히 지켜야 한다.
-  const O7 = P + 'ORPH7';
+  const O7 = vid(P + 'ORPH7');
   await putSegs(O7, 'g1-head-0007', 0, 1, N0 - 40 * DAY); await putHead(O7, 'g1-head-0007', N0 - 40 * DAY + 1);
   await putSegs(O7, 'g2-orph-0007', 0, 1, N0 - 35 * DAY);
   await putSegs(O7, 'g1-head-0007', 0, 1, N0 - 30 * DAY);
   await putSegs(O7, 'g3-curr-0007', 0, 1, N0 - 1 * DAY);
   // O8: 머리가 v1(gen 없음)으로 다시 올라오면 머리의 세대는 없다 — 예전 gen 머리의 세대도 고아로 본다(가장 최근 세대만 지킴).
-  const O8 = P + 'ORPH8';
+  const O8 = vid(P + 'ORPH8');
   await putSegs(O8, 'oldhead-0008', 0, 2, N0 - 40 * DAY); await putHead(O8, 'oldhead-0008', N0 - 40 * DAY + 1);
   await putHead(O8, null, N0 - 39 * DAY);
   await putSegs(O8, 'latest-0008', 0, 1, N0 - 1 * DAY);
@@ -671,7 +719,7 @@ async function beta55Suite(label, store, tw) {
     T('고아 cron: 다시 돌려도 더 지우지 않음(0행)'));
 
   // 단계 격리: 고아 단계가 실패해도 cron은 던지지 않고 errors에 남는다 / 앞 단계가 실패해도 고아 단계는 돈다.
-  const O6 = P + 'ORPH6';
+  const O6 = vid(P + 'ORPH6');
   await putSegs(O6, 'headgen-0006', 0, 1, N0 - 40 * DAY); await putHead(O6, 'headgen-0006', N0 - 40 * DAY + 1);
   await putSegs(O6, 'orphan-0006', 0, 2, N0 - 20 * DAY);
   await putSegs(O6, 'latest-0006', 0, 1, N0 - 1 * DAY);
@@ -689,7 +737,7 @@ async function beta55Suite(label, store, tw) {
     T('고아 cron: 앞 단계(feedback)가 실패해도 고아 정리는 실행됨'));
 
   // 업로드 중 상한: 24시간 넘은 고아 세대를 그 자리에서 비우고 새 세대 업로드를 받는다.
-  const capStore = async (sfx) => { const rid = P + 'CAP' + sfx, k = await mk(); await reg(rid, k); return { rid, k }; };
+  const capStore = async (sfx) => { const rid = vid(P + 'CAP' + sfx), k = await mk(); await reg(rid, k); return { rid, k }; };
   const segUp = async (c, gen, seg_no) => call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: c.rid, auth_token: await tok(c.rid, c.k), gen, seg_no, blob: 'bmV3', blob_hash: 'n' });
   const CA = await capStore('A');
   await putSegs(CA.rid, 'capheadgen01', 0, 2, N0 - 40 * DAY); await putHead(CA.rid, 'capheadgen01', N0 - 40 * DAY + 1);
@@ -771,7 +819,7 @@ async function beta62Suite(label, store, tw) {
   let r, jb;
 
   await section('put-get-list-count', async () => {
-    const R = P + 'SIG', k = await mk();
+    const R = vid(P + 'SIG'), k = await mk();
     await reg(R, k);
     const g1 = 'siggen-00001';
     const puts = [await seg(R, k, g1, 0, 'bGVkMA=='), await seg(R, k, g1, 1, 'bGVkMQ=='), await seg(R, k, g1, 500, 'c2lnNTAw'), await seg(R, k, g1, 501, 'c2lnNTAx'), await seg(R, k, g1, 999, 'c2lnOTk5')];
@@ -791,7 +839,7 @@ async function beta62Suite(label, store, tw) {
     ok(r.status === 200 && tw.headGen(R) === g1, T('② 머리 seg_count 2 — 장부 조각 0·1만 있으면 200(500대는 셈에 들지 않음)'));
     r = await head(R, k, { gen: g1, seg_count: 3 });
     ok(r.status === 409 && (await jsonOf(r)).error === 'segments_missing', T('② seg_count 3이면 409 — 500대 조각은 조각 2를 대신하지 않는다'));
-    const R2 = P + 'SIGONLY', k2 = await mk();
+    const R2 = vid(P + 'SIGONLY'), k2 = await mk();
     await reg(R2, k2);
     await seg(R2, k2, 'sigonly-0001', 500, 'c2ln');
     r = await head(R2, k2, { gen: 'sigonly-0001', seg_count: 1 });
@@ -801,7 +849,7 @@ async function beta62Suite(label, store, tw) {
   });
 
   await section('gen-replace-archive', async () => {
-    const R = P + 'GEN', k = await mk(), kN = await mk();
+    const R = vid(P + 'GEN'), k = await mk(), kN = await mk();
     await reg(R, k);
     const g1 = 'genold-00001', g2 = 'gennew-00002';
     await seg(R, k, g1, 0, 'b2xkMA=='); await seg(R, k, g1, 500, 'b2xkNTAw'); await seg(R, k, g1, 501, 'b2xkNTAx');
@@ -829,7 +877,7 @@ async function beta62Suite(label, store, tw) {
 
   await section('quota', async () => {
     // ⑤ 미확인 가게(250행·1,200만 자): 서명 조각도 행·글자 상한에 든다.
-    const RU = P + 'UNVR', kU = await mk();
+    const RU = vid(P + 'UNVR'), kU = await mk();
     await reg(RU, kU, envDown);
     for (let i = 0; i < 249; i++) await store.upsertLedgerSeg({ restaurant_id: RU, gen: 'unvrow-00001', seg_no: i, blob: 'QQ==', blob_hash: null, updated_at: Date.now() });
     r = await seg(RU, kU, 'unvrow-00001', 500);
@@ -838,7 +886,7 @@ async function beta62Suite(label, store, tw) {
     const r3 = await seg(RU, kU, 'unvrow-00001', 500, 'QkJC');
     ok(r.status === 200 && r2.status === 400 && jb.error === 'too_many_segments' && jb.max === 250 && r3.status === 200,
       T('⑤ 서명 조각도 가게당 행 수에 든다 — 250번째(500)는 200, 251번째(501)는 400 too_many_segments, 이미 있는 500 다시 올리기는 200'));
-    const RC = P + 'UNVC', kC = await mk();
+    const RC = vid(P + 'UNVC'), kC = await mk();
     await reg(RC, kC, envDown);
     const big = 'x'.repeat(400000);
     for (let i = 0; i < 30; i++) await store.upsertLedgerSeg({ restaurant_id: RC, gen: 'unvchr-00001', seg_no: 500 + i, blob: big, blob_hash: null, updated_at: Date.now() });
@@ -850,7 +898,7 @@ async function beta62Suite(label, store, tw) {
     r = await seg(RC, kC, 'unvchr-00001', 0, 'bGVkZ2Vy');
     ok(trims.every(x => x === 200) && r.status === 200, T('⑤ 서명 조각을 작은 자리표로 덮어 쓰면(행 그대로·글자만 줄임) 장부 조각이 다시 200'));
     // ⑥ 해제 30일 정리 때 500대 조각도 함께 지워진다.
-    const RD = P + 'PURGE', kD = await mk();
+    const RD = vid(P + 'PURGE'), kD = await mk();
     await reg(RD, kD);
     await seg(RD, kD, 'purge-000001', 0); await seg(RD, kD, 'purge-000001', 500);
     await head(RD, kD, { gen: 'purge-000001', seg_count: 1 });
@@ -886,8 +934,8 @@ async function adminDashSuite(label, store, raw, D1raw) {
   const SECRETS = ['홍길동비밀직원', 'secret.officer@seoul.go.kr', 'EMAILHASH-SECRET-0001', 'TOKENHASH-SECRET', 'EMAILHASHTOKEN-SECRET',
     'PUBKEY-SECRET', 'shop.contact@example.com', 'open.kakao.com/o/SECRETLINK', 'FEEDBACK-SECRET-BODY', 'FEEDBACK-CONTACT-SECRET',
     '비밀기관청', '둘째기관', '셋째기관', '진단기관', '비밀부서과', '다른과', 'secretdomain.go.kr', 'other.go.kr', 'BACKUPBLOB-SECRET', 'SEGBLOB-SECRET', '9900000-DIAGNAME'];
-  const A = (n) => P + 'A' + n;
-  const DIAG = '__diag_' + P + 'x', TR = P + 'T1';
+  const A = (n) => vid(P + 'A').slice(0, -2) + String(n).padStart(2, '0'); // 관리번호 오름차순 = n 순서(정렬 단언용)
+  const DIAG = '__diag_' + P + 'x', TR = vid(P + 'T1');
   const regAt = { 1: 100, 2: 60, 3: 50, 4: 3, 5: 20, 6: 40, 7: 45 };
   const dist = { 1: '서울특별시 광진구', 2: '서울특별시 광진구', 3: '부산광역시 중구', 4: null, 5: '서울특별시 광진구', 6: '서울특별시 성동구', 7: '서울특별시 성동구' };
   const ver = { 1: 1, 2: 1, 3: 0, 4: 0, 5: 1, 6: 1, 7: 1 };
@@ -1190,15 +1238,15 @@ async function adminDashSuite(label, store, raw, D1raw) {
 
   await section('cors-ratelimit', async () => {
     const envC = { ...env, ALLOW_ORIGIN: 'https://agency.bapjangbu.com,https://app.bapjangbu.com' };
-    const pre = await handle(new Request('http://x/api/admin/dashboard/refresh', { method: 'OPTIONS', headers: { Origin: 'https://app.bapjangbu.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-admin-token' } }), envC, store);
+    const pre = await handle(new Request('http://localhost/api/admin/dashboard/refresh', { method: 'OPTIONS', headers: { Origin: 'https://app.bapjangbu.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-admin-token' } }), envC, store);
     ok(pre.status === 204 && pre.headers.get('Access-Control-Allow-Origin') === 'https://app.bapjangbu.com' && /POST/.test(pre.headers.get('Access-Control-Allow-Methods') || '')
       && /X-Admin-Token/i.test(pre.headers.get('Access-Control-Allow-Headers') || ''), T('CORS 사전 요청(app.bapjangbu.com, POST, X-Admin-Token) 허용'));
-    const g = await handle(new Request('http://x/api/admin/dashboard', { method: 'GET', headers: { Origin: 'https://app.bapjangbu.com', ...ADMH } }), envC, store);
+    const g = await handle(new Request('http://localhost/api/admin/dashboard', { method: 'GET', headers: { Origin: 'https://app.bapjangbu.com', ...ADMH } }), envC, store);
     ok(g.status === 200 && g.headers.get('Access-Control-Allow-Origin') === 'https://app.bapjangbu.com' && g.headers.get('Cache-Control') === 'no-store' && g.headers.get('X-Content-Type-Options') === 'nosniff',
       T('GET 응답에 CORS(출처 그대로)·보안 머리(no-store·nosniff)'));
     const ip = label === '메모리' ? '203.0.113.201' : '203.0.113.202';
     const codes = [];
-    for (let i = 0; i < 11; i++) codes.push((await handle(new Request('http://x/api/admin/dashboard', { method: 'GET', headers: { 'CF-Connecting-IP': ip, 'X-Admin-Token': 'guess' + i } }), env, store)).status);
+    for (let i = 0; i < 11; i++) codes.push((await handle(new Request('http://localhost/api/admin/dashboard', { method: 'GET', headers: { 'CF-Connecting-IP': ip, 'X-Admin-Token': 'guess' + i } }), env, store)).status);
     ok(codes.slice(0, 10).every(c => c === 401) && codes[10] === 429, T('토큰 추측은 운영자 한도(IP당 분당 10회)에 걸린다 — 11번째 429'));
   });
 
@@ -1279,10 +1327,11 @@ async function adminDashCron(sq) {
   try { out = await runDaily(); } finally { db.exec('ALTER TABLE admin_snapshot_hidden RENAME TO admin_snapshot'); }
   ok(out.errs.length === 0 && !hasFb('cron-fb-a') && out.logs.some(l => /admin snapshot/.test(l) && /not_ready/.test(l)) && countSnap('weekly') === 0,
     T('표가 없으면 일일 회차가 오류 로그 없이 정리를 마치고 스냅샷만 조용히 건너뜀' + (out.errs.length ? ' — ' + out.errs.join(' | ') : '')));
-  // (b) 스냅샷 원자료 조회가 실패(seen_department를 치움) — 정리는 이미 끝났고, 실패는 error 로그 한 줄
-  db.exec('ALTER TABLE seen_department RENAME TO seen_department_hidden');
+  // (b) 스냅샷 원자료 조회가 실패(admin_action_log를 치움 — 일일 정리는 이 표를 쓰지 않는다. 2026-12부터 정리가 seen_*를 쓰므로 바꿨다)
+  //     — 정리는 이미 끝났고, 실패는 error 로그 한 줄
+  db.exec('ALTER TABLE admin_action_log RENAME TO admin_action_log_hidden');
   seedOldFeedback('cron-fb-b');
-  try { out = await runDaily(); } finally { db.exec('ALTER TABLE seen_department_hidden RENAME TO seen_department'); }
+  try { out = await runDaily(); } finally { db.exec('ALTER TABLE admin_action_log_hidden RENAME TO admin_action_log'); }
   ok(!hasFb('cron-fb-b') && out.errs.length === 1 && /admin snapshot error/.test(out.errs[0]) && countSnap('weekly') === 0,
     T('스냅샷 만들기가 실패해도 정리(180일 의견 삭제)는 끝나 있고 실패는 error 로그 한 줄'));
   // (c) 정상 — weekly 하나 생성, 같은 날 다시 돌면 더 만들지 않음
@@ -1329,11 +1378,11 @@ async function beta61Suite(label, store) {
   const H = (t) => ({ 'X-Agency-Token': t });
   const KCQ = '/api/agency/keychecks?institution=' + encodeURIComponent('서울특별시 광진구') + '&department=' + encodeURIComponent('세무과');
   const kcs = (t) => callH(store, env, 'GET', KCQ, undefined, H(t));
-  const logout = (headers) => handle(new Request('http://x/api/agency/logout', { method: 'POST', headers: headers || {} }), env, store);
+  const logout = (headers) => handle(new Request('http://localhost/api/agency/logout', { method: 'POST', headers: headers || {} }), env, store);
   const rowOf = async (t) => store.getAgencyToken(await sha256hex(t));
   const section = async (name, fn) => { try { await fn(); } catch (e) { ok(false, T(name + ' 구역이 예외로 중단됨: ' + ((e && e.message) || e))); } };
   // 제출(REQUIRE_AGENCY_AUTH=1)도 같은 토큰 수명을 따르는지 — 토큰을 쓰는 세 길(제출·keycheck·keychecks) 중 둘을 본다.
-  const RS = P + 'SUB';
+  const RS = vid(P + 'SUB');
   const kp = await genKeyPair();
   const spki = b64(await subtle.exportKey('spki', kp.publicKey));
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RS, restaurant_name: '시험식당' + RS, public_key: spki });
@@ -1403,10 +1452,10 @@ async function beta61Suite(label, store) {
     r = await logout(H(tC + 'z'));
     ok(r.headers.get('X-Content-Type-Options') === 'nosniff' && /no-store/.test(r.headers.get('Cache-Control') || '') && r.headers.get('Access-Control-Allow-Origin') === '*',
       T('로그아웃: 응답에 보안 머리(nosniff·no-store)와 CORS 머리'));
-    r = await handle(new Request('http://x/api/agency/logout', { method: 'OPTIONS', headers: { Origin: 'https://agency.bapjangbu.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'X-Agency-Token' } }), env, store);
+    r = await handle(new Request('http://localhost/api/agency/logout', { method: 'OPTIONS', headers: { Origin: 'https://agency.bapjangbu.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'X-Agency-Token' } }), env, store);
     ok(r.status === 204 && /\bPOST\b/.test(r.headers.get('Access-Control-Allow-Methods') || '') && /X-Agency-Token/i.test(r.headers.get('Access-Control-Allow-Headers') || ''),
       T('로그아웃: 미리 묻기(OPTIONS) 204 — POST·X-Agency-Token 허용'));
-    r = await handle(new Request('http://x/api/agency/logout', { method: 'GET', headers: H(tC) }), env, store);
+    r = await handle(new Request('http://localhost/api/agency/logout', { method: 'GET', headers: H(tC) }), env, store);
     ok(r.status !== 200 && !!(await rowOf(tC)), T('로그아웃: GET으로는 지우지 않음'));
     // 레이트리밋: 새 길도 전역 한도(IP당 분당 60회) 안에 있다.
     const ip = label === '메모리' ? '203.0.113.61' : '203.0.113.62';
@@ -1447,7 +1496,7 @@ async function beta60Suite(label, store, tw, D1) {
 
   // ── S-4: 휴지통 정리 cron은 삭제 시점에도 '30일 넘게 해제된 상태'인 가게만 지운다 ──
   await section('S-4', async () => {
-    const R4 = P + 'PURGE', R4b = P + 'PURGE2';
+    const R4 = vid(P + 'PURGE'), R4b = vid(P + 'PURGE2');
     const k4 = await mk(), k4b = await mk();
     await reg(R4, k4); await reg(R4b, k4b);
     await post('/api/ledger-backup', { restaurant_id: R4, auth_token: await tok(R4, k4), blob: 'cHVyZ2U=', blob_hash: 'hp' });
@@ -1462,7 +1511,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-6: 키 교체·인수 때 그 가게의 미사용 챌린지가 무효가 된다 ──
   await section('S-6', async () => {
-    const R6 = P + 'ROT';
+    const R6 = vid(P + 'ROT');
     const k6 = await mk(), k6b = await mk();
     await reg(R6, k6);
     const t6a = await tok(R6, k6), t6b = await tok(R6, k6); // 옛 키로 토큰 두 개를 미리 받아 둔다
@@ -1471,7 +1520,7 @@ async function beta60Suite(label, store, tw, D1) {
     ok(tw.openChallenges(R6) === 0, T('S-6: 키 교체와 함께 그 가게의 미사용 챌린지가 지워짐'));
     r = await call(store, env, 'GET', '/api/inbox?restaurant_id=' + R6 + '&auth_token=' + encodeURIComponent(t6b || ''));
     ok(r.status === 401, T('S-6: 교체 전에 옛 키로 받아 둔 두 번째 토큰은 401'));
-    const R6t = P + 'ROTT';
+    const R6t = vid(P + 'ROTT');
     const k6t = await mk(), k6n = await mk();
     await reg(R6t, k6t);
     await dereg(R6t, k6t);
@@ -1481,7 +1530,7 @@ async function beta60Suite(label, store, tw, D1) {
     r = await post('/api/deregister', { restaurant_id: R6t, auth_token: tOld });
     const r6trow = await row(R6t);
     ok(r.status === 401 && !!r6trow && r6trow.deregistered_at == null && r6trow.public_key === k6n.spki, T('S-6: 인수 전에 옛 키로 받아 둔 토큰으로 새 주인 가게를 해제할 수 없음(401)'));
-    const R6r = P + 'ROTR';
+    const R6r = vid(P + 'ROTR');
     const k6r = await mk(), k6x = await mk();
     await reg(R6r, k6r);
     const tRace = await tok(R6r, k6r);
@@ -1492,7 +1541,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-7: 늦게 도착한 인수는 그 사이 되살아난 가게를 덮어쓰지 못한다 ──
   await section('S-7', async () => {
-    const R7 = P + 'RACE';
+    const R7 = vid(P + 'RACE');
     const k7 = await mk(), k7a = await mk(), k7c = await mk();
     await reg(R7, k7);
     await dereg(R7, k7);
@@ -1522,7 +1571,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-8: 같은 공개키의 해제 가게 재활성은 소유 증명 필요(구버전 앱 호환: 예전 상태 그대로만) ──
   await section('S-8', async () => {
-    const R8 = P + 'REACT';
+    const R8 = vid(P + 'REACT');
     const k8 = await mk();
     await reg(R8, k8, { district: '서울특별시 광진구' });
     await post('/api/contact', { restaurant_id: R8, auth_token: await tok(R8, k8), kakao_link: 'https://open.kakao.com/o/b60' });
@@ -1561,7 +1610,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-5: 인수 시 옛 백업+옛 공개키를 보관 칸으로, 옛 열쇠 소유자는 30일 동안 읽기만 ──
   await section('S-5', async () => {
-    const R5 = P + 'ARC';
+    const R5 = vid(P + 'ARC');
     const k5 = await mk(), k5n = await mk();
     await reg(R5, k5);
     await seg(R5, k5, 'arcgen-00001', 0, 'b2xkLXNlZy0w');
@@ -1624,7 +1673,7 @@ async function beta60Suite(label, store, tw, D1) {
     r = await post('/api/ledger-archive/challenge', { restaurant_id: R5, public_key: k5.spki });
     ok(r.status === 404, T('S-5: 지운 뒤 보관 칸 챌린지 404'));
     // 백업이 하나도 없던 가게의 인수는 보관 칸 행을 만들지 않는다.
-    const R5e = P + 'ARCE';
+    const R5e = vid(P + 'ARCE');
     const k5e = await mk(), k5f = await mk();
     await reg(R5e, k5e); await dereg(R5e, k5e);
     r = await reg(R5e, k5f);
@@ -1633,7 +1682,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-9: 같은 열쇠 두 세션의 동시 백업 — 마지막 머리의 조각이 사라지지 않는다 ──
   await section('S-9', async () => {
-    const R9 = P + 'CONC';
+    const R9 = vid(P + 'CONC');
     const k9 = await mk();
     await reg(R9, k9);
     for (const g of ['sessA-00001', 'sessB-00001']) for (const n of [0, 1]) await seg(R9, k9, g, n);
@@ -1663,16 +1712,16 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-10: 빈 상호 등록 거절 · 미확인/진단 가게의 작은 할당량 ──
   await section('S-10', async () => {
-    r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: P + 'NONAME', restaurant_name: '', public_key: (await mk()).spki });
-    const rBlank = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: P + 'NONAME2', restaurant_name: '   ', public_key: (await mk()).spki });
-    ok(r.status === 400 && (await jsonOf(r)).error === 'store_name_required' && rBlank.status === 400 && !(await row(P + 'NONAME')),
+    r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'NONAME'), restaurant_name: '', public_key: (await mk()).spki });
+    const rBlank = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'NONAME2'), restaurant_name: '   ', public_key: (await mk()).spki });
+    ok(r.status === 400 && (await jsonOf(r)).error === 'store_name_required' && rBlank.status === 400 && !(await row(vid(P + 'NONAME'))),
       T('S-10: 빈 상호(공백뿐 포함) 최초 등록은 400 store_name_required'));
-    const R10t = P + 'NONAMET';
+    const R10t = vid(P + 'NONAMET');
     const k10t = await mk();
     await reg(R10t, k10t); await dereg(R10t, k10t);
     r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: R10t, restaurant_name: '', public_key: (await mk()).spki });
     ok(r.status === 400 && (await jsonOf(r)).error === 'store_name_required' && (await row(R10t)).public_key === k10t.spki, T('S-10: 빈 상호로 다른 열쇠 인수도 400(키 그대로)'));
-    const R10u = P + 'UNV';
+    const R10u = vid(P + 'UNV');
     const k10u = await mk();
     r = await callRaw(store, envDown, 'POST', '/api/register-key', { restaurant_id: R10u, restaurant_name: '미확인식당', public_key: k10u.spki });
     ok(r.status === 200 && Number((await row(R10u)).verified) === 0, T('S-10: 공공 API 장애 중 등록은 verified=0(가용성 우선 그대로)'));
@@ -1683,14 +1732,14 @@ async function beta60Suite(label, store, tw, D1) {
     ok(r.status === 400 && jb.error === 'backup_quota_exceeded' && jb.max_chars === 12000000, T('S-10: 미확인 가게는 조각 글자 합계 1,200만 자 초과 시 400 backup_quota_exceeded'));
     r = await seg(R10u, k10u, 'unvgen-00001', 0, 'QQ==');
     ok(r.status === 200, T('S-10: 한도 안에서 기존 조각을 작게 덮어쓰기는 200'));
-    const R10r = P + 'UNV2';
+    const R10r = vid(P + 'UNV2');
     const k10r = await mk();
     await callRaw(store, envDown, 'POST', '/api/register-key', { restaurant_id: R10r, restaurant_name: '미확인식당2', public_key: k10r.spki });
     for (let i = 0; i < 250; i++) await store.upsertLedgerSeg({ restaurant_id: R10r, gen: 'unvgen-00002', seg_no: i, blob: 'QQ==', blob_hash: null, updated_at: Date.now() });
     r = await seg(R10r, k10r, 'unvgen-00002', 250);
     jb = await jsonOf(r);
     ok(r.status === 400 && jb.error === 'too_many_segments' && jb.max === 250, T('S-10: 미확인 가게는 조각 250행 초과 시 400 too_many_segments(max 250)'));
-    const R10v = P + 'VER';
+    const R10v = vid(P + 'VER');
     const k10v = await mk();
     await reg(R10v, k10v);
     for (let i = 0; i < 30; i++) await store.upsertLedgerSeg({ restaurant_id: R10v, gen: 'vergen-00001', seg_no: i, blob: big, blob_hash: null, updated_at: Date.now() });
@@ -1744,7 +1793,7 @@ async function beta60Suite(label, store, tw, D1) {
       return { 'X-Agency-Token': (await jsonOf(r2)).token };
     };
     const AGA = await agTok('kc60a-' + label.length + '@gwangjin.go.kr'), AGB = await agTok('kc60b-' + label.length + '@korea.kr'), AGC = await agTok('kc60c-' + label.length + '@seoul.go.kr');
-    const R12 = P + 'KC', R12L = P + 'KCL';
+    const R12 = vid(P + 'KC'), R12L = vid(P + 'KCL');
     const k12 = await mk(), k12b = await mk();
     await reg(R12, k12);
     const fpOf = async (spki) => { const h = hexOf(await subtle.digest('SHA-256', unb64(spki))).slice(0, 8).toUpperCase(); return h.slice(0, 4) + '-' + h.slice(4); };
@@ -1767,7 +1816,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-13: 승인·거절의 상태 변경과 암호문 삭제는 한 트랜잭션 · 이미 처리된 재시도도 남은 암호문을 지운다 ──
   await section('S-13', async () => {
-    const R13 = P + 'APP';
+    const R13 = vid(P + 'APP');
     const k13 = await mk();
     await reg(R13, k13);
     const sub13 = (sid) => post('/api/submit', { summary: { institution: INST, department: DEPT, restaurant_id: R13, restaurant_name: '시험', year_month: '2026-11', total_amount: 1, member_count: 1, batch_hash: 'h-' + sid, submission_id: sid }, blob: { restaurant_id: R13, ciphertext: { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' } } });
@@ -1791,7 +1840,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── S-14: 미수령 72시간 약속 — 매시 만료, 일일 정리는 하루 한 번 ──
   await section('S-14', async () => {
-    const R14 = P + 'HOUR', R14d = P + 'HOURD';
+    const R14 = vid(P + 'HOUR'), R14d = vid(P + 'HOURD');
     const k14 = await mk(), k14d = await mk();
     await reg(R14, k14); await reg(R14d, k14d);
     const s14 = (await jsonOf(await post('/api/submit', { summary: { institution: INST, department: DEPT, restaurant_id: R14, restaurant_name: '시험', year_month: '2026-11', total_amount: 1, member_count: 1, batch_hash: 'h-hour', submission_id: 'b60-hour-0001' }, blob: { restaurant_id: R14, ciphertext: { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' } } }))).summary_id;
@@ -1865,7 +1914,7 @@ async function beta60Suite(label, store, tw, D1) {
   });
   // ── 검증 보완 V3: 상호를 바꿀 때 공공데이터 판정 불가면 기존 verified 유지 ──
   await section('V3', async () => {
-    const R = P + 'VKEEP';
+    const R = vid(P + 'VKEEP');
     const k = await mk(), k2 = await mk();
     await reg(R, k);
     ok(Number((await row(R)).verified) === 1, T('V3: 준비 — 실존 확인 가게 verified=1'));
@@ -1878,7 +1927,7 @@ async function beta60Suite(label, store, tw, D1) {
     rw = await row(R);
     ok(r.status === 200 && rw.public_key === k2.spki && rw.restaurant_name === '느린날새상호2' && Number(rw.verified) === 1,
       T('V3: 키 교체 + 상호 변경 중 대조 시간 초과 → 200, verified=1 유지'));
-    const Ru = P + 'VUNV';
+    const Ru = vid(P + 'VUNV');
     const ku = await mk(), ku2 = await mk();
     await callRaw(store, envDown, 'POST', '/api/register-key', { restaurant_id: Ru, restaurant_name: '미확인상호', public_key: ku.spki });
     seedStore(Ru, '확인된상호');
@@ -1897,8 +1946,8 @@ async function beta60Suite(label, store, tw, D1) {
     for (let i = 0; i < N; i++) {
       const id = 'v2-sum-' + label.length + '-' + i;
       await D1.prepare("INSERT INTO deposit_summary (id,institution,department,restaurant_id,year_month,total_amount,member_count,batch_hash,dedupe_key,status,created_at,processed_at) VALUES (?,?,?,?,?,?,?,?,?,'APPROVED',?,?)")
-        .bind(id, INST, DEPT, P + 'V2', '2026-09', 1, 1, 'h', 'sid:' + id, DAYS40, DAYS40).run();
-      if (i % 3 === 0) await D1.prepare('INSERT INTO encrypted_blob (id,summary_id,restaurant_id,ciphertext,created_at) VALUES (?,?,?,?,?)').bind('v2-blob-' + i, id, P + 'V2', '{}', DAYS40).run();
+        .bind(id, INST, DEPT, vid(P + 'V2'), '2026-09', 1, 1, 'h', 'sid:' + id, DAYS40, DAYS40).run();
+      if (i % 3 === 0) await D1.prepare('INSERT INTO encrypted_blob (id,summary_id,restaurant_id,ciphertext,created_at) VALUES (?,?,?,?,?)').bind('v2-blob-' + i, id, vid(P + 'V2'), '{}', DAYS40).run();
     }
     const origPrepare = D1.prepare, origBatch = D1.batch;
     let q = 0;
@@ -1906,16 +1955,838 @@ async function beta60Suite(label, store, tw, D1) {
     D1.prepare = (sql) => wrap(origPrepare(sql));
     D1.batch = async (stmts) => { q++; return origBatch(stmts); };
     try { cr = await store.cleanupTTL(Date.now()); } finally { D1.prepare = origPrepare; D1.batch = origBatch; }
-    const left = (await D1.prepare("SELECT COUNT(*) c FROM deposit_summary WHERE restaurant_id=?").bind(P + 'V2').first()).c;
-    const leftB = (await D1.prepare("SELECT COUNT(*) c FROM encrypted_blob WHERE restaurant_id=?").bind(P + 'V2').first()).c;
+    const left = (await D1.prepare("SELECT COUNT(*) c FROM deposit_summary WHERE restaurant_id=?").bind(vid(P + 'V2')).first()).c;
+    const leftB = (await D1.prepare("SELECT COUNT(*) c FROM encrypted_blob WHERE restaurant_id=?").bind(vid(P + 'V2')).first()).c;
     ok(noErr(cr) && cr.deletedSummaries === N && left === 0 && leftB === 0, T('V2: 처리 완료 30일 경과 요약 150건·암호문 삭제(동작 그대로)'));
-    ok(q === 13 + 2, T('V2: 일일 정리 질의 수 = 고정 13 + 청크 2(batch 하나씩) — 실제 ' + q));
+    ok(q === 19 + 2, T('V2: 일일 정리 질의 수 = 고정 19(2026-12: +6 — 하루짜리 카운터 2·백업 합계 2·seen 1·확인 기록 1) + 청크 2(batch 하나씩) — 실제 ' + q));
   });
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 2026-12 보안 수정 묶음(서버) — 메모리·D1 양쪽. 번호는 점검 보고서의 번호(리포 밖).
+//   (1) 가게 식별번호 형식  (2) 백업 저장 상한·새 가게 하루 상한  (3) 공개 지수·열쇠 전체 해시  (7) 수신함 채우기
+//   (8) 지문 확인 기록 사람 단위  (12) 인증 메일 소문자·주소당 하루 5통  (13) 이름 칸 연락처 필터·seen_* 보관 기한
+//   (14) inbox-count registered  (참고) 깨진 JSON 400·dev 모드는 로컬에서만·의견 하루 상한  (S) 카페·빵집 실존 확인
+// ══════════════════════════════════════════════════════════════════════════
+async function rsaSpkiWithExponent(e, bits = 2048) {
+  const nodeCrypto = await import('node:crypto');
+  const { publicKey } = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: bits, publicExponent: e });
+  return Buffer.from(publicKey.export({ type: 'spki', format: 'der' })).toString('base64');
+}
+async function sec12Suite(label, store, tw) {
+  const T = (m) => '[보안 2026-12 ' + label + '] ' + m;
+  const P = label === '메모리' ? 'S12M-' : 'S12D-';
+  const jsonOf = async (resp) => { try { return await resp.json(); } catch (_) { return {}; } };
+  const catalogSearch = async (_env, region, q) => {
+    const kw = String(q || '').trim();
+    return [...publicCatalog].map(([restaurant_id, name]) => ({ restaurant_id, name, address: '서울 광진구', status: '영업/정상' }))
+      .filter(x => !kw || x.name.includes(kw));
+  };
+  const env = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', REQUIRE_AGENCY_AUTH: '1', ADMIN_TOKEN: 's12-admin', searchRestaurants: catalogSearch };
+  const ADMH = { 'X-Admin-Token': 's12-admin' };
+  const mk = async () => { const kp = await genKeyPair(); return { kp, spki: b64(await subtle.exportKey('spki', kp.publicKey)) }; };
+  const reg = (rid, k, extra = {}, e = env) => call(store, e, 'POST', '/api/register-key', { restaurant_id: rid, restaurant_name: '보안식당' + rid.slice(-5), public_key: k.spki, district: '서울특별시 광진구', ...extra });
+  // 수정 전 서버에서도 끝까지 돌게(그곳에서는 다른 열쇠가 저장돼 복호화가 실패할 수 있다) 예외를 '토큰 없음'으로 바꾼다.
+  const tok = async (rid, k, e = env) => { try { return await getAuthToken(store, e, rid, k.kp.privateKey); } catch (_) { return 'no-token'; } };
+  const cipher = { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' };
+  const agencyTok = async (email, e = env) => {
+    const r1 = await call(store, e, 'POST', '/api/agency/request-otp', { email });
+    const otp = (await jsonOf(r1)).dev_otp;
+    const r2 = await call(store, e, 'POST', '/api/agency/verify-otp', { email, otp });
+    return (await jsonOf(r2)).token;
+  };
+  const submitAs = (token, rid, sid, extra = {}, e = env, consent) => callH(store, e, 'POST', '/api/submit', {
+    summary: { institution: '광진구청', department: '재무과', restaurant_id: rid, restaurant_name: '보안식당', year_month: '2026-12', total_amount: 10000, member_count: 1, batch_hash: 'h-' + sid, submission_id: sid, ...extra },
+    blob: { restaurant_id: rid, ciphertext: cipher }, ...(consent ? { consent } : {})
+  }, token ? { 'X-Agency-Token': token } : {});
+  let r, jb;
+
+  // ── (1) 가게 식별번호 형식 ──
+  const R1 = vid(P + 'ID1'), k1 = await mk();
+  r = await reg(R1, k1);
+  ok(r.status === 200, T('(1) 관리번호 모양 식별번호 등록 200'));
+  const badIds = [R1 + ' ', ' ' + R1, R1 + '​', R1 + '\n', '가짜-아무거나', 'MGT-0001', R1.replace(/-/g, ''), R1.replace(/^9/, '９'), '__diag_', '__diag_a b', '__diag_' + 'x'.repeat(41)];
+  const badRes = [];
+  for (const id of badIds) {
+    const rr = await call(store, env, 'POST', '/api/register-key', { restaurant_id: id, restaurant_name: '보안식당' + R1.slice(-5), public_key: (await mk()).spki });
+    badRes.push(rr.status === 400 && (await jsonOf(rr)).error === 'invalid_restaurant_id' && !tw.hasKey(id));
+  }
+  ok(badRes.every(Boolean), T('(1) 공백·보이지 않는 문자·줄바꿈·비ASCII·다른 모양·빈 진단 id 등록은 400 invalid_restaurant_id(행 없음) — ' + badRes.map(x => x ? 'o' : 'X').join('')));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 3040000101, restaurant_name: 'x', public_key: (await mk()).spki });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) 문자열이 아닌 식별번호(숫자) 400 invalid_restaurant_id'));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: '__diag_' + P + 'ok-1', restaurant_name: '진단', public_key: (await mk()).spki });
+  ok(r.status === 200, T('(1) 진단용 __diag_ id는 그대로 200'));
+  // 읽는 입구: '없는 가게'와 같은 답
+  const NONE = vid(P + 'NONE');
+  const pkNone = await call(store, env, 'GET', '/api/public-key?restaurant_id=' + encodeURIComponent(NONE));
+  const pkBad = await call(store, env, 'GET', '/api/public-key?restaurant_id=' + encodeURIComponent(R1 + ' '));
+  ok(pkBad.status === 404 && pkNone.status === 404 && JSON.stringify(await jsonOf(pkBad)) === JSON.stringify(await jsonOf(pkNone)), T('(1) public-key: 모양이 틀린 id = 없는 가게와 같은 404 본문'));
+  const chNone = await call(store, env, 'POST', '/api/challenge', { restaurant_id: NONE });
+  const chBad = await call(store, env, 'POST', '/api/challenge', { restaurant_id: R1 + ' ' });
+  ok(chBad.status === 404 && chNone.status === 404 && JSON.stringify(await jsonOf(chBad)) === JSON.stringify(await jsonOf(chNone)), T('(1) challenge: 모양이 틀린 id = 없는 가게와 같은 404 본문'));
+  r = await call(store, env, 'GET', '/api/registered?ids=' + encodeURIComponent([R1, R1 + '\u200b', NONE, 'MGT-0001'].join(',')));
+  jb = await jsonOf(r);
+  ok(r.status === 200 && JSON.stringify(jb) === JSON.stringify([R1]), T('(1) registered: 모양이 틀린 id는 등록 안 됨과 같다(활성 정상 id만)'));
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + encodeURIComponent(R1 + ' '));
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.count === 0 && jb.registered === false && Object.keys(jb).sort().join(',') === 'count,registered', T('(1) inbox-count: 모양이 틀린 id → {count:0, registered:false}'));
+  r = await call(store, env, 'GET', '/api/inbox?restaurant_id=' + encodeURIComponent(R1 + ' ') + '&auth_token=x');
+  ok(r.status === 401 && (await jsonOf(r)).error === 'auth_required', T('(1) inbox: 모양이 틀린 id → 401 auth_required(없는 가게와 같다)'));
+  const t1 = await tok(R1, k1);
+  const writes = [
+    ['contact', '/api/contact', { restaurant_id: R1 + ' ', auth_token: t1, email: 'shop@example.org' }],
+    ['백업 머리', '/api/ledger-backup', { restaurant_id: R1 + ' ', auth_token: t1, blob: 'QQ==' }],
+    ['백업 조각', '/api/ledger-backup/seg', { restaurant_id: R1 + ' ', auth_token: t1, gen: 'gen-S12-0001', seg_no: 0, blob: 'QQ==' }]
+  ];
+  for (const [nm, pth, body] of writes) {
+    r = await call(store, env, 'POST', pth, body);
+    ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) ' + nm + ': 모양이 틀린 id 400 invalid_restaurant_id'));
+  }
+  const AG1 = await agencyTok('somu-s12' + label.length + '@gwangjin.go.kr');
+  r = await submitAs(AG1, R1 + ' ', 's12-bad-0001');
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) submit: summary.restaurant_id 모양 틀림 400'));
+  r = await callH(store, env, 'POST', '/api/submit', { summary: { institution: '광진구청', department: '재무과', restaurant_id: R1, restaurant_name: 'x', year_month: '2026-12', total_amount: 1, member_count: 1, batch_hash: 'h', submission_id: 's12-bad-0002' }, blob: { restaurant_id: R1 + '​', ciphertext: cipher } }, { 'X-Agency-Token': AG1 });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) submit: blob.restaurant_id 모양 틀림 400'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: R1 + ' ', fingerprint: 'AAAA-BBBB' }, { 'X-Agency-Token': AG1 });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) keycheck 쓰기: 모양 틀림 400'));
+  r = await callH(store, env, 'POST', '/api/admin/deregister', { restaurant_id: 'NOPE-S12', confirm_id: 'NOPE-S12', reason_code: 'test' }, ADMH);
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_restaurant_id', T('(1) 운영자 해제: 모양이 틀리고 행도 없는 id 400 invalid_restaurant_id'));
+
+  // ── (3) 공개 지수·모듈러스 ──
+  const R3 = vid(P + 'EXP'), R3b = vid(P + 'EXPB');
+  const e3 = await rsaSpkiWithExponent(3), e65539 = await rsaSpkiWithExponent(65539), eBig = await rsaSpkiWithExponent(4294967295 - 2);
+  const kGood = await mk();
+  const expRes = [];
+  for (const spki of [e3, e65539, eBig]) {
+    const rr = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R3, restaurant_name: '지수식당', public_key: spki });
+    expRes.push(rr.status === 400 && (await jsonOf(rr)).error === 'invalid_public_key');
+  }
+  ok(expRes.every(Boolean) && !tw.hasKey(R3), T('(3) 공개 지수가 65537이 아닌 열쇠(3·65539·큰 값)는 새 등록 400 invalid_public_key — ' + expRes.join(',')));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R3, restaurant_name: '지수식당', public_key: kGood.spki });
+  ok(r.status === 200, T('(3) 앱이 만드는 열쇠(2048비트·65537) 등록 200'));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R3, restaurant_name: '지수식당', public_key: e3, auth_token: await tok(R3, kGood) });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('(3) 소유 증명이 있어도 열쇠 교체에 65537 아닌 열쇠는 400'));
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: R3, auth_token: await tok(R3, kGood) });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R3, restaurant_name: '지수식당', public_key: e65539 });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'invalid_public_key', T('(3) 해제된 가게 인수에도 65537 아닌 열쇠는 400'));
+  // 이미 저장된 열쇠(규칙 이전 행)의 같은 열쇠 재등록은 그대로(새 검사는 새로 쓰는 값에만)
+  await store.registerKey({ restaurant_id: R3b, restaurant_name: '옛열쇠식당', public_key: e3, registered_at: Date.now() - 86400000, district: '서울특별시 광진구', verified: 1 });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: R3b, restaurant_name: '옛열쇠식당', public_key: e3, district: '서울특별시 광진구' });
+  ok(r.status === 200, T('(3) 이미 저장된 열쇠의 같은 열쇠 재등록은 200(기존 행은 건드리지 않음)'));
+
+  // ── (8)·(3) 지문 확인 기록: 사람 단위 · key_hash · registered_at ──
+  const RK = vid(P + 'KC'), kK = await mk();
+  r = await reg(RK, kK);
+  const regAtK = tw.registeredAt(RK);
+  const fpK = await (async () => { const h = hexOf(await subtle.digest('SHA-256', unb64(kK.spki))).slice(0, 8).toUpperCase(); return h.slice(0, 4) + '-' + h.slice(4); })();
+  const khK = hexOf(await subtle.digest('SHA-256', unb64(kK.spki)));
+  const A1 = await agencyTok('a1-s12' + label.length + '@korea.kr'), A2 = await agencyTok('a2-s12' + label.length + '@korea.kr'), C1 = await agencyTok('c1-s12' + label.length + '@seoul.go.kr');
+  const H = (t) => ({ 'X-Agency-Token': t });
+  const KCB = { institution: '행정안전부', department: '운영지원과' };
+  const KCQ = '/api/agency/keychecks?institution=' + encodeURIComponent(KCB.institution) + '&department=' + encodeURIComponent(KCB.department);
+  const kcOf = async (t, rid) => { const rr = await callH(store, env, 'GET', KCQ, undefined, H(t)); const j = await jsonOf(rr); return { status: rr.status, row: (j.keychecks || []).find(x => x.restaurant_id === rid), all: j.keychecks || [] }; };
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RK, fingerprint: fpK }, H(A1));
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.mine === true && jb.key_hash === khK && typeof jb.confirmed_at === 'number' && jb.fingerprint === fpK, T('(8) A1 확인 200 — 응답에 mine:true·key_hash(SPKI SHA-256 64자)·confirmed_at'));
+  let v = await kcOf(A1, RK);
+  ok(v.status === 200 && v.row && v.row.mine === true && v.row.key_hash === khK && v.row.confirmed_at === v.row.checked_at && v.row.registered_at === regAtK,
+    T('(8) A1 조회: mine:true, key_hash, confirmed_at=checked_at, registered_at=그 가게 등록 시각'));
+  v = await kcOf(A2, RK);
+  ok(v.row && v.row.mine === false && v.row.key_hash === khK, T('(8) 같은 도메인 A2 조회: A1의 기록은 남의 기록(mine:false)'));
+  v = await kcOf(C1, RK);
+  ok(!v.row, T('(8) 다른 도메인 C1에게는 보이지 않음(도메인 결속 그대로)'));
+  const a1At = (tw.personRows(RK).find(x => x.fingerprint === fpK) || {}).checked_at;
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RK, fingerprint: fpK }, H(A2));
+  const rowsK = tw.personRows(RK);
+  ok(r.status === 200 && rowsK.length === 2 && rowsK.some(x => Number(x.checked_at) === Number(a1At)), T('(8) A2가 확인하면 A2 자기 줄이 생기고 A1의 줄은 그대로(덮어쓰기 없음) — 행 ' + rowsK.length));
+  v = await kcOf(A2, RK);
+  ok(v.row && v.row.mine === true, T('(8) A2 조회: 이제 내 기록(mine:true)'));
+  // 열쇠 교체 → registered_at이 확인 시각보다 뒤
+  const kK2 = await mk();
+  await new Promise(res => setTimeout(res, 5));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RK, restaurant_name: '보안식당' + RK.slice(-5), public_key: kK2.spki, auth_token: await tok(RK, kK) });
+  const regAtK2 = tw.registeredAt(RK);
+  v = await kcOf(A1, RK);
+  ok(r.status === 200 && regAtK2 > regAtK && v.row && v.row.registered_at === regAtK2 && v.row.registered_at > v.row.confirmed_at && v.row.key_hash === khK,
+    T('(3-1) 열쇠 교체 뒤: registered_at이 새로 쓰여 confirmed_at보다 뒤(담당자 웹이 "바뀜"으로 판정할 재료) — key_hash는 확인한 옛 열쇠'));
+  const fpK2 = await (async () => { const h = hexOf(await subtle.digest('SHA-256', unb64(kK2.spki))).slice(0, 8).toUpperCase(); return h.slice(0, 4) + '-' + h.slice(4); })();
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RK, fingerprint: fpK2 }, H(A1));
+  ok(r.status === 409 && (await jsonOf(r)).error === 'fingerprint_changed', T('(8) 바뀐 열쇠를 confirm_change 없이 확인하면 409 fingerprint_changed(예전과 같다)'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RK, fingerprint: fpK2, confirm_change: true }, H(A1));
+  const rowsK2 = tw.personRows(RK);
+  ok(r.status === 200 && rowsK2.length === 2 && rowsK2.filter(x => x.fingerprint === fpK2).length === 1 && rowsK2.filter(x => x.fingerprint === fpK).length === 1,
+    T('(8) confirm_change로 고쳐 쓰는 것은 A1 자기 줄뿐 — A2의 옛 확인은 그대로'));
+  // 지문 8글자가 같아도 열쇠가 바뀌었으면(등록 시각이 확인 뒤) '바뀜' — 예전 표의 기록(누가 남겼는지 모름)으로 재현
+  const RS = vid(P + 'SAMEFP'), kS = await mk();
+  await reg(RS, kS);
+  const fpS = (await jsonOf(await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RS, fingerprint: 'AAAA-AAAA' }, H(A1)))).current;
+  await store.upsertKeycheck({ ...KCB, restaurant_id: RS, fingerprint: fpS, agency_domain: 'korea.kr', checked_at: tw.registeredAt(RS) - 60000 });
+  const A3 = await agencyTok('a3-s12' + label.length + '@korea.kr');
+  v = await kcOf(A3, RS);
+  ok(v.row && v.row.mine === false && v.row.key_hash === null && v.row.fingerprint === fpS && v.row.registered_at > v.row.confirmed_at,
+    T('(8) 예전 표의 기록은 남의 기록(mine:false·key_hash null)으로 읽히고 registered_at이 함께 실림'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RS, fingerprint: fpS }, H(A3));
+  jb = await jsonOf(r);
+  ok(r.status === 409 && jb.error === 'fingerprint_changed' && jb.current === fpS, T('(3-1) 지문 8글자가 같아도 확인 뒤에 열쇠가 등록됐으면 409 fingerprint_changed(confirm_change 필요)'));
+  // registered_at: 같은 열쇠 되돌리기는 유지, 인수는 새로
+  const RT = vid(P + 'REGAT'), kT = await mk(), kT2 = await mk();
+  await reg(RT, kT);
+  const regT0 = tw.registeredAt(RT);
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RT, auth_token: await tok(RT, kT) });
+  r = await reg(RT, kT, { auth_token: await tok(RT, kT) });
+  ok(r.status === 200 && (await jsonOf(r)).reactivated === true && tw.registeredAt(RT) === regT0, T('(3-1) 같은 열쇠 되돌리기: registered_at 그대로(헛경고 없음)'));
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RT, auth_token: await tok(RT, kT) });
+  await new Promise(res => setTimeout(res, 5));
+  r = await reg(RT, kT2);
+  ok(r.status === 200 && tw.registeredAt(RT) > regT0, T('(3-1) 다른 열쇠 인수: registered_at 새로'));
+  // (13) 확인 기록 이름 칸 연락처
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '행정안전부', department: '운영지원과 010-1234-5678', restaurant_id: RK, fingerprint: fpK2 }, H(A1));
+  ok(r.status === 400 && (await jsonOf(r)).error === 'pii_in_field', T('(13) 확인 기록 부서 칸에 전화번호 400 pii_in_field'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '1388청소년상담센터', department: '제2별관 재무과', restaurant_id: RK, fingerprint: fpK2 }, H(A1));
+  ok(r.status === 200, T('(13) 정상 이름(1388청소년상담센터·제2별관 재무과)은 200'));
+
+  // ── (7) 수신함 채우기: (가게, 도메인) 10건 · 가게 60건 · 토큰 하루 200건 ──
+  const R7 = vid(P + 'FILL'), k7 = await mk();
+  await reg(R7, k7);
+  const D7 = [];
+  for (let i = 0; i < 7; i++) D7.push(await agencyTok('fill' + i + '-s12' + label.length + '@dom' + i + '-' + (label === '메모리' ? 'm' : 'd') + '.go.kr'));
+  let okN = 0;
+  for (let i = 0; i < 10; i++) if ((await submitAs(D7[0], R7, 's12-fill-0-' + String(i).padStart(3, '0'))).status === 200) okN++;
+  r = await submitAs(D7[0], R7, 's12-fill-0-010');
+  jb = await jsonOf(r);
+  ok(okN === 10 && r.status === 429 && jb.error === 'too_many_pending' && jb.max === 10 && jb.scope === 'sender', T('(7) 같은 보낸 사람은 한 가게에 10건까지, 11번째 429 too_many_pending(max 10, scope sender — 보완 V1)'));
+  r = await submitAs(D7[1], R7, 's12-fill-1-000');
+  ok(r.status === 200, T('(7) 한 사람이 막혀도 다른 사람(다른 도메인)의 명단은 200'));
+  r = await submitAs(D7[0], R7, 's12-fill-0-003');
+  ok(r.status === 200 && (await jsonOf(r)).deduped === true, T('(7) 상한에 걸린 사람도 같은 접수번호 재시도는 멱등 200'));
+  for (let d = 1; d < 6; d++) for (let i = (d === 1 ? 1 : 0); i < 10; i++) await submitAs(D7[d], R7, 's12-fill-' + d + '-' + String(i).padStart(3, '0'));
+  r = await submitAs(D7[6], R7, 's12-fill-6-000');
+  jb = await jsonOf(r);
+  ok(tw.pendingCount(R7) === 60 && r.status === 429 && jb.error === 'too_many_pending' && jb.max === 60 && jb.scope === 'store', T('(7) 가게 전체 60건이 차면 새 도메인도 429 too_many_pending(max 60, scope store) — 대기 ' + tw.pendingCount(R7)));
+  const envTok = { ...env, SUBMIT_DAILY_PER_TOKEN: '3' };
+  const TK = await agencyTok('daily-s12' + label.length + '@gwangjin.go.kr', envTok);
+  const R7b = [vid(P + 'TOK1'), vid(P + 'TOK2')];
+  for (const rid of R7b) await reg(rid, await mk(), {}, envTok);
+  const tr = [];
+  for (let i = 0; i < 3; i++) tr.push((await submitAs(TK, R7b[i % 2], 's12-tok-' + i, {}, envTok)).status);
+  r = await submitAs(TK, R7b[1], 's12-tok-3', {}, envTok);
+  jb = await jsonOf(r);
+  const rDup = await submitAs(TK, R7b[0], 's12-tok-0', {}, envTok);
+  const TK2 = await agencyTok('daily-s12' + label.length + '@gwangjin.go.kr', envTok);
+  const rNew = await submitAs(TK2, R7b[1], 's12-tok-4', {}, envTok);
+  ok(tr.every(s => s === 200) && r.status === 429 && jb.error === 'submit_daily_limit' && jb.max === 3 && rDup.status === 200 && (await jsonOf(rDup)).deduped === true && rNew.status === 200,
+    T('(7) 토큰 하나 하루 제출 상한(시험 3): 4번째 429 submit_daily_limit, 같은 접수번호 재시도는 200(세지 않음), 새 토큰은 따로 센다'));
+
+  // ── (13) 명단 제출의 이름 칸 연락처 필터(NFKC) ──
+  const R13 = vid(P + 'PII'), k13 = await mk();
+  await reg(R13, k13);
+  const AG13 = await agencyTok('pii-s12' + label.length + '@gwangjin.go.kr');
+  const piiCases = [
+    [{ department: '총무과 010.1234.5678' }, '부서 칸 휴대전화(점 구분)'],
+    [{ institution: '담당 somu@gwangjin.go.kr' }, '기관 칸 이메일'],
+    [{ restaurant_name: '０１０－１２３４－５６７８' }, '가게 이름 칸 전각 숫자 전화번호(NFKC)'],
+    [{ department: '재무과 010_1234_5678' }, '밑줄 구분 휴대전화'],
+    [{ department: '재무과 02-123-4567' }, '유선 전화']
+  ];
+  for (const [extra, nm] of piiCases) {
+    r = await submitAs(AG13, R13, 's12-pii-' + nm.length + '-' + Object.keys(extra)[0], extra);
+    ok(r.status === 400 && (await jsonOf(r)).error === 'pii_in_field', T('(13) ' + nm + ' → 400 pii_in_field'));
+  }
+  r = await submitAs(AG13, R13, 's12-pii-consent', {}, env, { institution: '광진구청', department: '재무과 010 1234 5678', year_month: '2026-12' });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'pii_in_field', T('(13) 동의 기록(consent) 부서 칸 전화번호 → 400 pii_in_field'));
+  const goodNames = [['1388청소년상담복지센터', '제2별관 재무과'], ['3·1운동기념관', '시설관리팀'], ['서울특별시 120다산콜재단', '상담1팀'], ['광진구청', '2026년 지원과']];
+  const goodRes = [];
+  for (const [inst, dept] of goodNames) goodRes.push((await submitAs(AG13, R13, 's12-good-' + goodRes.length, { institution: inst, department: dept }, env, { institution: inst, department: dept, year_month: '2026-12' })).status);
+  ok(goodRes.every(s => s === 200), T('(13) 정상 기관·부서 이름(1388…·제2별관·3·1운동…·120다산콜·2026년…)은 200 — ' + goodRes.join(',')));
+  r = await call(store, env, 'POST', '/api/feedback', { role: '기타', message: '연락 주세요 ０１０－１２３４－５６７８' });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'no_personal_info', T('(13) 의견 보내기: 전각 숫자 전화번호도 NFKC 뒤 걸림(400 no_personal_info)'));
+
+  // ── (2) 백업 저장 상한 ──
+  const envCap = { ...env, BACKUP_STORE_MAX_CHARS: '5000', BACKUP_TOTAL_MAX_CHARS: String(tw.realBackupTotal() + 9000) };
+  const RB = vid(P + 'CAPV'), kB = await mk();
+  await reg(RB, kB, {}, envCap);
+  const segB = async (rid, k, gen, n, len, e = envCap) => call(store, e, 'POST', '/api/ledger-backup/seg', { restaurant_id: rid, auth_token: await tok(rid, k, e), gen, seg_no: n, blob: 'S'.repeat(len), blob_hash: 'h' + n });
+  const headB = async (rid, k, len, extra = {}, e = envCap) => call(store, e, 'POST', '/api/ledger-backup', { restaurant_id: rid, auth_token: await tok(rid, k, e), blob: 'H'.repeat(len), blob_hash: 'hh', ...extra });
+  r = await segB(RB, kB, 'gen-CAPV-001', 0, 3000);
+  const rOver = await segB(RB, kB, 'gen-CAPV-001', 1, 2500);
+  jb = await jsonOf(rOver);
+  ok(r.status === 200 && rOver.status === 400 && jb.error === 'backup_quota_exceeded' && jb.max_chars === 5000, T('(2) 실존 확인 가게에도 글자 수 상한(시험 5,000): 3,000 + 2,500 → 400 backup_quota_exceeded'));
+  r = await headB(RB, kB, 2500, { gen: 'gen-CAPV-001' });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'backup_quota_exceeded', T('(2) 머리도 합계에 들어간다: 조각 3,000 + 머리 2,500 → 400'));
+  r = await headB(RB, kB, 1500, { gen: 'gen-CAPV-001' });
+  const rSeg2 = await segB(RB, kB, 'gen-CAPV-001', 1, 600);
+  ok(r.status === 200 && rSeg2.status === 400 && (await jsonOf(rSeg2)).error === 'backup_quota_exceeded', T('(2) 머리 1,500 저장 뒤 조각 600 → 3,000+600+1,500 > 5,000 → 400(조각 검사에 머리 포함)'));
+  r = await segB(RB, kB, 'gen-CAPV-001', 0, 3000);
+  ok(r.status === 200, T('(2) 같은 조각을 같은 크기로 다시 올리는 것은 200'));
+  // 전체 상한(시험: 지금 합계 + 6,000 — 가게당 상한은 넉넉히)
+  const envTot = { ...env, BACKUP_TOTAL_MAX_CHARS: String(tw.realBackupTotal() + 6000) };
+  const RB2 = vid(P + 'CAPT'), kB2 = await mk();
+  await reg(RB2, kB2, {}, envTot);
+  const totalBefore = tw.realBackupTotal();
+  r = await segB(RB2, kB2, 'gen-CAPT-001', 0, 4000, envTot);
+  const rFull = await segB(RB2, kB2, 'gen-CAPT-001', 1, 4000, envTot);
+  jb = await jsonOf(rFull);
+  ok(r.status === 200 && rFull.status === 507 && jb.error === 'backup_storage_full' && tw.segCount(RB2) === 1,
+    T('(2) 서버 전체 합계가 상한을 넘기는 쓰기는 507 backup_storage_full(저장 안 됨) — 합계 ' + totalBefore + '→' + tw.realBackupTotal()));
+  r = await segB(RB2, kB2, 'gen-CAPT-001', 0, 1000, envTot);
+  const rFit = await segB(RB2, kB2, 'gen-CAPT-001', 1, 2500, envTot);
+  ok(r.status === 200 && rFit.status === 200, T('(2) 줄이는 덮어쓰기(4,000→1,000)는 받고, 그만큼 자리가 생겨 새 조각 2,500도 200'));
+  ok(tw.counter('backup_chars_total') === tw.realBackupTotal(), T('(2) 전체 합계 행 = 실제 합계(' + tw.counter('backup_chars_total') + ' = ' + tw.realBackupTotal() + ')'));
+  r = await call(store, envTot, 'POST', '/api/ledger-backup/delete', { restaurant_id: RB2, auth_token: await tok(RB2, kB2, envTot) });
+  ok(r.status === 200 && tw.counter('backup_chars_total') === tw.realBackupTotal(), T('(2) 백업 삭제가 합계에서 빠진다'));
+  tw.setCounter('backup_chars_total', 1);
+  const crB = await store.cleanupTTL(Date.now());
+  ok(Array.isArray(crB.errors) && crB.errors.length === 0 && crB.backupTotal === tw.realBackupTotal() && tw.counter('backup_chars_total') === tw.realBackupTotal(),
+    T('(2) 일일 정리 회차가 합계 행을 실제 값으로 다시 맞춘다(어긋난 1 → ' + tw.counter('backup_chars_total') + ')'));
+  // 새 가게 하루 상한(C14): 새 행만 센다
+  const envReg = { ...env, REGISTER_DAILY_MAX: '2' };
+  tw.setCounter('reg_new_' + new Date().toISOString().slice(0, 10), 0);
+  const RG = [vid(P + 'DAY1'), vid(P + 'DAY2'), vid(P + 'DAY3')], kG = [await mk(), await mk(), await mk()];
+  const g1 = (await reg(RG[0], kG[0], {}, envReg)).status, g2 = (await reg(RG[1], kG[1], {}, envReg)).status;
+  r = await reg(RG[2], kG[2], {}, envReg);
+  jb = await jsonOf(r);
+  const gSame = (await reg(RG[0], kG[0], {}, envReg)).status;
+  const gDiag = (await call(store, envReg, 'POST', '/api/register-key', { restaurant_id: '__diag_' + P + 'day', restaurant_name: '진단', public_key: (await mk()).spki })).status;
+  await call(store, envReg, 'POST', '/api/deregister', { restaurant_id: RG[1], auth_token: await tok(RG[1], kG[1], envReg) });
+  const gTake = (await reg(RG[1], await mk(), {}, envReg)).status;
+  ok(g1 === 200 && g2 === 200 && r.status === 429 && jb.error === 'register_daily_limit' && !tw.hasKey(RG[2]) && gSame === 200 && gDiag === 200 && gTake === 200,
+    T('(2) 새 가게 하루 상한(시험 2): 3번째 새 가게 429 register_daily_limit, 같은 열쇠 재등록·진단 id·인수는 세지 않아 200'));
+
+  // ── (12) 인증 메일: 소문자로 맞춘 해시 · 주소당 하루 5통 ──
+  const em = 'Victim' + label.length + '@Seoul.go.kr';
+  r = await call(store, env, 'POST', '/api/agency/request-otp', { email: em });
+  const otp12 = (await jsonOf(r)).dev_otp;
+  const rThr = await call(store, env, 'POST', '/api/agency/request-otp', { email: em.toLowerCase() });
+  jb = await jsonOf(rThr);
+  ok(r.status === 200 && rThr.status === 429 && jb.error === 'rate_limited' && jb.scope === 'email', T('(12) 대소문자만 바꾼 같은 주소는 같은 사람 — 60초 안 재요청 429 rate_limited(scope email)'));
+  r = await call(store, env, 'POST', '/api/agency/verify-otp', { email: em.toUpperCase(), otp: otp12 });
+  const tk12 = (await jsonOf(r)).token;
+  const row12 = await store.getAgencyToken(await sha256hex(String(tk12)));
+  ok(r.status === 200 && !!tk12 && row12 && row12.email_hash === await sha256hex(em.toLowerCase()) && row12.email_domain === 'seoul.go.kr',
+    T('(12) 다른 대소문자로 인증해도 통과, 토큰 행의 이메일 해시 = 소문자 주소의 해시'));
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => { if (String(url).startsWith('https://api.resend.com/')) { sent.push(JSON.parse(init.body).to[0]); return new Response('{}', { status: 200 }); } return realFetch(url, init); };
+  const envProd = { ...env, AUTH_MODE: 'prod', RESEND_API_KEY: 'test-resend', OTP_DAILY_BUDGET: '80' };
+  const em5 = 'five' + label.length + '@korea.kr';
+  const st5 = [];
+  try {
+    for (const v5 of [em5, em5.toUpperCase(), 'Five' + label.length + '@korea.kr', em5, em5, em5]) {
+      st5.push((await call(store, envProd, 'POST', '/api/agency/request-otp', { email: v5 })).status);
+      await store.deleteAgencyOtp(await sha256hex(em5)); // 60초 간격 스로틀만 치운다(하루 상한을 보려고)
+    }
+  } finally { globalThis.fetch = realFetch; }
+  ok(st5.slice(0, 5).every(s => s === 200) && st5[5] === 429 && sent.length === 5 && sent[1] === em5.toUpperCase(),
+    T('(12) 주소당 하루 5통(대소문자 섞어도 한 주소): 6번째 429, Resend 5통(보낸 주소는 적은 그대로) — ' + st5.join(',')));
+  // AUTH_MODE dev는 로컬 주소에서만
+  const devReq = (host) => handle(new Request('https://' + host + '/api/agency/request-otp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'dev' + host.length + label.length + '@gwangjin.go.kr' }) }), env, store);
+  const logE = console.error; console.error = () => {};
+  let rDevLive, jDevLive;
+  try { rDevLive = await devReq('prepaid-relay.example.workers.dev'); jDevLive = await jsonOf(rDevLive); } finally { console.error = logE; }
+  const rDevLocal = await devReq('127.0.0.1');
+  ok(!('dev_otp' in jDevLive) && rDevLive.status === 500 && jDevLive.error === 'email_not_configured' && typeof (await jsonOf(rDevLocal)).dev_otp === 'string',
+    T('(참고) AUTH_MODE="dev"는 요청 주소가 localhost·127.0.0.1일 때만 — 운영 주소에서는 prod처럼(인증번호 응답 없음)'));
+
+  // ── (참고) 깨진 JSON 400 · 로그에 본문 없음 ──
+  const errLog = [];
+  console.error = (...a) => errLog.push(a.join(' '));
+  const bodies = ['{"restaurant_id":"SECRET-BODY-TEXT"', 'null', '[1,2]', '"str"', '7'];
+  const bj = [];
+  try {
+    for (const body of bodies) {
+      const rr = await handle(new Request('http://localhost/api/register-key', { method: 'POST', headers: { 'content-type': 'application/json' }, body }), env, store);
+      bj.push(rr.status === 400 && JSON.stringify(await jsonOf(rr)) === '{"error":"invalid_json"}');
+    }
+  } finally { console.error = logE; }
+  ok(bj.every(Boolean) && !errLog.some(l => l.includes('SECRET-BODY-TEXT')) && errLog.length === 0, T('(참고) 깨진 JSON·객체가 아닌 본문 → 400 {"error":"invalid_json"}, 오류 로그 없음 — ' + bj.join(',')));
+
+  // ── (참고) 의견 보내기 하루 전체 상한 ──
+  const envFb = { ...env, FEEDBACK_DAILY_MAX: '2' };
+  tw.setCounter('feedback_day_' + new Date().toISOString().slice(0, 10), 0);
+  const fb = [];
+  for (let i = 0; i < 3; i++) fb.push(await call(store, envFb, 'POST', '/api/feedback', { role: '기타', message: '의견 ' + i }));
+  jb = await jsonOf(fb[2]);
+  ok(fb[0].status === 200 && fb[1].status === 200 && fb[2].status === 429 && jb.error === 'rate_limited' && jb.scope === 'daily', T('(참고) 의견 보내기 하루 상한(시험 2): 3번째 429 rate_limited(scope daily)'));
+
+  // ── (14)·(S) inbox-count registered ──
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + R7);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.count === 60 && jb.registered === true, T('(S) inbox-count: 활성 가게 {count, registered:true}'));
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + NONE);
+  jb = await jsonOf(r);
+  ok(jb.count === 0 && jb.registered === false, T('(S) inbox-count: 없는 가게 registered:false'));
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RT, auth_token: await tok(RT, kT2) });
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + RT);
+  jb = await jsonOf(r);
+  ok(jb.registered === false, T('(S) inbox-count: 휴지통 가게 registered:false'));
+
+  // ── (13) seen_* 보관 기한 · 하루짜리 카운터 정리 ──
+  const day = 24 * 60 * 60 * 1000;
+  ok(typeof tw.seenAt('dept', '광진구청\u0001재무과') === 'number', T('(13) 제출 때 seen_department에 마지막으로 본 시각이 적힘'));
+  tw.setSeenAt('dept', '광진구청\u0001재무과', Date.now() - 401 * day);
+  tw.setSeenAt('inst', '광진구청', Date.now() - 399 * day);
+  tw.setCounter('subtok_2000-01-01_0123456789abcdef', 5);
+  tw.setCounter('otpmail_2000-01-01_0123456789abcdef', 5);
+  const todayKey = 'otpmail_' + new Date().toISOString().slice(0, 10) + '_fedcba9876543210';
+  tw.setCounter(todayKey, 1);
+  const crS = await store.cleanupTTL(Date.now());
+  ok(Array.isArray(crS.errors) && crS.errors.length === 0 && !tw.seenHas('dept', '광진구청\u0001재무과') && tw.seenHas('inst', '광진구청'),
+    T('(13) 일일 정리: 400일 넘게 보지 못한 seen_* 행만 삭제(399일은 남김)'));
+  ok(tw.counter('subtok_2000-01-01_0123456789abcdef') === 0 && tw.counter('otpmail_2000-01-01_0123456789abcdef') === 0 && tw.counter(todayKey) === 1,
+    T('(7)(12) 일일 정리: 지난 날의 토큰별·주소별 카운터는 지우고 오늘 것은 남김'));
+  await callH(store, env, 'POST', '/api/agency/keycheck', { ...KCB, restaurant_id: RS, fingerprint: fpS, confirm_change: true }, H(A3));
+  const rsBefore = tw.personRows(RS).length;
+  tw.setPersonCheckedAt(RK, Date.now() - 401 * day);
+  await store.cleanupTTL(Date.now());
+  ok(rsBefore === 1 && tw.personRows(RK).length === 0 && tw.personRows(RS).length === 1, T('(8) 사람별 확인 기록은 확인한 날부터 400일 뒤 정리(다른 기록은 그대로)'));
+}
+
+// 카페·빵집 실존 확인(§12-10): 관리번호 가운데 번호로 조회서비스를 고른다. 공공데이터는 fetch 목(네트워크 없음).
+async function cafeLookupSuite() {
+  const T = (m) => '[카페·빵집 실존 확인] ' + m;
+  const store = makeMemoryStore();
+  const jsonOf = async (resp) => { try { return await resp.json(); } catch (_) { return {}; } };
+  const seen = [];
+  const rows = new Map([
+    ['3040000-101-2099-80001', '한밭식당'], ['3040000-104-2099-80002', '구의커피'], ['3040000-121-2099-80003', '구의제과'], ['3040000-104-2099-80005', '다른이름']
+  ]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    seen.push(u.origin + u.pathname);
+    const id = u.searchParams.get('cond[MNG_NO::EQ]');
+    const items = rows.has(id) ? [{ MNG_NO: id, BPLC_NM: rows.get(id), SALS_STTS_NM: '영업/정상' }] : [];
+    return new Response(JSON.stringify({ response: { header: { resultCode: '00' }, body: { items: { item: items } } } }), { status: 200 });
+  };
+  const env = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', PUBLIC_API_KEY: 'test-key', PUBLIC_API_BASE: 'https://stub.example/general_restaurants/info' };
+  const mk = async () => { const kp = await genKeyPair(); return b64(await subtle.exportKey('spki', kp.publicKey)); };
+  const regv = async (id, name, e = env) => {
+    seen.length = 0;
+    const rr = await callRaw(store, e, 'POST', '/api/register-key', { restaurant_id: id, restaurant_name: name, public_key: await mk() });
+    const row = await store.getPublicKey(id);
+    return { status: rr.status, error: (await jsonOf(rr)).error, verified: row ? row.verified : null, urls: seen.slice() };
+  };
+  try {
+    let x = await regv('3040000-101-2099-80001', '한밭식당');
+    ok(x.status === 200 && x.verified === 1 && x.urls.length === 1 && x.urls[0] === 'https://stub.example/general_restaurants/info', T('가운데 101 → 일반음식점(PUBLIC_API_BASE) 조회, verified=1'));
+    x = await regv('3040000-104-2099-80002', '구의커피');
+    ok(x.status === 200 && x.verified === 1 && x.urls[0] === 'https://apis.data.go.kr/1741000/rest_cafes/info', T('가운데 104 → 휴게음식점(rest_cafes) 조회, verified=1'));
+    x = await regv('3040000-121-2099-80003', '구의제과');
+    ok(x.status === 200 && x.verified === 1 && x.urls[0] === 'https://apis.data.go.kr/1741000/bakeries/info', T('가운데 121 → 제과점영업(bakeries) 조회, verified=1'));
+    x = await regv('3040000-104-2099-80004', '없는카페');
+    ok(x.status === 400 && x.error === 'store_not_found' && x.urls[0] === 'https://apis.data.go.kr/1741000/rest_cafes/info', T('104 번호가 휴게음식점 자료에 없으면 400 store_not_found'));
+    x = await regv('3040000-104-2099-80005', '남의카페이름');
+    ok(x.status === 400 && x.error === 'store_not_found', T('104 상호가 다르면 400 store_not_found'));
+    x = await regv('3040000-999-2099-80006', '모르는업종');
+    ok(x.status === 200 && x.verified === 0 && x.urls.length === 0, T('모르는 가운데 번호(999)는 조회하지 않고 판정 불가 → 등록 허용·verified=0(지금 원칙)'));
+    const id7 = '3040000-104-2099-80007';
+    rows.set(id7, '덮어쓴주소카페');
+    x = await regv(id7, '덮어쓴주소카페', { ...env, PUBLIC_API_BASE_104: 'https://stub.example/cafes/info' });
+    ok(x.status === 200 && x.urls[0] === 'https://stub.example/cafes/info', T('PUBLIC_API_BASE_104로 업종별 주소를 덮어쓸 수 있다(하니스·대체 주소)'));
+    // 공공 API 403(활용신청 전) → 판정 불가 → 등록 허용·verified=0
+    globalThis.fetch = async () => new Response('Forbidden', { status: 403 });
+    x = await regv('3040000-121-2099-80008', '신청전빵집');
+    ok(x.status === 200 && x.verified === 0, T('조회서비스가 403(활용신청 전)이면 판정 불가 → 등록 허용·verified=0'));
+    // 이름 검색(/api/restaurants)은 일반음식점만 그대로
+    const searched = [];
+    globalThis.fetch = async (url) => { searched.push(new URL(String(url)).pathname); return new Response(JSON.stringify({ response: { header: { resultCode: '00' }, body: { items: { item: [] } } } }), { status: 200 }); };
+    await callRaw(store, env, 'GET', '/api/restaurants?zip=05021');
+    ok(searched.length >= 1 && searched.every(p => p === '/general_restaurants/info'), T('이름·우편번호 검색(/api/restaurants)은 일반음식점만 — 바뀌지 않음'));
+  } finally { globalThis.fetch = realFetch; }
+}
+
+// 서비스 종료판(server/ended/worker.js, PROTOCOL §10) — 모든 경로·메서드에 410 + 정확한 본문·CORS, OPTIONS 204.
+async function endedSuite() {
+  const T = (m) => '[종료판] ' + m;
+  const ended = (await import('../server/ended/worker.js')).default;
+  const paths = ['/api/registered?ids=__diag_alive', '/api/inbox-count?restaurant_id=3040000-101-2017-00034', '/api/register-key', '/api/challenge', '/api/submit',
+    '/api/ledger-backup', '/api/ledger-backup/seg', '/api/agency/request-otp', '/api/agency/keychecks', '/api/admin/dashboard', '/api/feedback', '/api/nope', '/', '/index.html'];
+  const methods = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'];
+  const bad = [];
+  let n = 0;
+  for (const pth of paths) for (const m of methods) {
+    const body = (m === 'POST' || m === 'PUT' || m === 'PATCH') ? (n % 2 ? '{"restaurant_id":"x"}' : '{broken') : undefined;
+    const rr = await ended.fetch(new Request('https://prepaid-relay.example.workers.dev' + pth, { method: m, headers: { 'content-type': 'application/json', Origin: 'https://app.bapjangbu.com' }, body }), { ENDED_AT: '2027-06-30' });
+    n++;
+    const txt = m === 'HEAD' ? '' : await rr.text();
+    const okBody = m === 'HEAD' || txt === '{"error":"service_ended","ended_at":"2027-06-30"}';
+    const okHdr = rr.headers.get('content-type') === 'application/json; charset=utf-8' && rr.headers.get('access-control-allow-origin') === '*' && rr.headers.get('cache-control') === 'no-store';
+    if (rr.status !== 410 || !okBody || !okHdr) bad.push(m + ' ' + pth + ' ' + rr.status);
+  }
+  ok(bad.length === 0, T(n + '개 경로·메서드 전부 410 + 본문 {"error":"service_ended","ended_at"} 정확 + Content-Type·ACAO *·no-store' + (bad.length ? ' — ' + bad.join(' | ') : '')));
+  const op = await ended.fetch(new Request('https://prepaid-relay.example.workers.dev/api/submit', { method: 'OPTIONS', headers: { Origin: 'https://agency.bapjangbu.com', 'Access-Control-Request-Method': 'POST' } }), {});
+  ok(op.status === 204 && op.headers.get('access-control-allow-origin') === '*' && op.headers.get('access-control-allow-methods') === 'GET, POST, OPTIONS'
+    && op.headers.get('access-control-allow-headers') === 'Content-Type, X-Auth-Token, X-Agency-Token' && op.headers.get('access-control-max-age') === '86400' && (await op.text()) === '',
+    T('OPTIONS → 204 + 계약의 CORS 머리글 4개'));
+  const noVar = await ended.fetch(new Request('https://x.example/api/registered?ids=__diag_alive'), {});
+  const tNo = await noVar.text();
+  const badVar = await ended.fetch(new Request('https://x.example/api/registered'), { ENDED_AT: '2027/06/30' });
+  const tBad = await badVar.text();
+  const sp = await ended.fetch(new Request('https://x.example/api/registered'), { ENDED_AT: ' 2027-06-30 ' });
+  ok(noVar.status === 410 && tNo === '{"error":"service_ended"}' && badVar.status === 410 && tBad === '{"error":"service_ended"}' && (await sp.text()) === '{"error":"service_ended","ended_at":"2027-06-30"}',
+    T('ENDED_AT이 비었거나 날짜 꼴이 아니면 ended_at 없이 {"error":"service_ended"}만(날짜를 지어내지 않음, 보완 V1) — 앞뒤 공백은 다듬음'));
+  const { kstDate } = await import('../server/ended/worker.js');
+  ok(kstDate(Date.parse('2026-12-31T15:00:00Z')) === '2027-01-01' && kstDate(Date.parse('2026-12-31T14:59:59Z')) === '2026-12-31', T('한국 날짜 경계(UTC 15시 = KST 자정)'));
+  const fsE = await import('node:fs');
+  const toml = fsE.readFileSync(new URL('../server/ended/wrangler.ended.toml', import.meta.url), 'utf8');
+  ok(/^name = "prepaid-relay"$/m.test(toml) && /^main = "worker.js"$/m.test(toml) && !/d1_databases/.test(toml) && /^crons = \[\]$/m.test(toml) && /wrangler deploy -c wrangler\.ended\.toml/.test(toml),
+    T('ended/wrangler.ended.toml: 이름은 운영판과 같고(prepaid-relay), D1 바인딩 없음, cron 빈 목록, 머리 주석에 -c 사용법'));
+  ok(!fsE.existsSync(new URL('../server/ended/wrangler.toml', import.meta.url)) && fsE.existsSync(new URL('../server/wrangler.toml', import.meta.url)),
+    T('server/ended/에 wrangler.toml이 없다 — 그 폴더에서 그냥 wrangler deploy를 해도 종료판이 올라가지 않는다(보완 V1)'));
+}
+
+// 옛 클라이언트 호환(2026-12 보안 수정 서버): 지금 라이브의 음식점 앱(beta.65)·담당자 웹이 보내는 요청 모양 그대로가
+// 예전과 같은 답(상태 코드·응답 키·값)을 받는가. 응답에 새 필드가 붙는 곳(inbox-count의 registered·확인 기록의 mine 등)은
+// "예전 키가 전부 그대로 있고 뜻이 같다"로 본다. 같은 단언을 수정 전 서버에서 돌려도 통과해야 한다(예전 동작의 기록).
+async function compat65Suite(label, store) {
+  const T = (m) => '[옛 클라이언트 호환 ' + label + '] ' + m;
+  const jsonOf = async (resp) => { try { return await resp.json(); } catch (_) { return {}; } };
+  const keys = (o) => Object.keys(o || {}).sort().join(',');
+  const hasKeys = (o, ks) => ks.every(k => Object.prototype.hasOwnProperty.call(o || {}, k));
+  const catalogSearch = async (_env, region, q) => {
+    const kw = String(q || '').trim();
+    return [...publicCatalog].map(([restaurant_id, name]) => ({ restaurant_id, name, address: '서울 광진구', status: '영업/정상' })).filter(x => !kw || x.name.includes(kw));
+  };
+  const env = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', REQUIRE_AGENCY_AUTH: '1', searchRestaurants: catalogSearch };
+  const RID = '3040000-101-2099-' + (label === '메모리' ? '70001' : '70002'); // 라이브와 같은 관리번호 모양
+  const kp = await genKeyPair(), spki = b64(await subtle.exportKey('spki', kp.publicKey));
+  const tokApp = () => getAuthToken(store, env, RID, kp.privateKey);
+  let r, jb;
+  // ── 음식점 앱(beta.65): 등록·재시도·연락처 ──
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID, restaurant_name: '호환식당', public_key: spki, district: '서울특별시 광진구' });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'ok' && jb.ok === true, T('앱 등록 200 {ok:true}'));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID, restaurant_name: '호환식당', public_key: spki, district: '서울특별시 광진구' });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('앱 등록 재시도(같은 열쇠) 200 {ok:true}'));
+  r = await call(store, env, 'POST', '/api/challenge', { restaurant_id: RID });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'challenge_ct', T('챌린지 200 {challenge_ct}'));
+  r = await call(store, env, 'POST', '/api/contact', { restaurant_id: RID, auth_token: await tokApp(), kakao_link: '', email: 'shop-compat@example.org' });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('연락처 200 {ok:true}'));
+  // ── 담당자 웹: 인증·가게 찾기·공개키·확인 기록·제출·로그아웃 ──
+  r = await call(store, env, 'POST', '/api/agency/request-otp', { email: 'compat' + label.length + '@gwangjin.go.kr' });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'dev_otp,ok', T('담당자 인증번호 요청 200 {ok, dev_otp}(dev)'));
+  r = await call(store, env, 'POST', '/api/agency/verify-otp', { email: 'compat' + label.length + '@gwangjin.go.kr', otp: jb.dev_otp });
+  jb = await jsonOf(r);
+  const AT = jb.token;
+  ok(r.status === 200 && keys(jb) === 'token' && typeof AT === 'string', T('담당자 인증 200 {token}'));
+  const H = { 'X-Agency-Token': AT };
+  r = await call(store, env, 'GET', '/api/restaurants?q=' + encodeURIComponent('호환식당'));
+  jb = await jsonOf(r);
+  ok(r.status === 200 && Array.isArray(jb) && jb.some(x => x.restaurant_id === RID), T('가게 이름 검색 200 [..]'));
+  r = await call(store, env, 'GET', '/api/registered?ids=' + RID + ',3040000-101-2099-79999');
+  ok(r.status === 200 && JSON.stringify(await jsonOf(r)) === JSON.stringify([RID]), T('registered 200 [등록된 id만]'));
+  r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('광진구'));
+  jb = await jsonOf(r);
+  const rl = (jb.restaurants || []).find(x => x.restaurant_id === RID);
+  ok(r.status === 200 && keys(jb) === 'restaurants' && rl && keys(rl) === 'district,registered_at,restaurant_id,restaurant_name,verified', T('관할 목록 200 {restaurants:[{restaurant_id,restaurant_name,district,registered_at,verified}]}'));
+  r = await call(store, env, 'GET', '/api/public-key?restaurant_id=' + RID);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'contact,public_key,restaurant_id' && jb.public_key === spki && jb.contact.email === 'shop-compat@example.org', T('공개키 200 {restaurant_id, public_key, contact}'));
+  const fp = (() => { return null; })();
+  void fp;
+  const KCQ = '/api/agency/keychecks?institution=' + encodeURIComponent('광진구청') + '&department=' + encodeURIComponent('재무과');
+  r = await callH(store, env, 'GET', KCQ, undefined, H);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'keychecks' && Array.isArray(jb.keychecks) && jb.keychecks.length === 0, T('확인 기록 조회(처음) 200 {keychecks:[]}'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: RID, fingerprint: '0000-0000' }, H);
+  jb = await jsonOf(r);
+  const cur = jb.current;
+  ok(r.status === 409 && jb.error === 'fingerprint_mismatch' && /^[0-9A-F]{4}-[0-9A-F]{4}$/.test(cur || ''), T('지문이 틀리면 409 fingerprint_mismatch {current}'));
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: RID, fingerprint: cur }, H);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.ok === true && jb.fingerprint === cur, T('확인 기록 저장 200 {ok:true, fingerprint}'));
+  r = await callH(store, env, 'GET', KCQ, undefined, H);
+  jb = await jsonOf(r);
+  const kc = (jb.keychecks || [])[0];
+  ok(r.status === 200 && jb.keychecks.length === 1 && hasKeys(kc, ['restaurant_id', 'fingerprint', 'checked_at']) && kc.restaurant_id === RID && kc.fingerprint === cur && typeof kc.checked_at === 'number',
+    T('확인 기록 조회 200 — 예전 세 칸(restaurant_id·fingerprint·checked_at) 그대로'));
+  const items = [{ name: '김호환', dept: '재무과', amount: 90000 }];
+  const pub = await subtle.importKey('spki', unb64(spki), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  const blob = await encryptBlob(items, pub);
+  const bh = await batchHash(items);
+  const body = { summary: { institution: '광진구청', department: '재무과', restaurant_id: RID, restaurant_name: '호환식당', year_month: '2026-12', total_amount: 90000, member_count: 1, batch_hash: bh, submission_id: 'compat-sub-' + label.length + '-0001' }, blob: { restaurant_id: RID, ciphertext: blob }, consent: { institution: '광진구청', department: '재무과', year_month: '2026-12' } };
+  r = await callH(store, env, 'POST', '/api/submit', body, H);
+  jb = await jsonOf(r);
+  const sid = jb.summary_id;
+  ok(r.status === 200 && keys(jb) === 'summary_id', T('명단 제출 200 {summary_id}'));
+  r = await callH(store, env, 'POST', '/api/submit', body, H);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'deduped,status,summary_id' && jb.summary_id === sid && jb.deduped === true && jb.status === 'PENDING', T('같은 접수번호 재전송 200 {summary_id, deduped, status}'));
+  r = await call(store, env, 'POST', '/api/submit', body);
+  ok(r.status === 401 && (await jsonOf(r)).error === 'agency_auth_required', T('토큰 없는 제출 401 agency_auth_required'));
+  // ── 음식점 앱: 새 명단 확인·수신함·승인 ──
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + RID);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.count === 1, T('새 명단 개수 200 {count:1}(옛 앱은 count만 읽는다)'));
+  r = await call(store, env, 'GET', '/api/inbox?restaurant_id=' + RID + '&auth_token=' + encodeURIComponent(await tokApp()));
+  jb = await jsonOf(r);
+  const it = Array.isArray(jb) ? jb[0] : null;
+  ok(r.status === 200 && it && keys(it) === 'ciphertext,status,summary,summary_id' && keys(it.summary) === 'agency_domain,created_at,department,institution,member_count,restaurant_id,restaurant_name,total_amount,year_month'
+    && it.summary.agency_domain === 'gwangjin.go.kr', T('수신함 200 — 항목·요약 키 그대로(agency_domain 포함)'));
+  const dec = it ? await decryptBlob(it.ciphertext, kp.privateKey) : null;
+  ok(!!dec && dec.items.length === 1 && dec.items[0].name === '김호환', T('수신함 암호문을 가게 열쇠로 풀면 명단 그대로'));
+  r = await call(store, env, 'POST', '/api/approve', { summary_id: sid, status: 'APPROVED', restaurant_id: RID, auth_token: await tokApp() });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('승인 200 {ok:true}'));
+  r = await call(store, env, 'POST', '/api/approve', { summary_id: sid, status: 'APPROVED', restaurant_id: RID, auth_token: await tokApp() });
+  ok(r.status === 409 && (await jsonOf(r)).error === 'already_processed', T('재승인 409 already_processed(통보 재시도 경로)'));
+  // ── 음식점 앱: 서버 백업(조각·머리·목록·받기·삭제) ──
+  const gen = 'gCOMPAT' + label.length + '0001';
+  for (const n of [0, 500]) {
+    r = await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RID, auth_token: await tokApp(), gen, seg_no: n, blob: 'Q'.repeat(57000), blob_hash: 'ph' + n });
+    jb = await jsonOf(r);
+    if (!(r.status === 200 && keys(jb) === 'ok,updated_at')) break;
+  }
+  ok(r.status === 200 && keys(jb) === 'ok,updated_at', T('백업 조각(장부 0·서명 500) 200 {ok, updated_at}'));
+  r = await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: RID, auth_token: await tokApp(), blob: 'HEADCOMPAT', blob_hash: 'hc', gen, seg_count: 1 });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('백업 머리(gen·seg_count) 200 {ok:true}'));
+  r = await call(store, env, 'POST', '/api/ledger-backup/seg/list', { restaurant_id: RID, auth_token: await tokApp() });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && (jb.segments || []).length === 2 && keys(jb.segments[0]) === 'blob_hash,gen,seg_no,size,updated_at', T('조각 목록 200 {segments:[{gen,seg_no,blob_hash,updated_at,size}]}'));
+  r = await call(store, env, 'POST', '/api/ledger-backup/seg/get', { restaurant_id: RID, auth_token: await tokApp(), gen, seg_nos: [0, 500] });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && (jb.segments || []).length === 2 && jb.segments[0].blob.length === 57000, T('조각 받기 200'));
+  r = await call(store, env, 'POST', '/api/ledger-backup/get', { restaurant_id: RID, auth_token: await tokApp() });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'blob,blob_hash,updated_at' && jb.blob === 'HEADCOMPAT', T('백업 머리 받기 200 {blob, blob_hash, updated_at}'));
+  r = await call(store, env, 'POST', '/api/ledger-backup/delete', { restaurant_id: RID, auth_token: await tokApp() });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('백업 삭제 200 {ok:true}'));
+  // ── 음식점 앱: 등록 해제·되돌리기(구버전 호환 경로) ──
+  r = await call(store, env, 'POST', '/api/deregister', { restaurant_id: RID, auth_token: await tokApp() });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'backup_kept_until,ok', T('등록 해제 200 {ok, backup_kept_until}'));
+  r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + RID);
+  ok(r.status === 200 && (await jsonOf(r)).count === 0, T('해제 뒤 새 명단 개수 200 {count:0}'));
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID, restaurant_name: '호환식당', public_key: spki, district: '서울특별시 광진구' });
+  jb = await jsonOf(r);
+  ok(r.status === 200 && keys(jb) === 'ok,reactivated' && jb.reactivated === true, T('같은 열쇠·같은 상호 되돌리기(토큰 없음) 200 {ok, reactivated}'));
+  r = await call(store, env, 'POST', '/api/feedback', { role: '음식점', message: '잘 쓰고 있어요' });
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('의견 보내기 200 {ok:true}'));
+  r = await callH(store, env, 'POST', '/api/agency/logout', undefined, H);
+  ok(r.status === 200 && keys(await jsonOf(r)) === 'ok', T('담당자 로그아웃 200 {ok:true}'));
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 보완(V1, 2026-12-16): 적대 검증 지적 반영 — 메모리·D1 양쪽.
+//   F-1 전체 백업 합계를 쓰기·지우기 배치 안에서 고치기(경합) · F-2 진단 id 하루 상한 · F-3 IP당 하루 새 가게 상한
+//   F-4 수신함 상한(보낸 사람 10 · 조직 도메인 30 · 가게 60) · F-6 가게 이름 칸 = 등록 상호면 통과 · R-2 정규 DER · R-3 필터 표기
+// ══════════════════════════════════════════════════════════════════════════
+function derTlvH(tag, body, longLen) {
+  const n = body.length;
+  let len;
+  if (longLen) len = [0x82, (n >> 8) & 0xff, n & 0xff];
+  else if (n < 0x80) len = [n];
+  else { const o = []; let x = n; while (x > 0) { o.unshift(x & 0xff); x = Math.floor(x / 256); } len = [0x80 | o.length, ...o]; }
+  return [tag, ...len, ...body];
+}
+// n·e(바이트)로 SPKI를 만든다. opts: eZeros(e 앞 0 바이트 수), nExtraZero(n 앞 0 하나 더), eLongLen(e 길이를 긴 꼴로)
+function spkiFrom(nBytes, eBytes, opts = {}) {
+  let n = Array.from(nBytes); if (n[0] & 0x80) n = [0, ...n]; if (opts.nExtraZero) n = [0, ...n];
+  let e = Array.from(eBytes); if (e[0] & 0x80) e = [0, ...e]; for (let i = 0; i < (opts.eZeros || 0); i++) e = [0, ...e];
+  const key = derTlvH(0x30, [...derTlvH(0x02, n), ...derTlvH(0x02, e, opts.eLongLen)]);
+  const algId = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  return Buffer.from(derTlvH(0x30, [...algId, ...derTlvH(0x03, [0, ...key])])).toString('base64');
+}
+async function secV1Suite(label, store, tw, W) {
+  const T = (m) => '[보완 V1 ' + label + '] ' + m;
+  const P = label === '메모리' ? 'V1M-' : 'V1D-';
+  const jsonOf = async (resp) => { try { return await resp.json(); } catch (_) { return {}; } };
+  const catalogSearch = async (_env, region, q) => {
+    const kw = String(q || '').trim();
+    return [...publicCatalog].map(([restaurant_id, name]) => ({ restaurant_id, name, address: '서울 광진구', status: '영업/정상' })).filter(x => !kw || x.name.includes(kw));
+  };
+  const env = { ALLOW_ORIGIN: '*', AUTH_MODE: 'dev', REQUIRE_AGENCY_AUTH: '1', searchRestaurants: catalogSearch };
+  const mk = async () => { const kp = await genKeyPair(); return { kp, spki: b64(await subtle.exportKey('spki', kp.publicKey)) }; };
+  const reg = (rid, k, extra = {}, e = env, hdr) => { seedStore(rid, extra.restaurant_name || ('보완식당' + rid.slice(-5)));
+    return callH(store, e, 'POST', '/api/register-key', { restaurant_id: rid, restaurant_name: '보완식당' + rid.slice(-5), public_key: k.spki, district: '서울특별시 광진구', ...extra }, hdr); };
+  const tok = async (rid, k, e = env) => { try { return await getAuthToken(store, e, rid, k.kp.privateKey); } catch (_) { return 'no-token'; } };
+  const cipher = { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' };
+  const agencyTok = async (email, e = env) => {
+    const otp = (await jsonOf(await call(store, e, 'POST', '/api/agency/request-otp', { email }))).dev_otp;
+    return (await jsonOf(await call(store, e, 'POST', '/api/agency/verify-otp', { email, otp }))).token;
+  };
+  const submitAs = (token, rid, sid, extra = {}, e = env) => callH(store, e, 'POST', '/api/submit', {
+    summary: { institution: '광진구청', department: '재무과', restaurant_id: rid, restaurant_name: '보완식당' + rid.slice(-5), year_month: '2026-12', total_amount: 10000, member_count: 1, batch_hash: 'h-' + sid, submission_id: sid, ...extra },
+    blob: { restaurant_id: rid, ciphertext: cipher }
+  }, token ? { 'X-Agency-Token': token } : {});
+  let r, jb;
+
+  // ── F-1 전체 합계 경합: 머리 교체가 지울 옛 세대를 읽은 뒤·쓰기 전에, 같은 가게가 그 옛 세대 조각을 다시 쓴다 ──
+  const RR = vid(P + 'RACE'), kR = await mk();
+  await reg(RR, kR);
+  const segUp = async (gen, n, len) => call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RR, auth_token: await tok(RR, kR), gen, seg_no: n, blob: 'A'.repeat(len), blob_hash: 'h' });
+  for (let n = 0; n < 4; n++) await segUp('gen0OLD00000', n, 30000);
+  const gaps = [];
+  const orig = store.segGenStats;
+  try {
+    for (let round = 1; round <= 3; round++) {
+      const old = Date.now() - 16 * 60000;
+      for (const gname of ['gen0OLD00000', ...[1, 2, 3].map(i => 'genR' + i + '0000000')]) tw.setSegsUpdatedAt(RR, gname, old);
+      const g = 'genR' + round + '0000000';
+      await segUp(g, 0, 1000);
+      const tHead = await tok(RR, kR), tSeg = await tok(RR, kR);
+      let injected = false;
+      store.segGenStats = async (rid) => {
+        const st = await orig.call(store, rid);
+        if (!injected) { injected = true; await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RR, auth_token: tSeg, gen: 'gen0OLD00000', seg_no: 0, blob: 'A'.repeat(30000), blob_hash: 'h' }); }
+        return st;
+      };
+      r = await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: RR, auth_token: tHead, blob: 'H'.repeat(1000), blob_hash: 'x', gen: g, seg_count: 1 });
+      store.segGenStats = orig;
+      gaps.push(r.status + ':' + (tw.realBackupTotal() - tw.counter('backup_chars_total')));
+    }
+  } finally { store.segGenStats = orig; }
+  ok(gaps.every(x => x === '200:0'), T('F-1 경합(옛 세대 조각 재업로드가 머리 교체 사이에 끼어듦) 3회 — 합계 행 = 실제 합계(상태:차이) ' + gaps.join(' ')));
+  r = await call(store, env, 'POST', '/api/ledger-backup/delete', { restaurant_id: RR, auth_token: await tok(RR, kR) });
+  ok(r.status === 200 && tw.counter('backup_chars_total') === tw.realBackupTotal(), T('F-1 백업 삭제 뒤에도 합계 행 = 실제 합계'));
+  // 인수(보관 칸으로 옮김)와 고아 비우기·일일 정리 삭제도 합계를 맞게 유지(정리 회차의 재계산 전 값으로 본다)
+  const RA = vid(P + 'ARCH'), kA = await mk(), kA2 = await mk();
+  await reg(RA, kA);
+  await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RA, auth_token: await tok(RA, kA), gen: 'genARCH0001', seg_no: 0, blob: 'B'.repeat(5000), blob_hash: 'h' });
+  await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: RA, auth_token: await tok(RA, kA), blob: 'H'.repeat(300), blob_hash: 'h', gen: 'genARCH0001', seg_count: 1 });
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RA, auth_token: await tok(RA, kA) });
+  r = await reg(RA, kA2);
+  ok(r.status === 200 && tw.archiveCount(RA) === 1 && tw.counter('backup_chars_total') === tw.realBackupTotal(), T('F-1 다른 열쇠 인수(옛 백업 → 보관 칸) 뒤 합계 = 실제(보관 칸도 합계에 든다)'));
+  // 일일 정리의 삭제(보관 칸 30일)는 그 배치 안에서 뺀다 — 재계산 단계를 막고 본다
+  tw.setCounter('backup_chars_total', tw.realBackupTotal());
+  const crA = await store.cleanupTTL(Date.now() + 31 * 24 * 60 * 60 * 1000, { skipRecompute: true });
+  ok(crA.archivesPurged >= 1 && crA.backupTotal === null && tw.counter('backup_chars_total') === tw.realBackupTotal(), T('F-1 일일 정리의 보관 칸 삭제가 같은 배치에서 합계를 뺀다(재계산 없이도 실제와 같음)'));
+
+  // 휴지통 30일 비우기·고아 조각 정리도 같은 배치에서 뺀다(재계산 없이 본다)
+  const RD = vid(P + 'DEREG'), kD = await mk(), RO = vid(P + 'ORPH'), kO = await mk();
+  await reg(RD, kD); await reg(RO, kO);
+  await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RD, auth_token: await tok(RD, kD), gen: 'genDEREG001', seg_no: 0, blob: 'D'.repeat(4000), blob_hash: 'h' });
+  await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: RD, auth_token: await tok(RD, kD), blob: 'H'.repeat(200), blob_hash: 'h', gen: 'genDEREG001', seg_count: 1 });
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RD, auth_token: await tok(RD, kD) });
+  tw.setDeregAt(RD, Date.now() - 31 * 24 * 60 * 60 * 1000);
+  for (const [gname, n] of [['genORPHOLD1', 0], ['genORPHNEW1', 0]]) await call(store, env, 'POST', '/api/ledger-backup/seg', { restaurant_id: RO, auth_token: await tok(RO, kO), gen: gname, seg_no: n, blob: 'O'.repeat(3000), blob_hash: 'h' });
+  tw.setSegsUpdatedAt(RO, 'genORPHOLD1', Date.now() - 15 * 24 * 60 * 60 * 1000);
+  tw.setCounter('backup_chars_total', tw.realBackupTotal());
+  const crD = await store.cleanupTTL(Date.now(), { skipRecompute: true });
+  ok(crD.purgedDeregistered >= 1 && crD.orphanSegments >= 1 && crD.backupTotal === null && !tw.hasHead(RD) && tw.counter('backup_chars_total') === tw.realBackupTotal(),
+    T('F-1 휴지통 30일 비우기·고아 조각 정리도 같은 배치에서 합계를 뺀다(재계산 없이 실제와 같음)'));
+
+  // ── 챌린지 토큰 모양(계약, PROTOCOL §4.1): 일반·보관 칸 챌린지를 푼 값이 32바이트 표준 base64(44자, 끝 '=') ──
+  const TOKEN_RE = /^[A-Za-z0-9+/]{43}=$/;
+  const RT = vid(P + 'TOKSHAPE'), kT = await mk();
+  await reg(RT, kT);
+  const toks = [];
+  for (let i = 0; i < 20; i++) toks.push(await tok(RT, kT));
+  ok(toks.every(x => TOKEN_RE.test(x)), T('챌린지 토큰 20개 모두 /^[A-Za-z0-9+/]{43}=$/ — 1.0 앱이 돌려보내는 모양(계약)'));
+  // 보관 칸 챌린지: 새 가게를 만들어 해제 → 다른 열쇠 인수로 옛 열쇠의 보관 칸을 만든 뒤 옛 열쇠로 챌린지를 받는다
+  const RT2 = vid(P + 'TOKARC'), kT2 = await mk(), kT3 = await mk();
+  await reg(RT2, kT2);
+  await call(store, env, 'POST', '/api/ledger-backup', { restaurant_id: RT2, auth_token: await tok(RT2, kT2), blob: 'H'.repeat(100), blob_hash: 'h' });
+  await call(store, env, 'POST', '/api/deregister', { restaurant_id: RT2, auth_token: await tok(RT2, kT2) });
+  await reg(RT2, kT3);
+  const arcToks = [];
+  for (let i = 0; i < 5; i++) {
+    const rr = await call(store, env, 'POST', '/api/ledger-archive/challenge', { restaurant_id: RT2, public_key: kT2.spki });
+    const j = await jsonOf(rr);
+    arcToks.push(rr.status === 200 ? decU.decode(await subtle.decrypt({ name: 'RSA-OAEP' }, kT2.kp.privateKey, unb64(j.challenge_ct))) : 'status-' + rr.status);
+  }
+  ok(arcToks.every(x => TOKEN_RE.test(x)), T('보관 칸 챌린지 토큰 5개도 같은 모양 — ' + arcToks.map(x => x.length).join(',')));
+
+  // ── F-2·F-3 등록 하루 상한 ──
+  const envReg = { ...env, REGISTER_DIAG_DAILY_MAX: '2', REGISTER_IP_DAILY_MAX: '2', REGISTER_DAILY_MAX: '3' };
+  const day = new Date().toISOString().slice(0, 10);
+  tw.setCounter('reg_new_' + day, 0); tw.setCounter('reg_diag_' + day, 0);
+  const dg = [];
+  for (let i = 0; i < 3; i++) { const rr = await call(store, envReg, 'POST', '/api/register-key', { restaurant_id: '__diag_' + P + 'cap' + i, restaurant_name: '진단', public_key: (await mk()).spki }); dg.push(rr.status); if (i === 2) jb = await jsonOf(rr); }
+  ok(dg[0] === 200 && dg[1] === 200 && dg[2] === 429 && jb.error === 'register_daily_limit' && jb.scope === 'all' && jb.max === 2, T('F-2 진단 id도 따로 하루 상한(시험 2): 3번째 429 register_daily_limit(scope all) — ' + dg.join(',')));
+  const IP1 = { 'CF-Connecting-IP': '198.51.100.' + (label === '메모리' ? '71' : '72') }, IP2 = { 'CF-Connecting-IP': '198.51.100.' + (label === '메모리' ? '81' : '82') };
+  const RG = [1, 2, 3, 4, 5].map(i => vid(P + 'IPREG' + i));
+  const g1 = (await reg(RG[0], await mk(), {}, envReg, IP1)).status, g2 = (await reg(RG[1], await mk(), {}, envReg, IP1)).status;
+  r = await reg(RG[2], await mk(), {}, envReg, IP1);
+  jb = await jsonOf(r);
+  ok(g1 === 200 && g2 === 200 && r.status === 429 && jb.error === 'register_daily_limit' && jb.scope === 'ip' && jb.max === 2 && !tw.hasKey(RG[2]),
+    T('F-3 한 IP의 하루 새 가게 상한(시험 2): 3번째 429 register_daily_limit(scope ip) — 전체 예산은 쓰지 않음'));
+  const g4 = (await reg(RG[3], await mk(), {}, envReg, IP2)).status;
+  r = await reg(RG[4], await mk(), {}, envReg, IP2);
+  jb = await jsonOf(r);
+  ok(g4 === 200 && r.status === 429 && jb.scope === 'all' && jb.max === 3, T('F-3 다른 IP는 따로 세고, 전체 상한(시험 3)에 닿으면 scope all'));
+  const ipNames = tw.counterNames().filter(n => n.startsWith('reg_ip_'));
+  ok(ipNames.length >= 1 && ipNames.every(n => !n.includes('198.51.100') && /^reg_ip_\d{4}-\d{2}-\d{2}_[0-9a-f]{16}$/.test(n)), T('F-3 IP는 저장하지 않는다 — 카운터 이름은 날짜 + 해시 16자 ' + ipNames.slice(0, 2).join(',')));
+  tw.setCounter('reg_ip_2000-01-01_0123456789abcdef', 1);
+  await store.cleanupTTL(Date.now());
+  ok(tw.counter('reg_ip_2000-01-01_0123456789abcdef') === 0 && tw.counterNames().some(n => n.startsWith('reg_ip_' + day)), T('F-3 일일 정리가 지난 날의 IP 카운터를 지우고 오늘 것은 남김'));
+
+  // ── F-4 수신함 상한: 보낸 사람 10 · 조직 도메인 30 · 가게 60 ──
+  const RQ = vid(P + 'INBOX'), kQ = await mk();
+  await reg(RQ, kQ);
+  const ten = [];
+  for (let i = 0; i < 11; i++) ten.push(await agencyTok('dept' + i + '-v1' + label.length + '@gwangjin.go.kr'));
+  const st11 = [];
+  for (let i = 0; i < 11; i++) st11.push((await submitAs(ten[i], RQ, 'v1-gj-' + String(i).padStart(3, '0'))).status);
+  ok(st11.every(s => s === 200), T('F-4 같은 구청(gwangjin.go.kr)의 서로 다른 과 담당자 11명이 같은 가게로 한 건씩 — 11번째도 200 — ' + st11.join(',')));
+  const subs = [];
+  for (let i = 0; i < 6; i++) subs.push(await agencyTok('x' + i + '-v1' + label.length + '@s' + i + '.evil' + (label === '메모리' ? 'm' : 'd') + '.or.kr'));
+  let evilOk = 0;
+  for (let i = 0; i < 6; i++) for (let k = 0; k < 6; k++) { const rr = await submitAs(subs[i], RQ, 'v1-ev-' + i + '-' + k); if (rr.status === 200) evilOk++; else jb = await jsonOf(rr); }
+  ok(evilOk === 30 && jb.error === 'too_many_pending' && jb.scope === 'domain' && jb.max === 30, T('F-4 하위 도메인 6개(s0~s5.evil…or.kr)는 한 조직 — 30건에서 429(scope domain) — 성공 ' + evilOk));
+  r = await submitAs(ten[0], RQ, 'v1-gj-after');
+  ok(r.status === 200, T('F-4 다른 조직이 30건을 채워도 구청 담당자는 계속 200(가게 전체 ' + tw.pendingCount(RQ) + '/60)'));
+  ok(typeof W.orgDomainOf === 'function' && W.orgDomainOf('a.b.gwangjin.go.kr') === 'gwangjin.go.kr' && W.orgDomainOf('x.korea.kr') === 'korea.kr' && W.orgDomainOf('korea.kr') === 'korea.kr'
+    && W.orgDomainOf('s1.evil.or.kr') === 'evil.or.kr' && W.orgDomainOf('snu.ac.kr') === 'snu.ac.kr' && W.orgDomainOf('mail.snu.ac.kr') === 'snu.ac.kr', T('F-4 조직 도메인 규칙(go·or·ac.kr은 끝 3라벨, korea.kr은 2라벨)'));
+
+  // ── F-6 가게 이름 칸 = 등록 상호면 연락처 필터를 건너뜀 ──
+  const RN = vid(P + 'NAME'), kN = await mk();
+  const odd = '02-123-4567 김밥';
+  await reg(RN, kN, { restaurant_name: odd });
+  const AGN = await agencyTok('name-v1' + label.length + '@gwangjin.go.kr');
+  r = await submitAs(AGN, RN, 'v1-name-1', { restaurant_name: '02-123-4567  김밥' });
+  ok(r.status === 200, T('F-6 등록 상호가 연락처 꼴이어도 그 가게로 보낼 때 같은 상호면 200(정규화 비교)'));
+  r = await submitAs(AGN, RN, 'v1-name-2', { restaurant_name: '010-1234-5678 김밥' });
+  ok(r.status === 400 && (await jsonOf(r)).error === 'pii_in_field', T('F-6 등록 상호와 다르고 연락처 꼴이면 400 pii_in_field'));
+
+  // ── R-2 정규 DER ──
+  const nodeCrypto = await import('node:crypto');
+  const { publicKey } = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const nB = Buffer.from(jwk.n, 'base64url'), eB = Buffer.from(jwk.e, 'base64url');
+  const canon = spkiFrom(nB, eB);
+  const variants = { e앞0: spkiFrom(nB, eB, { eZeros: 1 }), n앞0추가: spkiFrom(nB, eB, { nExtraZero: true }), e긴꼴길이: spkiFrom(nB, eB, { eLongLen: true }) };
+  const vr = [];
+  for (const [vi, [nm, spki]] of Object.entries(variants).entries()) {
+    const rr = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'DERV' + vi), restaurant_name: '정규식당', public_key: spki });
+    vr.push(nm + ':' + rr.status + ':' + (await jsonOf(rr)).error);
+  }
+  ok(vr.every(x => x.endsWith(':400:invalid_public_key')), T('R-2 같은 열쇠의 비정규 DER(앞 0·긴 꼴 길이)은 새 등록 400 invalid_public_key — ' + vr.join(' ')));
+  seedStore(vid(P + 'DERC'), '정규식당');
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid(P + 'DERC'), restaurant_name: '정규식당', public_key: canon });
+  ok(r.status === 200, T('R-2 같은 열쇠의 정규 DER은 200'));
+  let wcOk = 0;
+  for (let i = 0; i < 8; i++) {
+    const kp = await subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
+    if (W.strictRsaPublicKey && W.strictRsaPublicKey(b64(await subtle.exportKey('spki', kp.publicKey)))) wcOk++;
+  }
+  ok(wcOk === 8, T('R-2 앱이 만드는 열쇠(WebCrypto RSA-OAEP 2048 spki) 8개 모두 엄격 검사 통과 — ' + wcOk));
+}
+
+// R-3 연락처 필터 표기(단위) + 기관·부서 이름 전수 오탐 검사(agency-index.json·agency-depts/*.json·agency-departments.json)
+async function filterUnit(W) {
+  const T = (m) => '[보완 V1 필터] ' + m;
+  const h = W.hasPersonalContact;
+  if (typeof h !== 'function') { ok(false, T('hasPersonalContact를 내보내지 않음')); return; }
+  const bad = ['010–1234–5678', '010—1234—5678', '010ㅡ1234ㅡ5678', '010/1234/5678', '010 - 1234 - 5678', '0 1 0 1 2 3 4 5 6 7 8', '010 12345678', '02–123–4567', '010−1234−5678', 'abc(at)korea.kr', 'abc [at] korea.kr', 'abc (AT) korea.kr'];
+  const miss = bad.filter(x => !h(x));
+  ok(miss.length === 0, T('대시류·ㅡ·/·숫자 사이 공백·(at) 표기 ' + bad.length + '개 모두 연락처로 봄' + (miss.length ? ' — 놓침 ' + JSON.stringify(miss) : '')));
+  const good = ['1388청소년상담복지센터', '제2별관 재무과', '3·1운동기념관', '서울특별시 120다산콜재단', '119안전센터', '1004치킨', '010 카페', '1588-1234 콜센터식당', '2026년 지원과', '도시재생/공원과', '제1 2 3 별관', '청사 2층 201호', '(at)카페', '광진구청 010팀', '5·18민주화운동기록관', '6/25참전기념관', '제3-1 회의실'];
+  const fp = good.filter(h);
+  ok(fp.length === 0, T('정상 이름 ' + good.length + '개 오탐 0' + (fp.length ? ' — ' + JSON.stringify(fp) : '')));
+  const fs = await import('node:fs');
+  const names = new Set();
+  const walk = (o) => { if (typeof o === 'string') names.add(o); else if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === 'object') Object.values(o).forEach(walk); };
+  walk(JSON.parse(fs.readFileSync(new URL('../agency-index.json', import.meta.url), 'utf8')));
+  for (const f of fs.readdirSync(new URL('../agency-depts/', import.meta.url))) walk(JSON.parse(fs.readFileSync(new URL('../agency-depts/' + f, import.meta.url), 'utf8')));
+  try { walk(JSON.parse(fs.readFileSync(new URL('../agency-departments.json', import.meta.url), 'utf8'))); } catch (_) { /* 없으면 건너뜀 */ }
+  const hits = [...names].filter(h);
+  ok(names.size > 2000 && hits.every(x => /:\/\//.test(x)), T('기관·부서 자료 전체 ' + names.size + '개 문자열 — 걸린 것은 이름이 아닌 웹 주소뿐(' + hits.length + '건: ' + hits.join(' | ') + ')'));
 }
 
 (async () => {
   const store = makeMemoryStore();
-  const RID = 'MGT-0001';
+  const RID = vid('MGT-0001');
   const env = {
     ALLOW_ORIGIN: '*',
     AUTH_MODE: 'dev',
@@ -2026,7 +2897,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 409 && rj409.error === 'already_processed', 'approve: 이미 처리된 summary는 새 토큰으로도 409(상태 전이 가드)');
 
   // restaurant_id 불일치(다른 음식점이 남의 summary를 승인 시도) → 403
-  const RIDX = 'MGT-000X';
+  const RIDX = vid('MGT-000X');
   const kpX = await genKeyPair();
   const spkiX = b64(await subtle.exportKey('spki', kpX.publicKey));
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDX, restaurant_name: '남의가게', public_key: spkiX });
@@ -2047,7 +2918,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok((await r.json()).length === 0, '해제 후 registered에서 제외');
 
   // 8) register-key 재등록 인증(감사 항목 1 갱신: 409 하드블록 → 소유 증명으로 대체)
-  const RID3 = 'MGT-0003';
+  const RID3 = vid('MGT-0003');
   const kp3 = await genKeyPair();
   const spki3 = b64(await subtle.exportKey('spki', kp3.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID3, restaurant_name: '테스트', public_key: spki3 });
@@ -2073,39 +2944,39 @@ async function beta60Suite(label, store, tw, D1) {
 
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID3, restaurant_name: '테스트', public_key: spki3b });
   ok(r.status === 200 && (await r.json()).reactivated === true, 'register-key: deregister 후 같은 열쇠 재등록은 되돌리기 200(reactivated:true, §4.12)');
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'MGT-LEN', restaurant_name: 'x', public_key: 'A'.repeat(8193) });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('MGT-LEN'), restaurant_name: 'x', public_key: 'A'.repeat(8193) });
   ok(r.status === 400, 'register-key: public_key 길이 상한(8KB) 초과 400');
 
   // beta.55(E-5): /api/submit은 받는 가게가 활성 등록 상태여야 한다 — 아래 9)·10)·15)가 쓰는 가게를
   // 먼저 등록해 둔다(예전에는 등록되지 않은 id로도 접수됐다). 미등록·휴지통 거절은 §44에서 따로 검증한다.
-  for (const [rid, nm] of [['MGT-0004', '금액검증식당'], ['MGT-0005', '중복테스트'], ['MGT-0007', '기관인증식당']]) {
+  for (const [rid, nm] of [[vid('MGT-0004'), '금액검증식당'], [vid('MGT-0005'), '중복테스트'], [vid('MGT-0007'), '기관인증식당']]) {
     const kpX = await genKeyPair();
     await call(store, env, 'POST', '/api/register-key', { restaurant_id: rid, restaurant_name: nm, public_key: b64(await subtle.exportKey('spki', kpX.publicKey)) });
   }
 
   // 9) 금액/인원 검증(감사 항목 3): Number(v)|0 은 NaN·음수·32비트 랩어라운드를 조용히 통과시키던 버그
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: 'abc', member_count: 1, batch_hash: 'h-nan' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: 'abc', member_count: 1, batch_hash: 'h-nan' }, blob: { ciphertext: badCipher } });
   ok(r.status === 400, 'submit: total_amount NaN 400');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: -1, member_count: 1, batch_hash: 'h-neg' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: -1, member_count: 1, batch_hash: 'h-neg' }, blob: { ciphertext: badCipher } });
   ok(r.status === 400, 'submit: total_amount 음수 400');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: 2e13, member_count: 1, batch_hash: 'h-huge' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: 2e13, member_count: 1, batch_hash: 'h-huge' }, blob: { ciphertext: badCipher } });
   ok(r.status === 400, 'submit: total_amount 상한(1e13) 초과 400');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: 4294967301, member_count: 1, batch_hash: 'h-32wrap' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: 4294967301, member_count: 1, batch_hash: 'h-32wrap' }, blob: { ciphertext: badCipher } });
   const rj3 = await r.json();
   ok(r.status === 200 && !!rj3.summary_id, 'submit: 2^32 초과 금액도(1e13 이하면) 정상 처리(랩어라운드 없음)');
   const dump2 = store._dump();
   const stored32 = dump2.summaries.find(x => x.batch_hash === 'h-32wrap');
   ok(!!stored32 && stored32.total_amount === 4294967301, 'submit: 저장된 금액이 32비트 랩어라운드 없이 정확함(구 |0 버그면 5로 깨짐)');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: 100, member_count: -1, batch_hash: 'h-cnt-neg' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: 100, member_count: -1, batch_hash: 'h-cnt-neg' }, blob: { ciphertext: badCipher } });
   ok(r.status === 400, 'submit: member_count 음수 400');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0004', total_amount: 100, member_count: 200000, batch_hash: 'h-cnt-huge' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0004'), total_amount: 100, member_count: 200000, batch_hash: 'h-cnt-huge' }, blob: { ciphertext: badCipher } });
   ok(r.status === 400, 'submit: member_count 상한(100000) 초과 400');
 
   // 10) 중복 제출 방지(감사 항목 6): 동일 (restaurant_id,batch_hash) 재제출 시 기존 summary_id 반환(멱등)
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0005', restaurant_name: '중복테스트', total_amount: 500, member_count: 2, batch_hash: 'h-dup' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0005'), restaurant_name: '중복테스트', total_amount: 500, member_count: 2, batch_hash: 'h-dup' }, blob: { ciphertext: badCipher } });
   const rjA = await r.json();
   ok(r.status === 200 && !!rjA.summary_id, 'submit: 최초 제출 200');
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0005', restaurant_name: '중복테스트', total_amount: 999, member_count: 9, batch_hash: 'h-dup' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0005'), restaurant_name: '중복테스트', total_amount: 999, member_count: 9, batch_hash: 'h-dup' }, blob: { ciphertext: badCipher } });
   const rjB = await r.json();
   ok(r.status === 200 && rjB.summary_id === rjA.summary_id, 'submit: 동일 (restaurant_id,batch_hash) 재제출 시 기존 summary_id 반환(멱등)');
   const dump3 = store._dump();
@@ -2113,20 +2984,29 @@ async function beta60Suite(label, store, tw, D1) {
 
   // 11) CORS 화이트리스트(감사 항목 7): 목록 안 Origin은 echo, 목록 밖/무 Origin은 헤더 생략(차단 아님)
   const envCors = { ...env, ALLOW_ORIGIN: 'https://a.example,https://b.example' };
-  let rc = await handle(new Request('http://x/api/registered?ids=x', { method: 'GET', headers: { Origin: 'https://a.example' } }), envCors, store);
+  let rc = await handle(new Request('http://localhost/api/registered?ids=x', { method: 'GET', headers: { Origin: 'https://a.example' } }), envCors, store);
   ok(rc.headers.get('Access-Control-Allow-Origin') === 'https://a.example', 'CORS: 화이트리스트 Origin echo');
-  rc = await handle(new Request('http://x/api/registered?ids=x', { method: 'GET', headers: { Origin: 'https://evil.example' } }), envCors, store);
+  rc = await handle(new Request('http://localhost/api/registered?ids=x', { method: 'GET', headers: { Origin: 'https://evil.example' } }), envCors, store);
   ok(rc.status === 200 && !rc.headers.get('Access-Control-Allow-Origin'), 'CORS: 화이트리스트 밖 Origin은 응답은 200이나 CORS 헤더 생략');
-  rc = await handle(new Request('http://x/api/registered?ids=x', { method: 'GET' }), envCors, store);
+  rc = await handle(new Request('http://localhost/api/registered?ids=x', { method: 'GET' }), envCors, store);
   ok(rc.status === 200, 'CORS: Origin 헤더 없는 요청(curl/하니스/서버간)은 차단되지 않음');
 
   // 12) 최상위 에러 응답 일반화(감사 항목 4): 클라이언트에는 상세 노출 안 함
-  r = await handle(new Request('http://x/api/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{invalid json' }), env, store);
-  const rjErr = await r.json();
-  ok(r.status === 500 && rjErr.error === 'internal' && Object.keys(rjErr).length === 1, '최상위 오류 응답: {error:"internal"}만 반환(상세 미노출)');
+  // 2026-12: 깨진 JSON은 서버 고장이 아니라 요청 오류 — 400 {error:'invalid_json'}만(예전 500 internal).
+  r = await handle(new Request('http://localhost/api/submit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{invalid json' }), env, store);
+  const rjBad = await r.json();
+  ok(r.status === 400 && rjBad.error === 'invalid_json' && Object.keys(rjBad).length === 1, '깨진 JSON 본문: 400 {error:"invalid_json"}만 반환(2026-12)');
+  // 서버 안의 예외는 여전히 500 {error:'internal'}만(저장 고장을 주입)
+  { const kIeP = await genKeyPair(), kIe = { kp: kIeP, spki: b64(await subtle.exportKey('spki', kIeP.publicKey)) }, RIE = vid('MGT-INTERNAL');
+    await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIE, restaurant_name: '내부오류식당', public_key: kIe.spki });
+    store._failNextBlobInsert(true);
+    r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: RIE, restaurant_name: '내부오류식당', total_amount: 1, member_count: 1, batch_hash: 'h-internal' }, blob: { restaurant_id: RIE, ciphertext: badCipher } });
+    const logE = console.error; console.error = () => {};
+    let rjErr; try { rjErr = await r.json(); } finally { console.error = logE; }
+    ok(r.status === 500 && rjErr.error === 'internal' && Object.keys(rjErr).length === 1, '최상위 오류 응답: {error:"internal"}만 반환(상세 미노출)'); }
 
   // 13) 암호화 원장 클라우드 백업(zero-knowledge) — 업로드/다운로드/무인증
-  const RID6 = 'MGT-0006';
+  const RID6 = vid('MGT-0006');
   const kp6 = await genKeyPair();
   const spki6 = b64(await subtle.exportKey('spki', kp6.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID6, restaurant_name: '백업테스트', public_key: spki6 });
@@ -2151,7 +3031,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok([...dumpLedger.ledgerBackups.values()].every(b => b.blob !== 'plaintext'), 'ledger-backup: 서버 저장본은 클라이언트 암호문 그대로(서버는 내용을 알지 못함)');
 
   // 13b) deregister와 ledger_backup(§4.12): 해제는 즉시 삭제가 아니라 30일 휴지통이다.
-  const RID6B = 'MGT-0006B';
+  const RID6B = vid('MGT-0006B');
   const kp6B = await genKeyPair();
   const spki6B = b64(await subtle.exportKey('spki', kp6B.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID6B, restaurant_name: '백업삭제테스트', public_key: spki6B });
@@ -2170,7 +3050,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(store._dump().ledgerBackups.has(RID6B), 'ledger-backup 휴지통: deregister 후에도 원장 백업은 30일간 보관됨');
 
   // POST /api/ledger-backup/delete: 무인증 401, 인증 후 200, 삭제 후 조회 404
-  const RID6C = 'MGT-0006C';
+  const RID6C = vid('MGT-0006C');
   const kp6C = await genKeyPair();
   const spki6C = b64(await subtle.exportKey('spki', kp6C.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID6C, restaurant_name: '백업삭제테스트2', public_key: spki6C });
@@ -2351,19 +3231,19 @@ async function beta60Suite(label, store, tw, D1) {
   // 15) REQUIRE_AGENCY_AUTH=1일 때 /api/submit 게이트 + consent_log 이메일 해시 기록
   const envRequireAgency = { ...env, REQUIRE_AGENCY_AUTH: '1' };
   r = await call(store, envRequireAgency, 'POST', '/api/submit', {
-    summary: { restaurant_id: 'MGT-0007', total_amount: 100, member_count: 1, batch_hash: 'h-agency-noauth' },
+    summary: { restaurant_id: vid('MGT-0007'), total_amount: 100, member_count: 1, batch_hash: 'h-agency-noauth' },
     blob: { ciphertext: badCipher }
   });
   ok(r.status === 401, 'submit: REQUIRE_AGENCY_AUTH=1 + 토큰 없음 → 401(agency_auth_required)');
 
   r = await callH(store, envRequireAgency, 'POST', '/api/submit', {
-    summary: { restaurant_id: 'MGT-0007', total_amount: 100, member_count: 1, batch_hash: 'h-agency-badtoken' },
+    summary: { restaurant_id: vid('MGT-0007'), total_amount: 100, member_count: 1, batch_hash: 'h-agency-badtoken' },
     blob: { ciphertext: badCipher }
   }, { 'X-Agency-Token': 'not-a-real-token' });
   ok(r.status === 401, 'submit: REQUIRE_AGENCY_AUTH=1 + 무효 토큰 → 401');
 
   r = await callH(store, envRequireAgency, 'POST', '/api/submit', {
-    summary: { restaurant_id: 'MGT-0007', total_amount: 100, member_count: 1, batch_hash: 'h-agency-ok' },
+    summary: { restaurant_id: vid('MGT-0007'), total_amount: 100, member_count: 1, batch_hash: 'h-agency-ok' },
     blob: { ciphertext: badCipher },
     consent: { institution: '서울특별시', department: '세무과', year_month: '2026-07' }
   }, { 'X-Agency-Token': rjAgencyTok.token });
@@ -2388,7 +3268,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(dumpConsent.consents.every(c => !JSON.stringify(c).includes('officer@seoul.go.kr')), 'submit: consent_log 어디에도 평문 이메일 없음(해시만)');
 
   // REQUIRE_AGENCY_AUTH가 비활성(기본값)이면 여전히 토큰 없이 제출 가능(하위 호환)
-  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: 'MGT-0007', total_amount: 100, member_count: 1, batch_hash: 'h-agency-off' }, blob: { ciphertext: badCipher } });
+  r = await call(store, env, 'POST', '/api/submit', { summary: { restaurant_id: vid('MGT-0007'), total_amount: 100, member_count: 1, batch_hash: 'h-agency-off' }, blob: { ciphertext: badCipher } });
   ok(r.status === 200, 'submit: REQUIRE_AGENCY_AUTH=0(기본값)이면 토큰 없이도 여전히 통과');
 
   // ── 15c) 인증 도메인 전달(F-04, PROTOCOL §4.11) ──
@@ -2422,7 +3302,7 @@ async function beta60Suite(label, store, tw, D1) {
   }), '도메인 전달: 토큰 행에 로컬파트(사람 식별부)·평문 이메일이 전혀 저장되지 않음(도메인만)');
 
   // 제출→수신함 전 구간(실제 RSA 암호문)으로 도메인이 앱까지 전달되는지 확인.
-  const RID_DOM = 'MGT-DOM1';
+  const RID_DOM = vid('MGT-DOM1');
   const kpDom = await genKeyPair();
   const spkiDom = b64(await subtle.exportKey('spki', kpDom.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID_DOM, restaurant_name: '도메인식당', public_key: spkiDom });
@@ -2502,11 +3382,11 @@ async function beta60Suite(label, store, tw, D1) {
   // 16) 레이트 리밋 헤더 존재 시 429(베스트 에포트) — CF-Connecting-IP 없는 하니스 호출은 영향 없음 확인
   let limited = false;
   for (let i = 0; i < 65; i++) {
-    const rr = await handle(new Request('http://x/api/registered?ids=rl-test', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.9' } }), env, store);
+    const rr = await handle(new Request('http://localhost/api/registered?ids=rl-test', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.9' } }), env, store);
     if (rr.status === 429) { limited = true; break; }
   }
   ok(limited, '레이트 리밋: CF-Connecting-IP 존재 시 분당 60회 초과하면 429');
-  const rrNoHeader = await handle(new Request('http://x/api/registered?ids=rl-test2', { method: 'GET' }), env, store);
+  const rrNoHeader = await handle(new Request('http://localhost/api/registered?ids=rl-test2', { method: 'GET' }), env, store);
   ok(rrNoHeader.status === 200, '레이트 리밋: CF-Connecting-IP 헤더 없는 요청(하니스 등)은 영향 없음');
 
   // 16b) 연락처 크롤링 완화(감사 항목 3): /api/public-key는 더 낮은 한도(분당 20회)로 별도 제한.
@@ -2514,19 +3394,19 @@ async function beta60Suite(label, store, tw, D1) {
   // 카운터와 별도임을 확인하기 위해 registered 엔드포인트에 쓰지 않은 새 IP를 사용).
   let pkLimited = false;
   for (let i = 0; i < 25; i++) {
-    const rr = await handle(new Request('http://x/api/public-key?restaurant_id=RL-PK-TEST', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.50' } }), env, store);
+    const rr = await handle(new Request('http://localhost/api/public-key?restaurant_id=RL-PK-TEST', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.50' } }), env, store);
     if (rr.status === 429) { pkLimited = true; break; }
   }
   ok(pkLimited, 'public-key: 연락처 크롤링 완화 — 강화된 레이트리밋(분당 20회) 초과 시 429');
   // 같은 IP라도 다른 엔드포인트(registered)는 public-key 전용 카운터의 영향을 받지 않는다.
-  const rrOtherEndpoint = await handle(new Request('http://x/api/registered?ids=rl-pk-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.50' } }), env, store);
+  const rrOtherEndpoint = await handle(new Request('http://localhost/api/registered?ids=rl-pk-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.50' } }), env, store);
   ok(rrOtherEndpoint.status === 200, 'public-key: 강화된 레이트리밋은 public-key 엔드포인트 전용(다른 엔드포인트는 영향 없음)');
 
   // 17) 데이터 보존 최소화(PROTOCOL.md §6): 수령 즉시 파기 + 미수령 72시간 자동 파기.
   // 시각 주입은 전역 Date.now()를 몽키패치하지 않고, store에 저장된 created_at/processed_at을
   // 직접 되돌려 "시간이 흘렀다"를 시뮬레이션한다(cleanupTTL(now)가 이미 그렇듯 store는 순수
   // JS 객체이므로 이 방식이 자연스럽다).
-  const RID7 = 'MGT-0008';
+  const RID7 = vid('MGT-0008');
   const kp7 = await genKeyPair();
   const spki7 = b64(await subtle.exportKey('spki', kp7.publicKey));
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID7, restaurant_name: '보존테스트', public_key: spki7 });
@@ -2599,7 +3479,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(!store._dump().summaries.some(s => s.id === sjExpire.summary_id), '보존 테스트: 30일 경과 후 EXPIRED summary 행 자체도 제거됨(30일 보관 정책 그대로 적용)');
 
   // 18) 업무용 연락처(§4.5): 카톡 오픈채팅 링크·공식 접수 이메일(둘 다 선택, 소유 증명 필요)
-  const RID9 = 'MGT-0009';
+  const RID9 = vid('MGT-0009');
   const kp9 = await genKeyPair();
   const spki9 = b64(await subtle.exportKey('spki', kp9.publicKey));
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RID9, restaurant_name: '연락처테스트', public_key: spki9 });
@@ -2681,7 +3561,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 401, 'admin/stats: 오토큰 401(상수시간 비교)');
 
   // 19-c) submit 성공 시 비식별 집계 증가(seen_institution·sends·members/amount)
-  const RIDstat = 'MGT-STATS-1';
+  const RIDstat = vid('MGT-STATS-1');
   const kpStat = await genKeyPair();
   const spkiStat = b64(await subtle.exportKey('spki', kpStat.publicKey));
   const dumpS0 = store._dump();
@@ -2758,17 +3638,17 @@ async function beta60Suite(label, store, tw, D1) {
   const mkKey = async () => { const kp = await genKeyPair(); return { kp, spki: b64(await subtle.exportKey('spki', kp.publicKey)) }; };
   const kA = await mkKey(), kB = await mkKey(), kC = await mkKey(), kD = await mkKey(), kE = await mkKey(), kL = await mkKey();
 
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-A', restaurant_name: '다라식당', public_key: kA.spki, district: '서울특별시 광진구' });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-A'), restaurant_name: '다라식당', public_key: kA.spki, district: '서울특별시 광진구' });
   ok(r.status === 200, 'registered-list: district 포함 등록 200');
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-B', restaurant_name: '가나분식', public_key: kB.spki, district: '서울특별시 광진구' });
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-C', restaurant_name: '나다김밥', public_key: kC.spki, district: '서울특별시 광진구' });
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-D', restaurant_name: '성동식당', public_key: kD.spki, district: '서울특별시 성동구' });
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-E', restaurant_name: '분당한정식', public_key: kE.spki, district: '경기도 성남시' });
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-L', restaurant_name: '레거시광진', public_key: kL.spki }); // district 없음(레거시)
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-B'), restaurant_name: '가나분식', public_key: kB.spki, district: '서울특별시 광진구' });
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-C'), restaurant_name: '나다김밥', public_key: kC.spki, district: '서울특별시 광진구' });
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-D'), restaurant_name: '성동식당', public_key: kD.spki, district: '서울특별시 성동구' });
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-E'), restaurant_name: '분당한정식', public_key: kE.spki, district: '경기도 성남시' });
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-L'), restaurant_name: '레거시광진', public_key: kL.spki }); // district 없음(레거시)
 
   // 연락처를 등록해도 registered-list 응답에는 노출되지 않아야 함(공개 정보만) — 강한 검증용.
-  const tokB = await getAuthToken(store, env, 'D-B', kB.kp.privateKey);
-  await call(store, env, 'POST', '/api/contact', { restaurant_id: 'D-B', auth_token: tokB, kakao_link: 'https://open.kakao.com/o/dbcontact', email: 'db@example.example' });
+  const tokB = await getAuthToken(store, env, vid('D-B'), kB.kp.privateKey);
+  await call(store, env, 'POST', '/api/contact', { restaurant_id: vid('D-B'), auth_token: tokB, kakao_link: 'https://open.kakao.com/o/dbcontact', email: 'db@example.example' });
 
   // 20-a) sido+sigungu 조회 → 광진구 3곳만, 이름 가나다 정렬, 레거시 제외, 연락처 미포함
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('광진구'));
@@ -2777,7 +3657,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(rl.restaurants.length === 3, 'registered-list: sido+sigungu 매칭 3곳만(레거시 미포함)');
   ok(rl.restaurants.map(x => x.restaurant_name).join(',') === '가나분식,나다김밥,다라식당', 'registered-list: 이름 가나다 정렬');
   ok(rl.restaurants.every(x => x.district === '서울특별시 광진구'), 'registered-list: 반환 district가 조회 지역과 일치');
-  ok(!rl.restaurants.some(x => x.restaurant_id === 'D-L'), 'registered-list: district 없는 레거시 등록분은 미노출');
+  ok(!rl.restaurants.some(x => x.restaurant_id === vid('D-L')), 'registered-list: district 없는 레거시 등록분은 미노출');
   ok(rl.restaurants.every(x => Object.keys(x).sort().join(',') === 'district,registered_at,restaurant_id,restaurant_name,verified'),
     'registered-list: 각 항목은 id·이름·district·registered_at·verified만(연락처 등 미포함 — 연락처 등록된 D-B도 노출 안 됨)');
   ok(rl.restaurants.every(x => typeof x.registered_at === 'number' && x.registered_at > 0),
@@ -2789,7 +3669,7 @@ async function beta60Suite(label, store, tw, D1) {
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시'));
   const rlSido = await r.json();
   ok(rlSido.restaurants.length === 4, 'registered-list: sigungu 없이 sido 전체 조회(서울 광진3+성동1=4)');
-  ok(rlSido.restaurants.some(x => x.restaurant_id === 'D-D') && !rlSido.restaurants.some(x => x.restaurant_id === 'D-E'),
+  ok(rlSido.restaurants.some(x => x.restaurant_id === vid('D-D')) && !rlSido.restaurants.some(x => x.restaurant_id === vid('D-E')),
     'registered-list: 시도 전체는 다른 시군구 포함하되 다른 시도(경기)는 제외');
 
   // 20-c) sido 누락 400
@@ -2797,35 +3677,35 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 400 && (await r.json()).error === 'sido_required', 'registered-list: sido 누락 400(sido_required)');
 
   // 20-d) 같은 키 멱등 재등록으로 district 갱신(레거시 채우기)
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-L', restaurant_name: '레거시광진', public_key: kL.spki, district: '서울특별시 광진구' });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-L'), restaurant_name: '레거시광진', public_key: kL.spki, district: '서울특별시 광진구' });
   ok(r.status === 200, 'registered-list: 레거시 동일 키 재등록(district 포함) 200(멱등)');
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('광진구'));
-  ok((await r.json()).restaurants.some(x => x.restaurant_id === 'D-L' && x.district === '서울특별시 광진구'),
+  ok((await r.json()).restaurants.some(x => x.restaurant_id === vid('D-L') && x.district === '서울특별시 광진구'),
     'registered-list: 동일 키 멱등 재등록으로 district가 채워져 목록에 노출됨');
 
   // 20-e) 소유증명(다른 키) 재등록 경로에서도 district 갱신(광진→성동 이동)
   const kA2 = await mkKey();
-  const tokA = await getAuthToken(store, env, 'D-A', kA.kp.privateKey);
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-A', restaurant_name: '다라식당', public_key: kA2.spki, auth_token: tokA, district: '서울특별시 성동구' });
+  const tokA = await getAuthToken(store, env, vid('D-A'), kA.kp.privateKey);
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-A'), restaurant_name: '다라식당', public_key: kA2.spki, auth_token: tokA, district: '서울특별시 성동구' });
   ok(r.status === 200, 'registered-list: 소유증명 후 다른 키 재등록(district 변경) 200');
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('성동구'));
-  ok((await r.json()).restaurants.some(x => x.restaurant_id === 'D-A' && x.district === '서울특별시 성동구'),
+  ok((await r.json()).restaurants.some(x => x.restaurant_id === vid('D-A') && x.district === '서울특별시 성동구'),
     'registered-list: 소유증명 재등록 경로에서도 district 갱신(성동구 목록에 노출)');
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('광진구'));
-  ok(!(await r.json()).restaurants.some(x => x.restaurant_id === 'D-A'), 'registered-list: district 갱신 후 이전 시군구(광진구)에서는 제외');
+  ok(!(await r.json()).restaurants.some(x => x.restaurant_id === vid('D-A')), 'registered-list: district 갱신 후 이전 시군구(광진구)에서는 제외');
 
   // 20-f) district 길이 상한(100자) 초과 400
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'D-LEN', restaurant_name: 'x', public_key: kD.spki, district: '서'.repeat(101) });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('D-LEN'), restaurant_name: 'x', public_key: kD.spki, district: '서'.repeat(101) });
   ok(r.status === 400, 'registered-list: district 길이 상한(100자) 초과 400');
 
   // 20-g) 레이트리밋: registered-list는 public-key와 동일한 강화 한도(분당 20)로 별도(독립 카운터) 제한
   let rlLimited = false;
   for (let i = 0; i < 25; i++) {
-    const rr = await handle(new Request('http://x/api/registered-list?sido=' + encodeURIComponent('서울특별시'), { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.77' } }), env, store);
+    const rr = await handle(new Request('http://localhost/api/registered-list?sido=' + encodeURIComponent('서울특별시'), { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.77' } }), env, store);
     if (rr.status === 429) { rlLimited = true; break; }
   }
   ok(rlLimited, 'registered-list: 강화된 레이트리밋(분당 20회) 초과 시 429');
-  const rlOther = await handle(new Request('http://x/api/registered?ids=rl-list-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.77' } }), env, store);
+  const rlOther = await handle(new Request('http://localhost/api/registered?ids=rl-list-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.77' } }), env, store);
   ok(rlOther.status === 200, 'registered-list: 강화된 레이트리밋은 registered-list 전용(다른 엔드포인트 영향 없음)');
 
   // 20-h) 회귀(중대): 시군구명이 다른 시군구명의 '부분문자열'인 실제 충돌 3쌍에서 남의 관할이 섞이면 안 됨.
@@ -2833,9 +3713,9 @@ async function beta60Suite(label, store, tw, D1) {
   // '다른 구의 음식점'에 직원 명단을 보낼 수 있는 경로였다 → 정규화 후 정확 일치로 고정(§4.6).
   const kJ = await mkKey(); // 관할 매칭 검증용(등록 id만 다르면 되므로 키는 공유)
   const jur = [
-    ['J-BS-SEO', '부산서구식당', '부산광역시 서구'], ['J-BS-GANGSEO', '부산강서구식당', '부산광역시 강서구'],
-    ['J-DG-SEO', '대구서구식당', '대구광역시 서구'], ['J-DG-DALSEO', '대구달서구식당', '대구광역시 달서구'],
-    ['J-GG-YJ', '양주시식당', '경기도 양주시'], ['J-GG-NYJ', '남양주시식당', '경기도 남양주시'],
+    [vid('J-BS-SEO'), '부산서구식당', '부산광역시 서구'], [vid('J-BS-GANGSEO'), '부산강서구식당', '부산광역시 강서구'],
+    [vid('J-DG-SEO'), '대구서구식당', '대구광역시 서구'], [vid('J-DG-DALSEO'), '대구달서구식당', '대구광역시 달서구'],
+    [vid('J-GG-YJ'), '양주시식당', '경기도 양주시'], [vid('J-GG-NYJ'), '남양주시식당', '경기도 남양주시'],
   ];
   for (const [id, name, district] of jur)
     await call(store, env, 'POST', '/api/register-key', { restaurant_id: id, restaurant_name: name, public_key: kJ.spki, district });
@@ -2846,9 +3726,9 @@ async function beta60Suite(label, store, tw, D1) {
     return { status: rr.status, ids: ((await rr.json()).restaurants || []).map(x => x.restaurant_id) };
   };
   const pairs = [
-    ['부산광역시', '서구', 'J-BS-SEO', '강서구', 'J-BS-GANGSEO'],
-    ['대구광역시', '서구', 'J-DG-SEO', '달서구', 'J-DG-DALSEO'],
-    ['경기도', '양주시', 'J-GG-YJ', '남양주시', 'J-GG-NYJ'],
+    ['부산광역시', '서구', vid('J-BS-SEO'), '강서구', vid('J-BS-GANGSEO')],
+    ['대구광역시', '서구', vid('J-DG-SEO'), '달서구', vid('J-DG-DALSEO')],
+    ['경기도', '양주시', vid('J-GG-YJ'), '남양주시', vid('J-GG-NYJ')],
   ];
   for (const [sido, shortName, shortId, longName, longId] of pairs) {
     const a = await listDistrict(sido, shortName);
@@ -2860,28 +3740,28 @@ async function beta60Suite(label, store, tw, D1) {
   }
   // 시도 전체 조회에서는 두 구가 모두(그리고 둘만) 나온다 — 정확 일치가 '누락'을 만들지 않음을 확인.
   const bsAll = await listDistrict('부산광역시');
-  ok(bsAll.ids.length === 2 && bsAll.ids.includes('J-BS-SEO') && bsAll.ids.includes('J-BS-GANGSEO'),
+  ok(bsAll.ids.length === 2 && bsAll.ids.includes(vid('J-BS-SEO')) && bsAll.ids.includes(vid('J-BS-GANGSEO')),
     'registered-list: 시도 전체 조회는 서구·강서구 둘 다 반환(정확 일치가 누락을 만들지 않음)');
   // 다른 시도의 같은 이름 시군구(대구 서구)는 부산 서구 조회에 섞이지 않는다(시도 경계).
   const bsSeo = await listDistrict('부산광역시', '서구');
-  ok(!bsSeo.ids.includes('J-DG-SEO'), 'registered-list: 동명 시군구(서구)라도 다른 시도(대구)는 제외');
+  ok(!bsSeo.ids.includes(vid('J-DG-SEO')), 'registered-list: 동명 시군구(서구)라도 다른 시도(대구)는 제외');
 
   // 20-i) 공백 변형 관용: 저장 시 정규화(연속 공백·앞뒤 공백) + 조회 파라미터 정규화 + 레거시 행 관용.
-  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'J-WS', restaurant_name: '공백변형식당', public_key: kJ.spki, district: '  부산광역시   서구  ' });
+  r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('J-WS'), restaurant_name: '공백변형식당', public_key: kJ.spki, district: '  부산광역시   서구  ' });
   ok(r.status === 200, 'registered-list: 공백 변형 district 등록 200');
   let ws = await listDistrict('부산광역시', '서구');
-  ok(ws.ids.includes('J-WS'), 'registered-list: 등록 시 공백 변형(앞뒤·연속)은 정규화되어 정확 일치로 조회됨');
-  ok(store._dump().keys.get('J-WS').district === '부산광역시 서구', 'registered-list: 저장값 자체가 "{시도} {시군구}" 정규형으로 보관됨');
+  ok(ws.ids.includes(vid('J-WS')), 'registered-list: 등록 시 공백 변형(앞뒤·연속)은 정규화되어 정확 일치로 조회됨');
+  ok(store._dump().keys.get(vid('J-WS')).district === '부산광역시 서구', 'registered-list: 저장값 자체가 "{시도} {시군구}" 정규형으로 보관됨');
   ws = await listDistrict(' 부산광역시 ', ' 서구 ');
-  ok(ws.ids.includes('J-WS') && ws.ids.includes('J-BS-SEO') && !ws.ids.includes('J-BS-GANGSEO'),
+  ok(ws.ids.includes(vid('J-WS')) && ws.ids.includes(vid('J-BS-SEO')) && !ws.ids.includes(vid('J-BS-GANGSEO')),
     'registered-list: 조회 파라미터의 앞뒤 공백도 정규화(관용) — 단 강서구는 여전히 제외');
   // 레거시/외부 유입으로 정규형이 아닌 값이 이미 저장돼 있어도 조회에서 관용(D1은 SQL TRIM/REPLACE로 동등 처리).
-  await store.setDistrict('J-WS', '부산광역시  서구');
+  await store.setDistrict(vid('J-WS'), '부산광역시  서구');
   ws = await listDistrict('부산광역시', '서구');
-  ok(ws.ids.includes('J-WS'), 'registered-list: 정규형이 아닌 레거시 저장값(연속 공백)도 조회 시 관용');
-  await store.setDistrict('J-WS', '부산광역시 강서구'); // 정리: 이후 카운트 테스트에 영향 없도록 다른 구로 이동
+  ok(ws.ids.includes(vid('J-WS')), 'registered-list: 정규형이 아닌 레거시 저장값(연속 공백)도 조회 시 관용');
+  await store.setDistrict(vid('J-WS'), '부산광역시 강서구'); // 정리: 이후 카운트 테스트에 영향 없도록 다른 구로 이동
   ws = await listDistrict('부산광역시', '서구');
-  ok(!ws.ids.includes('J-WS'), 'registered-list: district 변경 후 이전 시군구 목록에서 제외(정확 일치)');
+  ok(!ws.ids.includes(vid('J-WS')), 'registered-list: district 변경 후 이전 시군구 목록에서 제외(정확 일치)');
 
   // 20-j) 경계 고정: 시도명의 부분문자열·와일드카드로는 조회되지 않는다(LIKE 이스케이프 포함).
   const partial = await listDistrict('부산');
@@ -2891,12 +3771,12 @@ async function beta60Suite(label, store, tw, D1) {
   const wild2 = await listDistrict('부산광역시', '%');
   ok(wild2.status === 200 && wild2.ids.length === 0, 'registered-list: sigungu 와일드카드(%)도 리터럴 — 시도 전체 유출 없음');
   // district가 NULL(레거시)인 행은 어떤 조회에도 나오지 않는다(3쌍 회귀 데이터와 무관하게 재확인).
-  await call(store, env, 'POST', '/api/register-key', { restaurant_id: 'J-NULL', restaurant_name: '무관할식당', public_key: kJ.spki });
+  await call(store, env, 'POST', '/api/register-key', { restaurant_id: vid('J-NULL'), restaurant_name: '무관할식당', public_key: kJ.spki });
   const nullAll = await listDistrict('부산광역시');
-  ok(!nullAll.ids.includes('J-NULL'), 'registered-list: district NULL 행은 시도 전체 조회에서도 제외');
+  ok(!nullAll.ids.includes(vid('J-NULL')), 'registered-list: district NULL 행은 시도 전체 조회에서도 제외');
 
   // 21) 알림 배지·경량 폴링용 개수 조회(/api/inbox-count) — 응답은 {count} 뿐, inbox와 동일 필터
-  const RIDC = 'MGT-CNT1';
+  const RIDC = vid('MGT-CNT1');
   const kCnt = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDC, restaurant_name: '카운트식당', public_key: kCnt.spki });
   ok(r.status === 200, 'inbox-count: 테스트용 음식점 공개키 등록 200');
@@ -2918,7 +3798,7 @@ async function beta60Suite(label, store, tw, D1) {
   r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + RIDC);
   const cnt1 = await r.json();
   ok(r.status === 200 && cnt1.count === 1, 'inbox-count: 제출 1건 후 count 1');
-  ok(Object.keys(cnt1).join(',') === 'count', 'inbox-count: 응답은 count만(기관·부서·총액·암호문 등 미노출)');
+  ok(Object.keys(cnt1).sort().join(',') === 'count,registered' && cnt1.registered === true, 'inbox-count: 응답은 count·registered만(기관·부서·총액·암호문 등 미노출 — registered는 2026-12 추가)');
   r = await inboxOf(store, env, RIDC, kCnt.kp.privateKey);
   ok((await r.json()).length === cnt1.count, 'inbox-count: inbox 항목 수와 count 일치(동일 필터)');
 
@@ -2950,7 +3830,7 @@ async function beta60Suite(label, store, tw, D1) {
 
   // 22) 재제출 멱등 응답의 상태 명시(재전송 블랙홀 수정): 동일 (restaurant_id,batch_hash) 재제출은
   // 새 행을 만들 수 없으므로(UNIQUE), 응답의 deduped·status로 "이미 어떻게 처리됐는지"를 알려준다.
-  const RIDD = 'MGT-DEDUP';
+  const RIDD = vid('MGT-DEDUP');
   const kDup = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDD, restaurant_name: '재전송식당', public_key: kDup.spki });
   ok(r.status === 200, 'dedup: 테스트용 공개키 등록 200');
@@ -2996,7 +3876,7 @@ async function beta60Suite(label, store, tw, D1) {
     'dedup: 3종 재제출로도 새 summary 행이 생기지 않음(총 3건 유지)');
 
   // 23) blob 없는 고아 summary는 inbox·inbox-count 양쪽에서 동일하게 제외(D1 JOIN 시맨틱 통일)
-  const RIDO = 'MGT-ORPHAN';
+  const RIDO = vid('MGT-ORPHAN');
   const kOrp = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDO, restaurant_name: '고아테스트', public_key: kOrp.spki });
   r = await submitDup('h-orphan-keep'); // 다른 음식점(RIDD) 건 — RIDO 계산에 영향 없음 확인용
@@ -3022,7 +3902,8 @@ async function beta60Suite(label, store, tw, D1) {
   // 24) TTL cron 배치화(B10) 회귀: 100개 청크 경계를 넘는 105건도 행 단위 루프와 동일하게 처리된다.
   // beta.55(E-5): 가게별 미수령 상한(30)이 생겨 105건을 한 가게로 보낼 수 없다 → 4곳에 나눠 보낸다
   // (가게당 최대 27건). cron은 가게 구분 없이 전체를 배치로 처리하므로 검증 의미는 그대로다.
-  const RIDBS = ['MGT-BATCH', 'MGT-BATCH-2', 'MGT-BATCH-3', 'MGT-BATCH-4'];
+  // 2026-12: 같은 보낸 쪽은 가게당 대기 10건 → 11곳에 나눠 보낸다(가게당 최대 10건).
+  const RIDBS = ['MGT-BATCH', 'MGT-BATCH-2', 'MGT-BATCH-3', 'MGT-BATCH-4', 'MGT-BATCH-5', 'MGT-BATCH-6', 'MGT-BATCH-7', 'MGT-BATCH-8', 'MGT-BATCH-9', 'MGT-BATCH-10', 'MGT-BATCH-11'].map(x => vid(x));
   for (const rid of RIDBS) {
     const kBat = await mkKey();
     await call(store, env, 'POST', '/api/register-key', { restaurant_id: rid, restaurant_name: '배치테스트', public_key: kBat.spki });
@@ -3067,7 +3948,7 @@ async function beta60Suite(label, store, tw, D1) {
 
   // 25) blob items의 '선택 필드 org'는 batch_hash 계산·검증에 영향을 주지 않는다(PROTOCOL §3 canonical
   // = "name|dept|amount" 불변). 서버 관점 왕복(제출 → inbox 조회 → 복호화 → 재계산)으로 확인한다.
-  const RIDORG = 'MGT-ORG1';
+  const RIDORG = vid('MGT-ORG1');
   const kOrg = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDORG, restaurant_name: '소속식당', public_key: kOrg.spki });
   ok(r.status === 200, 'org: 테스트용 음식점 공개키 등록 200');
@@ -3128,7 +4009,7 @@ async function beta60Suite(label, store, tw, D1) {
     return s.slice(0, 4) + '-' + s.slice(4, 8);
   };
   const AGT = { 'X-Agency-Token': rjAgencyTok.token };
-  const RIDK = 'MGT-KEYCHECK-1';
+  const RIDK = vid('MGT-KEYCHECK-1');
   const kKc = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDK, restaurant_name: '지문식당', public_key: kKc.spki });
   ok(r.status === 200, 'keycheck: 테스트용 음식점 등록 200');
@@ -3154,8 +4035,8 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 200 && Array.isArray(kcList.keychecks) && kcList.keychecks.length === 1
     && kcList.keychecks[0].restaurant_id === RIDK && kcList.keychecks[0].fingerprint === fpK
     && typeof kcList.keychecks[0].checked_at === 'number', 'keycheck: 확인 목록 조회 200(restaurant_id·fingerprint·checked_at)');
-  ok(kcList.keychecks.every(x => Object.keys(x).sort().join(',') === 'checked_at,fingerprint,restaurant_id'),
-    'keycheck: 응답 항목은 3필드만(인원·금액·기관 이메일 등 다른 정보 없음)');
+  ok(kcList.keychecks.every(x => Object.keys(x).sort().join(',') === 'checked_at,confirmed_at,fingerprint,key_hash,mine,registered_at,restaurant_id'),
+    'keycheck: 응답 항목은 예전 3필드 + 2026-12의 mine·key_hash·confirmed_at·registered_at뿐(인원·금액·기관 이메일 등 다른 정보 없음)');
 
   // 26-d) 부서 격리: 같은 기관이라도 다른 부서는 '미확인'으로 남는다(부서별 독립 확인)
   r = await callH(store, env, 'GET', '/api/agency/keychecks?institution=' + encodeURIComponent('서울특별시 강남구') + '&department=' + encodeURIComponent('세무과'), undefined, AGT);
@@ -3166,10 +4047,10 @@ async function beta60Suite(label, store, tw, D1) {
   ok((await r.json()).keychecks.length === 0, 'keycheck: 다른 기관도 확인 기록이 공유되지 않음');
 
   // 26-e) upsert: 같은 (기관,부서,음식점) 재확인은 행이 늘지 않고 갱신만 된다
-  const kcBefore = (store._dump().keychecksDom || store._dump().keychecks).size;
+  const kcBefore = (store._dump().keychecksPerson || store._dump().keychecksDom || store._dump().keychecks).size;
   r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '서울특별시 강남구', department: '총무과', restaurant_id: RIDK, fingerprint: fpK.toLowerCase() }, AGT);
   ok(r.status === 200, 'keycheck: 소문자 지문도 정규화되어 저장 200');
-  ok(kcBefore > 0 && (store._dump().keychecksDom || store._dump().keychecks).size === kcBefore, 'keycheck: 같은 부서 재확인은 upsert(행 증가 없음)');
+  ok(kcBefore > 0 && (store._dump().keychecksPerson || store._dump().keychecksDom || store._dump().keychecks).size === kcBefore, 'keycheck: 같은 부서 재확인은 upsert(행 증가 없음)');
 
   // 26-f) 지문 불일치 409 + 서버가 계산한 current 지문 안내
   r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '서울특별시 강남구', department: '총무과', restaurant_id: RIDK, fingerprint: 'AAAA-BBBB' }, AGT);
@@ -3178,7 +4059,7 @@ async function beta60Suite(label, store, tw, D1) {
     'keycheck: 지문 불일치 409(fingerprint_mismatch + current)');
   r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '서울특별시 강남구', department: '총무과', restaurant_id: RIDK, fingerprint: '지문아님' }, AGT);
   ok(r.status === 400 && (await r.json()).error === 'invalid_fingerprint', 'keycheck: 지문 형식 오류 400(invalid_fingerprint)');
-  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '서울특별시 강남구', department: '총무과', restaurant_id: 'MGT-NO-SUCH-KC', fingerprint: fpK }, AGT);
+  r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '서울특별시 강남구', department: '총무과', restaurant_id: vid('MGT-NO-SUCH-KC'), fingerprint: fpK }, AGT);
   ok(r.status === 404, 'keycheck: 미등록 음식점 404');
   r = await callH(store, env, 'POST', '/api/agency/keycheck', { institution: '', department: '총무과', restaurant_id: RIDK, fingerprint: fpK }, AGT);
   ok(r.status === 400, 'keycheck: 기관·부서 누락 400');
@@ -3196,48 +4077,48 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 409 && kcAfter.current === fpK2, 'keycheck: 키 교체 후 예전 지문은 409(current는 새 지문 — 담당자가 재확인해야 함)');
 
   // 26-h) 보존: 열쇠 지문 확인 기록은 TTL cron 정리 대상이 아니다(장기 보관)
-  const kcSizeBeforeCron = (store._dump().keychecksDom || store._dump().keychecks).size;
+  const kcSizeBeforeCron = (store._dump().keychecksPerson || store._dump().keychecksDom || store._dump().keychecks).size;
   await store.cleanupTTL(Date.now());
-  ok(kcSizeBeforeCron > 0 && (store._dump().keychecksDom || store._dump().keychecks).size === kcSizeBeforeCron, 'keycheck: TTL cron이 확인 이력을 지우지 않음(장기 보관)');
+  ok(kcSizeBeforeCron > 0 && (store._dump().keychecksPerson || store._dump().keychecksDom || store._dump().keychecks).size === kcSizeBeforeCron, 'keycheck: TTL cron이 확인 이력을 지우지 않음(장기 보관)');
 
   // 27) 가게 등록 강화(F-01) — 공공데이터 실존·상호 대조.
   // callRaw는 목 카탈로그에 자동 등재하지 않으므로 "공공데이터에 없는 가게" 상황을 만든다.
   const kFake = await mkKey();
-  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: 'MGT-NOT-REAL-1', restaurant_name: '유령식당', public_key: kFake.spki });
+  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid('MGT-NOT-REAL-1'), restaurant_name: '유령식당', public_key: kFake.spki });
   ok(r.status === 400 && (await r.json()).error === 'store_not_found', 'register-key: 공공데이터에 없는 가게는 400(store_not_found)');
-  ok(!store._dump().keys.has('MGT-NOT-REAL-1'), 'register-key: 실존 확인 실패 시 공개키가 저장되지 않음');
+  ok(!store._dump().keys.has(vid('MGT-NOT-REAL-1')), 'register-key: 실존 확인 실패 시 공개키가 저장되지 않음');
 
-  seedStore('MGT-REAL-1', '진짜식당');
-  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: 'MGT-REAL-1', restaurant_name: '남의가게이름', public_key: kFake.spki });
+  seedStore(vid('MGT-REAL-1'), '진짜식당');
+  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid('MGT-REAL-1'), restaurant_name: '남의가게이름', public_key: kFake.spki });
   ok(r.status === 400 && (await r.json()).error === 'store_not_found', 'register-key: id는 실존하나 상호가 다르면 400(선점 방어)');
 
   const kReal = await mkKey();
-  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: 'MGT-REAL-1', restaurant_name: ' 진짜식당 (본점) ', public_key: kReal.spki });
+  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid('MGT-REAL-1'), restaurant_name: ' 진짜식당 (본점) ', public_key: kReal.spki });
   ok(r.status === 400, 'register-key: 괄호 안 표기가 공공데이터와 다르면 여전히 400(정규화는 공백·괄호 문자만 제거)');
-  seedStore('MGT-REAL-2', '진짜식당(본점)');
+  seedStore(vid('MGT-REAL-2'), '진짜식당(본점)');
   const kReal2 = await mkKey();
-  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: 'MGT-REAL-2', restaurant_name: '진짜식당 (본점)', public_key: kReal2.spki });
+  r = await callRaw(store, env, 'POST', '/api/register-key', { restaurant_id: vid('MGT-REAL-2'), restaurant_name: '진짜식당 (본점)', public_key: kReal2.spki });
   ok(r.status === 200, 'register-key: 공백·괄호 표기 차이는 정규화 후 일치로 통과 200');
-  ok(store._dump().keys.get('MGT-REAL-2').verified === 1, 'register-key: 대조 성공 시 verified=1');
+  ok(store._dump().keys.get(vid('MGT-REAL-2')).verified === 1, 'register-key: 대조 성공 시 verified=1');
 
   // 공공 API 장애(조회 실패)에는 등록을 막지 않는다 — 가용성 우선, verified=0으로 표시만.
   const envApiDown = { ...env, searchRestaurants: async () => { throw new Error('공공API HTTP 503'); } };
   const kDown = await mkKey();
-  r = await callRaw(store, envApiDown, 'POST', '/api/register-key', { restaurant_id: 'MGT-APIDOWN-1', restaurant_name: '장애중식당', public_key: kDown.spki, district: '서울특별시 광진구' });
+  r = await callRaw(store, envApiDown, 'POST', '/api/register-key', { restaurant_id: vid('MGT-APIDOWN-1'), restaurant_name: '장애중식당', public_key: kDown.spki, district: '서울특별시 광진구' });
   ok(r.status === 200, 'register-key: 공공API 장애 시에도 등록 200(가용성 우선 — 등록을 막지 않음)');
-  ok(store._dump().keys.get('MGT-APIDOWN-1').verified === 0, 'register-key: 공공API 장애로 판정 불가면 verified=0');
+  ok(store._dump().keys.get(vid('MGT-APIDOWN-1')).verified === 0, 'register-key: 공공API 장애로 판정 불가면 verified=0');
   r = await call(store, env, 'GET', '/api/registered-list?sido=' + encodeURIComponent('서울특별시') + '&sigungu=' + encodeURIComponent('광진구'));
-  ok((await r.json()).restaurants.some(x => x.restaurant_id === 'MGT-APIDOWN-1' && x.verified === 0),
+  ok((await r.json()).restaurants.some(x => x.restaurant_id === vid('MGT-APIDOWN-1') && x.verified === 0),
     'registered-list: 미확인 등록분은 verified=0으로 노출(담당자 웹이 배지로 구분)');
 
   // 재등록(다른 키, 소유 증명)은 실존 재대조를 하지 않는다 — 최초 등록에서만 검증(§4.10).
   const kDown2 = await mkKey();
-  const tokDown = await getAuthToken(store, envApiDown, 'MGT-APIDOWN-1', kDown.kp.privateKey);
-  r = await callRaw(store, envApiDown, 'POST', '/api/register-key', { restaurant_id: 'MGT-APIDOWN-1', restaurant_name: '장애중식당', public_key: kDown2.spki, auth_token: tokDown });
+  const tokDown = await getAuthToken(store, envApiDown, vid('MGT-APIDOWN-1'), kDown.kp.privateKey);
+  r = await callRaw(store, envApiDown, 'POST', '/api/register-key', { restaurant_id: vid('MGT-APIDOWN-1'), restaurant_name: '장애중식당', public_key: kDown2.spki, auth_token: tokDown });
   ok(r.status === 200, 'register-key: 소유 증명 재등록은 공공API 조회 없이 200(최초 등록에서만 대조)');
 
   // 28) 수신함 인증(F-02/M-5)
-  const RIDA = 'MGT-INBOXAUTH-1';
+  const RIDA = vid('MGT-INBOXAUTH-1');
   const kIa = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDA, restaurant_name: '수신함식당', public_key: kIa.spki });
   r = await call(store, env, 'POST', '/api/submit', {
@@ -3265,8 +4146,8 @@ async function beta60Suite(label, store, tw, D1) {
   // inbox-count는 현행대로 무인증(개수만 — /api/inbox로 알 수 있는 값의 부분집합)
   r = await call(store, env, 'GET', '/api/inbox-count?restaurant_id=' + RIDA);
   const cntIa = await r.json();
-  ok(r.status === 200 && cntIa.count === 1 && Object.keys(cntIa).join(',') === 'count',
-    'inbox-count: 인증 없이 200 유지(응답은 count만 — 요약 메타 없음)');
+  ok(r.status === 200 && cntIa.count === 1 && Object.keys(cntIa).sort().join(',') === 'count,registered',
+    'inbox-count: 인증 없이 200 유지(응답은 count·registered만 — 요약 메타 없음)');
 
   // 28z) 공공 API 대기 한도(2026-11-14 — 한 응답에 16~75초가 걸리던 날의 재현).
   //   실제 defaultSearch·fetchPublicRows 경로를 탄다(searchRestaurants 목을 뺀 env + fetch 스텁).
@@ -3304,7 +4185,7 @@ async function beta60Suite(label, store, tw, D1) {
     // (e) 가게 등록의 실존 대조가 응답 없음 → 한도 뒤 등록은 통과(가용성 우선, verified=0) — 예전엔 앱의 20초 제한이 먼저 끊어 등록이 실패했다
     const kpPub = await genKeyPair(); t0 = Date.now();
     globalThis.fetch = (url, init) => new Promise((_, reject) => { if (init && init.signal) init.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
-    try { r = await callRaw(store, envPub, 'POST', '/api/register-key', { restaurant_id: 'PUB-SLOW-1', restaurant_name: '느린날식당', public_key: b64(await subtle.exportKey('spki', kpPub.publicKey)) }); } finally { globalThis.fetch = realFetch; }
+    try { r = await callRaw(store, envPub, 'POST', '/api/register-key', { restaurant_id: vid('PUB-SLOW-1'), restaurant_name: '느린날식당', public_key: b64(await subtle.exportKey('spki', kpPub.publicKey)) }); } finally { globalThis.fetch = realFetch; }
     took = Date.now() - t0;
     ok(r.status === 200 && took < 2000, '공공API 한도: 실존 대조가 응답 없어도 등록은 한도 뒤 통과(가용성 우선) — ' + r.status + ', ' + took + 'ms');
     // (f) beta.57 긴 한도 — 새 앱이 wait=long을 붙일 때만 더 기다린다(기본 200ms / 긴 한도 700ms, 공공 API는 400ms에 답함)
@@ -3332,7 +4213,7 @@ async function beta60Suite(label, store, tw, D1) {
     ok(r.status === 503 && rjPub.error === 'public_api_timeout' && took >= 600 && took < 2500, '긴 한도: 끝내 답이 없으면 긴 한도(700ms) 직후 503 — ' + r.status + ', ' + took + 'ms');
     const kpLong = await genKeyPair(); t0 = Date.now();
     globalThis.fetch = (url, init) => new Promise((_, reject) => { if (init && init.signal) init.signal.addEventListener('abort', () => reject(new Error('aborted'))); });
-    try { r = await callRaw(store, envLong, 'POST', '/api/register-key', { restaurant_id: 'PUB-SLOW-2', restaurant_name: '느린날식당2', public_key: b64(await subtle.exportKey('spki', kpLong.publicKey)) }); } finally { globalThis.fetch = realFetch; }
+    try { r = await callRaw(store, envLong, 'POST', '/api/register-key', { restaurant_id: vid('PUB-SLOW-2'), restaurant_name: '느린날식당2', public_key: b64(await subtle.exportKey('spki', kpLong.publicKey)) }); } finally { globalThis.fetch = realFetch; }
     took = Date.now() - t0;
     ok(r.status === 200 && took < 600, '긴 한도: 가게 등록의 실존 대조는 기본 한도 그대로(200ms 뒤 통과 — 앱의 20초 제한 안) — ' + r.status + ', ' + took + 'ms');
   }
@@ -3366,18 +4247,18 @@ async function beta60Suite(label, store, tw, D1) {
   // 29-c) IP당 시간당 5회 저한도(per-isolate 한계는 §6.3 — 없는 것보단 낫다)
   let otpIpLimited = false;
   for (let i = 0; i < 8; i++) {
-    const rr = await handle(new Request('http://x/api/agency/request-otp', {
+    const rr = await handle(new Request('http://localhost/api/agency/request-otp', {
       method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '203.0.113.111' },
       body: JSON.stringify({ email: 'otp-ip-' + i + '@seoul.go.kr' })
     }), env, store);
     if (rr.status === 429 && (await rr.json()).error === 'rate_limited') { otpIpLimited = i >= 5; break; }
   }
   ok(otpIpLimited, 'otp: 같은 IP에서 시간당 5회 초과 요청은 429(rate_limited)');
-  const otpIpOther = await handle(new Request('http://x/api/registered?ids=otp-ip-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.111' } }), env, store);
+  const otpIpOther = await handle(new Request('http://localhost/api/registered?ids=otp-ip-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.111' } }), env, store);
   ok(otpIpOther.status === 200, 'otp: OTP 전용 IP 한도는 다른 엔드포인트에 영향 없음(독립 카운터)');
 
   // 30) 응답 보안 헤더(H-5 서버 몫) — 모든 응답에 공통 적용, CORS 동작 불변
-  const secHdr = await handle(new Request('http://x/api/registered?ids=sec-1', { method: 'GET', headers: { Origin: 'https://a.example' } }), { ...env, ALLOW_ORIGIN: 'https://a.example' }, store);
+  const secHdr = await handle(new Request('http://localhost/api/registered?ids=sec-1', { method: 'GET', headers: { Origin: 'https://a.example' } }), { ...env, ALLOW_ORIGIN: 'https://a.example' }, store);
   ok(secHdr.headers.get('Cache-Control') === 'no-store', '보안 헤더: Cache-Control: no-store');
   ok(secHdr.headers.get('X-Content-Type-Options') === 'nosniff', '보안 헤더: X-Content-Type-Options: nosniff');
   ok(secHdr.headers.get('Referrer-Policy') === 'no-referrer', '보안 헤더: Referrer-Policy: no-referrer');
@@ -3386,7 +4267,7 @@ async function beta60Suite(label, store, tw, D1) {
   const secErr = await call(store, env, 'GET', '/api/inbox?restaurant_id=' + RIDA);
   ok(secErr.status === 401 && secErr.headers.get('Cache-Control') === 'no-store' && secErr.headers.get('X-Content-Type-Options') === 'nosniff',
     '보안 헤더: 오류 응답(401)에도 동일하게 적용');
-  const secOpt = await handle(new Request('http://x/api/inbox', { method: 'OPTIONS', headers: { Origin: 'https://a.example' } }), { ...env, ALLOW_ORIGIN: 'https://a.example' }, store);
+  const secOpt = await handle(new Request('http://localhost/api/inbox', { method: 'OPTIONS', headers: { Origin: 'https://a.example' } }), { ...env, ALLOW_ORIGIN: 'https://a.example' }, store);
   ok(secOpt.status === 204 && secOpt.headers.get('X-Content-Type-Options') === 'nosniff'
     && secOpt.headers.get('Access-Control-Allow-Headers').includes('X-Auth-Token'),
     '보안 헤더: OPTIONS 프리플라이트에도 적용 + X-Auth-Token 허용 헤더 등재');
@@ -3453,7 +4334,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 429, 'pepper 폴백: 구 키 행도 60초 재요청 스로틀에 그대로 반영');
 
   // 34) 챌린지 상한·정리·레이트리밋
-  const RIDCH = 'MGT-CHAL-1';
+  const RIDCH = vid('MGT-CHAL-1');
   const kCh = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDCH, restaurant_name: '챌린지식당', public_key: kCh.spki });
   let chalStatuses = [];
@@ -3479,14 +4360,14 @@ async function beta60Suite(label, store, tw, D1) {
   // IP당 분당 20회 별도 레이트리밋(독립 카운터)
   let chLimited = false;
   for (let i = 0; i < 25; i++) {
-    const rr = await handle(new Request('http://x/api/challenge', {
+    const rr = await handle(new Request('http://localhost/api/challenge', {
       method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '203.0.113.222' },
       body: JSON.stringify({ restaurant_id: RIDCH })
     }), env, store);
     if (rr.status === 429 && (await rr.json()).error === 'rate_limited') { chLimited = true; break; }
   }
   ok(chLimited, 'challenge: 강화된 레이트리밋(IP당 분당 20회) 초과 시 429');
-  const chOther = await handle(new Request('http://x/api/registered?ids=ch-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.222' } }), env, store);
+  const chOther = await handle(new Request('http://localhost/api/registered?ids=ch-other', { method: 'GET', headers: { 'CF-Connecting-IP': '203.0.113.222' } }), env, store);
   ok(chOther.status === 200, 'challenge: 챌린지 전용 레이트리밋은 다른 엔드포인트에 영향 없음');
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -3494,7 +4375,7 @@ async function beta60Suite(label, store, tw, D1) {
   // ══════════════════════════════════════════════════════════════════════════
 
   // 35) 접수번호(submission_id)와 중복 판정(§4.7 개정)
-  const RIDS = 'MGT-SID-1';
+  const RIDS = vid('MGT-SID-1');
   const kSid = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDS, restaurant_name: '접수번호식당', public_key: kSid.spki });
   ok(r.status === 200, 'submission_id: 테스트용 음식점 등록 200');
@@ -3530,7 +4411,7 @@ async function beta60Suite(label, store, tw, D1) {
     'submission_id: 두 건 모두 PENDING으로 수신함에 노출(중복 여부는 음식점이 통장으로 판단)');
 
   // 35-c) 구버전 담당자 웹(접수번호 없음): 같은 달 같은 내용은 멱등, 달이 바뀌면 새 건.
-  const RIDS2 = 'MGT-SID-2';
+  const RIDS2 = vid('MGT-SID-2');
   const kSid2 = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDS2, restaurant_name: '구버전식당', public_key: kSid2.spki });
   const submitLegacy = (batch_hash, year_month) => call(store, env, 'POST', '/api/submit', {
@@ -3559,7 +4440,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(sidRows().length === 2, 'submission_id: 형식 오류 제출은 어떤 행도 만들지 않음');
 
   // 36) 원자 저장(§4.7) — summary·blob·consent는 전부 저장되거나 전부 저장되지 않는다.
-  const RIDAT = 'MGT-ATOMIC-1';
+  const RIDAT = vid('MGT-ATOMIC-1');
   const kAt = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDAT, restaurant_name: '원자식당', public_key: kAt.spki });
   const atomicBody = {
@@ -3601,7 +4482,7 @@ async function beta60Suite(label, store, tw, D1) {
     '검증 선행: consent 검증 실패 시 summary·blob도 저장되지 않음(예전엔 요약만 남아 재전송이 dedupe로 막혔다)');
 
   // 37) 고아 요약 복구 — PENDING·72시간 이내·암호문 없음일 때만.
-  const RIDR = 'MGT-REPAIR-1';
+  const RIDR = vid('MGT-REPAIR-1');
   const kRep = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDR, restaurant_name: '복구식당', public_key: kRep.spki });
   const submitRep = (submission_id, batch_hash) => call(store, env, 'POST', '/api/submit', {
@@ -3656,7 +4537,7 @@ async function beta60Suite(label, store, tw, D1) {
   ok(!store._dump().blobs.some(b => b.summary_id === repE.summary_id), '고아 복구: EXPIRED 건에도 암호문을 만들지 않음');
 
   // 38) ciphertext 화이트리스트 — 평문 필드가 끼어들 자리를 구조적으로 없앤다(§0 불변식).
-  const RIDW = 'MGT-WHITELIST-1';
+  const RIDW = vid('MGT-WHITELIST-1');
   const kWl = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDW, restaurant_name: '화이트식당', public_key: kWl.spki });
   const submitCt = (ciphertext, sid) => call(store, env, 'POST', '/api/submit', {
@@ -3691,7 +4572,7 @@ async function beta60Suite(label, store, tw, D1) {
 
   // 39) 관할(district) 변경 권한 경계(F5) — 공개키는 공개값이라 '같은 키 재등록'만으로 관할이
   //     바뀌면 남이 그 가게를 다른 구의 담당자 목록으로 옮길 수 있다(명단 오배송 경로).
-  const RIDF5 = 'MGT-F5-1';
+  const RIDF5 = vid('MGT-F5-1');
   const kF5 = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDF5, restaurant_name: '권한식당', public_key: kF5.spki });
   ok(r.status === 200, 'district 권한: district 없이 최초 등록 200(레거시 상태 재현)');
@@ -3713,7 +4594,7 @@ async function beta60Suite(label, store, tw, D1) {
   //     적어 조회하면 그 부서가 어느 음식점과 거래하는지·지문까지 읽어갈 수 있었다.
   const tokDomGu = await agencyTokenFor('keycheck-gu@gwangjin.go.kr');
   const tokDomAc = await agencyTokenFor('keycheck-ac@univ.ac.kr');
-  const RIDKD = 'MGT-KCDOM-1';
+  const RIDKD = vid('MGT-KCDOM-1');
   const kKd = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDKD, restaurant_name: '도메인지문식당', public_key: kKd.spki });
   const fpKd = await fingerprintOf(kKd.spki);
@@ -3726,14 +4607,14 @@ async function beta60Suite(label, store, tw, D1) {
   ok(r.status === 200 && (await r.json()).keychecks.length === 0,
     'keycheck 도메인: 같은 기관·부서명을 적어도 다른 도메인 토큰에는 보이지 않음(이력 유출 차단)');
   // 레거시 행(agency_domain 없음)은 어느 도메인의 것인지 알 수 없으므로 돌려주지 않는다.
-  await store.upsertKeycheck({ institution: '서울특별시 광진구', department: '세무과', restaurant_id: 'MGT-KC-LEGACY', fingerprint: 'AAAA-BBBB', checked_at: Date.now() });
+  await store.upsertKeycheck({ institution: '서울특별시 광진구', department: '세무과', restaurant_id: vid('MGT-KC-LEGACY'), fingerprint: 'AAAA-BBBB', checked_at: Date.now() });
   r = await callH(store, env, 'GET', KCQ, undefined, { 'X-Agency-Token': tokDomGu });
   const kcDomList = await r.json();
   ok(kcDomList.keychecks.length === 1 && kcDomList.keychecks[0].restaurant_id === RIDKD,
     'keycheck 도메인: agency_domain 없는 레거시 행은 조회에서 제외(재확인 1회로 채워진다)');
 
   // 41) 등록 해제 = 30일 휴지통(§4.12) 종합 시나리오
-  const RIDT = 'MGT-TRASH-1';
+  const RIDT = vid('MGT-TRASH-1');
   const kT = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDT, restaurant_name: '휴지통식당', public_key: kT.spki, district: '서울특별시 광진구' });
   ok(r.status === 200, '휴지통: 등록 200(관할 포함)');
@@ -3814,7 +4695,7 @@ async function beta60Suite(label, store, tw, D1) {
   // 42) cron 바인딩 상한(D1은 문장당 100개) — CLEANUP_CHUNK=99 회귀 방지.
   //     만료 전이 UPDATE는 processed_at 1개 + id N개를 함께 바인딩하므로 N=100이면 101개로 터진다.
   //     목 store는 '한 문장에 몇 개를 묶었는가'를 세어 상한을 넘으면 D1처럼 실패한다.
-  const RIDBIG = 'MGT-CHUNK-1';
+  const RIDBIG = vid('MGT-CHUNK-1');
   const kBig = await mkKey();
   await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDBIG, restaurant_name: '청크식당', public_key: kBig.spki });
   const agedAt = Date.now() - (72 * 60 * 60 * 1000 + 60 * 1000);
@@ -3834,7 +4715,7 @@ async function beta60Suite(label, store, tw, D1) {
   // 43) 운영자 휴지통 처리(/api/admin/registry·deregister·actions, 2026-10)
   //     효과는 사장님 /api/deregister와 같은 30일 휴지통이고, 되돌리기·하드 삭제·키 지정 경로는 없다.
   const ADMH = { 'X-Admin-Token': 'super-secret-admin-token' };
-  const RIDADM = 'MGT-ADMIN-1';
+  const RIDADM = vid('MGT-ADMIN-1');
   const kAdm = await mkKey();
   r = await call(store, env, 'POST', '/api/register-key', { restaurant_id: RIDADM, restaurant_name: '운영자시험식당', public_key: kAdm.spki, district: '서울특별시 성동구' });
   ok(r.status === 200, 'admin 휴지통: 시험 가게 등록 200');
@@ -3899,7 +4780,7 @@ async function beta60Suite(label, store, tw, D1) {
     ok(r.status === 400 && (await r.json()).error === 'no_personal_info', 'admin deregister: 메모의 전화번호·이메일 모양 400(no_personal_info) — "' + bad + '"');
   }
   ok(store._dump().keys.get(RIDADM).deregistered_at == null && store._dump().adminActions.length === 0, 'admin deregister: 검증 실패는 상태·감사 기록 모두 불변');
-  r = await callH(store, envAdmin, 'POST', '/api/admin/deregister', { restaurant_id: 'MGT-NOPE-404', confirm_id: 'MGT-NOPE-404', reason_code: 'test' }, ADMH);
+  r = await callH(store, envAdmin, 'POST', '/api/admin/deregister', { restaurant_id: vid('MGT-NOPE-404'), confirm_id: vid('MGT-NOPE-404'), reason_code: 'test' }, ADMH);
   ok(r.status === 404, 'admin deregister: 없는 가게 404');
 
   // 43-d) 성공 — 사장님 해제와 같은 휴지통 효과
@@ -3956,7 +4837,7 @@ async function beta60Suite(label, store, tw, D1) {
   // 43-g) 레이트 리밋: IP당 시간당 10회 + 전역 24시간 20건
   let admLimited = false;
   for (let i = 0; i < 12; i++) {
-    const rr = await handle(new Request('http://x/api/admin/deregister', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '203.0.113.240', ...ADMH }, body: JSON.stringify({ restaurant_id: 'MGT-NOPE-RL', confirm_id: 'MGT-NOPE-RL', reason_code: 'test' }) }), envAdmin, store);
+    const rr = await handle(new Request('http://localhost/api/admin/deregister', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '203.0.113.240', ...ADMH }, body: JSON.stringify({ restaurant_id: vid('MGT-NOPE-RL'), confirm_id: vid('MGT-NOPE-RL'), reason_code: 'test' }) }), envAdmin, store);
     if (i < 10 && rr.status !== 404) { admLimited = 'early'; break; }
     if (i >= 10 && rr.status === 429) admLimited = true;
   }
@@ -4030,6 +4911,23 @@ async function beta60Suite(label, store, tw, D1) {
   }
   const sqCron = await makeSqliteD1();
   if (sqCron) await runDash('cron', () => adminDashCron(sqCron));
+  // 2026-12 보안 수정 묶음(서버) + 1.0 서버 작업: 새 store 인스턴스로 메모리·D1 양쪽, 카페·빵집 실존 확인, 종료판, 옛 클라이언트 호환.
+  const runSec = async (name, fn) => { try { await fn(); } catch (e) { ok(false, '[' + name + '] 묶음이 예외로 중단됨: ' + ((e && e.stack) || e)); } };
+  const memSec = makeMemoryStore();
+  await runSec('보안 2026-12 메모리', () => sec12Suite('메모리', memSec, memoryTweak(memSec)));
+  const sqSec = await makeSqliteD1();
+  if (sqSec) await runSec('보안 2026-12 D1', () => sec12Suite('D1', makeD1Store(sqSec.D1), d1Tweak(sqSec.db, sqSec.hooks)));
+  await runSec('카페·빵집 실존 확인', () => cafeLookupSuite());
+  await runSec('종료판', () => endedSuite());
+  await runSec('옛 클라이언트 호환 메모리', () => compat65Suite('메모리', makeMemoryStore()));
+  const sqCompat = await makeSqliteD1();
+  if (sqCompat) await runSec('옛 클라이언트 호환 D1', () => compat65Suite('D1', makeD1Store(sqCompat.D1)));
+  // 보완(V1): 적대 검증 지적 — 메모리·D1 양쪽 + 필터 단위 검사.
+  const memV1 = makeMemoryStore();
+  await runSec('보완 V1 메모리', () => secV1Suite('메모리', memV1, memoryTweak(memV1), WORKER));
+  const sqV1 = await makeSqliteD1();
+  if (sqV1) await runSec('보완 V1 D1', () => secV1Suite('D1', makeD1Store(sqV1.D1), d1Tweak(sqV1.db, sqV1.hooks), WORKER));
+  await runSec('보완 V1 필터', () => filterUnit(WORKER));
 
   console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
   process.exit(fail ? 1 : 0);

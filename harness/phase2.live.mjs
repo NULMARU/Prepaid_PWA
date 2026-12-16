@@ -27,6 +27,13 @@ const kp = await subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, pub
 const spki = b64(await subtle.exportKey('spki', kp.publicKey));
 ok((await jf('/api/register-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restaurant_id: RID, restaurant_name: '데모김밥', public_key: spki }) })).r.ok, '공개키 등록');
 
+// 1-b) 2026-12: /api/inbox-count 답에 registered(활성 등록인가)가 실린다 — 읽기만(라이브에 쓰는 요청을 늘리지 않는다).
+//      모양이 틀린 식별번호는 없는 가게와 같은 답({count:0, registered:false}). 구서버는 registered 필드가 없다.
+const { j: icJ } = await jf('/api/inbox-count?restaurant_id=' + encodeURIComponent(RID));
+ok(icJ && icJ.count === 0 && icJ.registered === true, '2026-12: inbox-count에 registered:true(방금 등록한 진단 id)');
+const { j: icBad } = await jf('/api/inbox-count?restaurant_id=' + encodeURIComponent('3040000-101-2017-00034 '));
+ok(icBad && icBad.count === 0 && icBad.registered === false, '2026-12: 모양이 틀린 식별번호는 {count:0, registered:false}');
+
 // 2) 공개키 조회 — 방금 등록한 키가 그대로 반환되는지 (토큰 불필요)
 const { j: pk } = await jf('/api/public-key?restaurant_id=' + RID);
 ok(pk && pk.public_key === spki, '공개키 조회(등록한 키 반환)');
@@ -75,7 +82,8 @@ if (apiUp) {
   const fakeKp = await subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
   const fakeSpki = b64(await subtle.exportKey('spki', fakeKp.publicKey));
   // 실존 상호(검색 결과 있음) + 가짜 id → 서버가 'mismatch'로 판정해 400을 내야 한다.
-  const { r: fakeR, j: fakeJ } = await jf('/api/register-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restaurant_id: '__nope_9999-0000-0000', restaurant_name: '김밥천국', public_key: fakeSpki }) });
+  // 2026-12: 식별번호는 관리번호 모양만 받으므로(모양이 틀리면 대조 전에 400 invalid_restaurant_id) 모양은 맞고 공공데이터에 없는 번호를 쓴다.
+  const { r: fakeR, j: fakeJ } = await jf('/api/register-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restaurant_id: '9999999-101-2099-99999', restaurant_name: '김밥천국', public_key: fakeSpki }) });
   ok(fakeR.status === 400 && fakeJ && fakeJ.error === 'store_not_found', '가게 선점 방어: 미실존 id 등록 거부(400 store_not_found)');
 } else {
   console.log('⏭  가게 선점 방어 단언 건너뜀 — 공공 API 미응답(설계상 등록 허용 경로)');

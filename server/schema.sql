@@ -37,7 +37,10 @@ CREATE TABLE IF NOT EXISTS deposit_summary (
                                        -- UNIQUE(restaurant_id, dedupe_key) — 같은 내용이라도 새 접수번호면 새 건이 된다.
   status          TEXT NOT NULL DEFAULT 'PENDING',  -- PENDING|APPROVED|REJECTED|EXPIRED(미수령 72시간 경과)
   created_at      INTEGER NOT NULL,
-  processed_at    INTEGER              -- APPROVED/REJECTED/EXPIRED 전이 시각(TTL 정리 30일 기준)
+  processed_at    INTEGER,             -- APPROVED/REJECTED/EXPIRED 전이 시각(TTL 정리 30일 기준)
+  sender_key      TEXT                 -- (2026-12 보완, 기존 DB는 migrations-2026-12.sql 문 6) 보낸 사람별 대기 상한용 키 =
+                                       -- SHA-256('pend-sender|' + 담당자 토큰 행의 이메일 해시) 앞 32자(평문 이메일 아님). 토큰 없는 제출은 NULL.
+                                       -- 요약 행과 함께 처리 30일 뒤 지워진다.
 );
 CREATE INDEX IF NOT EXISTS idx_summary_restaurant ON deposit_summary(restaurant_id, status);
 -- 중복 제출 방지(멱등 처리와 짝을 이룸). 2026-09부터 판정 키는 batch_hash가 아니라 dedupe_key다 —
@@ -183,20 +186,45 @@ CREATE TABLE IF NOT EXISTS agency_keycheck_dom (
   checked_at    INTEGER NOT NULL,
   PRIMARY KEY (agency_domain, institution, department, restaurant_id)
 );
+-- 사람 단위 지문 확인 기록(2026-12 보안 수정 — PROTOCOL §4.8, 기존 DB는 migrations-2026-12.sql 문 1·2). 같은 메일 도메인에는 많은 사람이
+-- 있을 수 있어(공용 도메인), 확인 기록을 **확인한 사람**(담당자 토큰 행의 이메일 해시 — 평문 이메일 아님) 한 줄씩 둔다.
+-- 쓰기는 언제나 자기 줄만(남의 줄을 덮어쓰는 길 없음). 조회는 같은 도메인의 기록만, 줄마다 mine(내 기록인가)을 붙인다.
+-- 예전 두 표(agency_keycheck·agency_keycheck_dom)는 더 쓰지 않고 읽기만 한다(누가 남겼는지 모르므로 '남의 기록').
+-- key_hash = 확인한 열쇠 SPKI의 SHA-256 hex 64자(전화로 부르는 8글자 지문과 별개). 확인한 날부터 400일 뒤 일일 정리 회차가 지운다.
+CREATE TABLE IF NOT EXISTS agency_keycheck_person (
+  institution   TEXT NOT NULL,
+  department    TEXT NOT NULL,
+  restaurant_id TEXT NOT NULL,
+  email_hash    TEXT NOT NULL,   -- 확인한 담당자의 이메일 해시(agency_token.email과 같은 방식, 평문 미저장)
+  agency_domain TEXT NOT NULL,   -- 그 담당자가 인증한 메일 도메인(조회 범위 — 같은 도메인만)
+  fingerprint   TEXT NOT NULL,   -- "ABCD-EF12"
+  key_hash      TEXT,            -- 확인한 열쇠 전체 해시(SHA-256 hex)
+  checked_at    INTEGER NOT NULL,
+  PRIMARY KEY (institution, department, restaurant_id, email_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_keycheck_person_scope ON agency_keycheck_person(agency_domain, institution, department);
 
 -- ── 비식별 집계 통계 (개인정보 아님 — 조직정보·공개ID·누적 카운터만 저장) ──
 -- 직원명·개인별 금액·이메일은 어디에도 저장하지 않는다(§0 불변식). 관리자 통계 API의 재료.
+-- last_seen_at(2026-12, 기존 DB는 migrations-2026-12.sql 문 3~5): 마지막으로 본 시각. 일일 정리 회차가 400일 넘게 보지 못한 행을 지운다
+-- (컬럼이 생기기 전 행은 처음 도는 회차가 그날로 채운다).
 CREATE TABLE IF NOT EXISTS seen_institution (
-  name TEXT PRIMARY KEY               -- 기관명(조직정보, 비개인)
+  name TEXT PRIMARY KEY,              -- 기관명(조직정보, 비개인)
+  last_seen_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS seen_department (
-  key  TEXT PRIMARY KEY               -- "기관명부서명" 조합(조직정보, 비개인)
+  key  TEXT PRIMARY KEY,              -- "기관명부서명" 조합(조직정보, 비개인)
+  last_seen_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS seen_restaurant (
-  restaurant_id TEXT PRIMARY KEY      -- 음식점 공개ID(LOCALDATA mgtNo — 공개값)
+  restaurant_id TEXT PRIMARY KEY,     -- 음식점 공개ID(LOCALDATA mgtNo — 공개값)
+  last_seen_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS stats_counter (
   name  TEXT PRIMARY KEY,             -- 예: sends, sends_2026-07, registrations, searches, members_total, amount_total
+                                      -- (2026-12) backup_chars_total(서버 전체 백업 글자 수), reg_new_YYYY-MM-DD(그날 새 가게 수),
+                                      --   feedback_day_YYYY-MM-DD, origin_legacy_YYYY-MM-DD(옛 출처 요청이 있던 날),
+                                      --   subtok_YYYY-MM-DD_<토큰해시 앞16>·otpmail_YYYY-MM-DD_<이메일해시 앞16>(하루짜리 — 다음 정리 회차가 지움)
   count INTEGER NOT NULL DEFAULT 0    -- 누적 카운터(집계값만 — 개인 식별 불가)
 );
 CREATE TABLE IF NOT EXISTS feedback (

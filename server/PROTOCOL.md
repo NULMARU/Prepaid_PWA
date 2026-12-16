@@ -106,40 +106,42 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
 
 | 메서드·경로 | 요청 | 응답 | 비고 |
 |---|---|---|---|
-| `POST /api/register-key` | `{restaurant_id, restaurant_name, public_key, auth_token?, district?}` | `{ok:true}` / `{ok:true, reactivated:true}` / 400/401 / 409(`takeover_locked`·`takeover_conflict`·`state_conflict`) | 공개키 등록. **최초 등록은 공공데이터로 실존·상호를 대조**하고 어긋나면 `400 {error:'store_not_found'}`(§4.10). 최초 등록·동일 키 재등록은 인증 불요. 다른 키로 재등록 시 `auth_token` 필요(§4.1). 선택 필드 `district`(관할 지역, 공개 사업장 정보, ≤100자, 예 "서울특별시 광진구") 저장 — **저장값이 비어 있으면 무인증 갱신, 값이 있는데 다르면 소유 증명 필요**(§4.6). 해제(휴지통) 상태에서 같은 키면 **재활성**(`reactivated:true`), 다른 키면 선착순 신규 등록(§4.12). **beta.55**: `public_key`가 RSA-OAEP(2048~4096비트) SPKI로 열리지 않으면 `400 {error:'invalid_public_key'}`(모든 경로). 운영자가 휴지통에 넣은 가게를 7일 안에 **다른 키**로 등록하면 `409 {error:'takeover_locked', locked_until}`(같은 키 되돌리기는 잠금 없음, §4.12). **beta.60**: ① 최초 등록·다른 키 인수에서 상호가 비었으면 `400 {error:'store_name_required'}` ② 휴지통 가게의 **같은 키 되돌리기도 `auth_token` 필요**(없으면 구버전 앱 호환 경로 — 상호·관할을 바꾸지 않고 운영자 휴지통이 아닐 때만 받음, 그 밖은 `401 auth_required`). 상호를 바꾸면 실존 대조를 다시 한다(`400 store_not_found`, 확인되면 `verified=1`, 판정 불가면 **기존 `verified` 유지**) ③ 인수·되돌리기·키 교체는 **처음 읽은 상태가 그대로일 때만** — 아니면 `409 {error:'takeover_conflict'}`(인수) / `409 {error:'state_conflict'}`(되돌리기·키 교체) ④ 인수 때 옛 백업과 옛 공개키는 보관 칸으로(§4.14) ⑤ 키 교체·인수 때 그 가게의 미사용 챌린지가 지워진다(§4.1) |
-| `POST /api/challenge` | `{restaurant_id}` | `{challenge_ct}` / 404 | 소유 증명 챌린지 발급(§4.1). **beta.55**: 미만료 챌린지가 상한(5)이면 가장 오래된 것을 지우고 발급한다(예전 `429 too_many_challenges`는 더 나오지 않음). **beta.60**: 챌린지는 발급 당시의 공개키에 묶인다 — 소비할 때 키가 바뀌었으면 `401`(§4.1) |
+| `POST /api/register-key` | `{restaurant_id, restaurant_name, public_key, auth_token?, district?}` | `{ok:true}` / `{ok:true, reactivated:true}` / 400/401 / 409(`takeover_locked`·`takeover_conflict`·`state_conflict`) | 공개키 등록. **최초 등록은 공공데이터로 실존·상호를 대조**하고 어긋나면 `400 {error:'store_not_found'}`(§4.10). 최초 등록·동일 키 재등록은 인증 불요. 다른 키로 재등록 시 `auth_token` 필요(§4.1). 선택 필드 `district`(관할 지역, 공개 사업장 정보, ≤100자, 예 "서울특별시 광진구") 저장 — **저장값이 비어 있으면 무인증 갱신, 값이 있는데 다르면 소유 증명 필요**(§4.6). 해제(휴지통) 상태에서 같은 키면 **재활성**(`reactivated:true`), 다른 키면 선착순 신규 등록(§4.12). **beta.55**: `public_key`가 RSA-OAEP(2048~4096비트) SPKI로 열리지 않으면 `400 {error:'invalid_public_key'}`(모든 경로). 운영자가 휴지통에 넣은 가게를 7일 안에 **다른 키**로 등록하면 `409 {error:'takeover_locked', locked_until}`(같은 키 되돌리기는 잠금 없음, §4.12). **beta.60**: ① 최초 등록·다른 키 인수에서 상호가 비었으면 `400 {error:'store_name_required'}` ② 휴지통 가게의 **같은 키 되돌리기도 `auth_token` 필요**(없으면 구버전 앱 호환 경로 — 상호·관할을 바꾸지 않고 운영자 휴지통이 아닐 때만 받음, 그 밖은 `401 auth_required`). 상호를 바꾸면 실존 대조를 다시 한다(`400 store_not_found`, 확인되면 `verified=1`, 판정 불가면 **기존 `verified` 유지**) ③ 인수·되돌리기·키 교체는 **처음 읽은 상태가 그대로일 때만** — 아니면 `409 {error:'takeover_conflict'}`(인수) / `409 {error:'state_conflict'}`(되돌리기·키 교체) ④ 인수 때 옛 백업과 옛 공개키는 보관 칸으로(§4.14) ⑤ 키 교체·인수 때 그 가게의 미사용 챌린지가 지워진다(§4.1) **2026-12(§4.15)**: 식별번호가 관리번호 모양이 아니면 `400 invalid_restaurant_id`. **새로 등록·교체되는 열쇠**는 2048비트 이상·공개 지수 65537만(아니면 `400 invalid_public_key` — 같은 열쇠 재등록은 그대로). 새 가게 행을 만드는 등록은 하루(UTC) 100곳까지, 그보다 먼저 **한 IP당 하루 5곳**, 진단 id(`__diag_`)는 따로 하루 20곳(`429 {error:'register_daily_limit', max, scope:'ip'\|'all'}` — 재등록·되돌리기·인수는 세지 않음). 실존 대조는 관리번호 가운데 번호로 업종 조회서비스를 고른다(101·104·121, §4.10) |
+| `POST /api/challenge` | `{restaurant_id}` | `{challenge_ct}` / 404 | 소유 증명 챌린지 발급(§4.1). **beta.55**: 미만료 챌린지가 상한(5)이면 가장 오래된 것을 지우고 발급한다(예전 `429 too_many_challenges`는 더 나오지 않음). **beta.60**: 챌린지는 발급 당시의 공개키에 묶인다 — 소비할 때 키가 바뀌었으면 `401`(§4.1) **2026-12**: 모양이 틀린 식별번호는 없는 가게와 같은 `404` |
 | `POST /api/deregister` | `{restaurant_id, auth_token}` | `{ok:true, backup_kept_until}` / 401 | 음식점 주인 등록 해제(명단 받기 중단). **즉시 삭제가 아니라 30일 휴지통**(§4.12) — 담당자에게는 곧바로 '없는 가게'가 되지만 공개키 행·원장 백업은 30일 보관되고 그 안에 같은 키로 재등록하면 되살아난다. `backup_kept_until`은 삭제 예정 시각(epoch ms). 인증 필요 |
-| `POST /api/contact` | `{restaurant_id, auth_token, kakao_link, email}` | `{ok:true}` / 400/401/404 | 업무용 연락처 등록·수정·삭제(§4.5). 인증 필요 |
-| `GET /api/public-key?restaurant_id=` | — | `{restaurant_id, public_key, contact:{kakao_link,email}}` / 404 | 담당자 웹이 암호화 전 조회. **해제(휴지통) 상태는 404**(§4.12 — 해제한 가게로는 보낼 수 없어야 한다). `contact`는 미등록 시 각 필드 `null`. IP당 분당 20회로 별도 레이트리밋(§6.3) |
-| `GET /api/registered?ids=a,b,c` | — | `[활성 등록 id…]` / 400 | 담당자 웹: '명단 받기 가능' 표시용. **한 번에 100개까지**(초과 시 `400 {error:'too_many_ids', max:100}` — 청킹은 클라이언트 몫) |
+| `POST /api/contact` | `{restaurant_id, auth_token, kakao_link, email}` | `{ok:true}` / 400/401/404 | 업무용 연락처 등록·수정·삭제(§4.5). 인증 필요 **2026-12**: 모양이 틀린 식별번호 `400 invalid_restaurant_id` |
+| `GET /api/public-key?restaurant_id=` | — | `{restaurant_id, public_key, contact:{kakao_link,email}}` / 404 | 담당자 웹이 암호화 전 조회. **해제(휴지통) 상태는 404**(§4.12 — 해제한 가게로는 보낼 수 없어야 한다). `contact`는 미등록 시 각 필드 `null`. IP당 분당 20회로 별도 레이트리밋(§6.3) **2026-12**: 모양이 틀린 식별번호는 없는 가게와 같은 `404` |
+| `GET /api/registered?ids=a,b,c` | — | `[활성 등록 id…]` / 400 | 담당자 웹: '명단 받기 가능' 표시용. **한 번에 100개까지**(초과 시 `400 {error:'too_many_ids', max:100}` — 청킹은 클라이언트 몫) **2026-12**: 모양이 틀린 id는 등록 안 됨과 같다(결과에 없음) |
 | `GET /api/registered-list?sido=&sigungu=` | — | `{restaurants:[{restaurant_id,restaurant_name,district,registered_at,verified}]}` / 400 | 시도(+선택 시군구)의 등록 음식점 목록(§4.6). `sido` 필수(없으면 `400 {error:'sido_required'}`). **매칭은 정규화 후 정확 일치**(`district == "{sido} {sigungu}"` — 부분 일치 금지, §4.6). 공개 정보만(연락처 미포함), 레거시(district 없음) 제외, 이름 가나다 정렬. `registered_at`(등록 시각)·`verified`(0\|1, §4.10)는 담당자 웹의 "신규 등록"·"실존 확인" 배지용(개인정보 아님). IP당 분당 20회 별도 레이트리밋(§6.3) |
 | `GET /api/restaurants?region=&q=&zip=&wait=` | — | `[{restaurant_id,name,address,status,category,region_code,tel,zip}]` | data.go.kr 프록시(키 은닉). `region`(개방자치단체코드)·`q`(상호)·`zip`(도로명 우편번호 5자리) 중 **하나 이상 필수**, 폐업 제외. `zip`이 오면 우편번호로 후보를 받아(최대 3페이지=300건) **상호는 서버가 부분일치로 거른다** — §7.4의 상대 서비스 회귀 우회 경로. `zip`이 5자리가 아니면 `400`. (음식점 앱 beta.60+는 화면에 우편번호 칸이 없고, 동네 순회가 내부에서 `zip`을 보낸다 — §7.4.) **대기 한도(beta.56)**: 공공데이터를 검색 한 번 전체에 15초(`PUBLIC_API_TIMEOUT_MS`)까지만 기다리고, 넘으면 `503 {error:"public_api_timeout"}` — 앱은 "가게 목록을 불러오지 못했어요 · 와이파이 확인 · 직접 입력"으로 안내한다(그 밖의 공공 API 오류는 `500 internal` 그대로). **긴 한도(beta.57)**: `wait=long`을 붙이면 25초(`PUBLIC_API_TIMEOUT_LONG_MS`)까지 기다린다 — 자체 제한이 30초인 음식점 앱 beta.57+의 가게 찾기만 보낸다. `wait`가 없으면 15초 그대로(옛 앱 20초 제한·담당자 웹·직원 앱), 가게 등록의 실존 대조도 15초 그대로다. |
-| `POST /api/submit` | `{summary, blob, consent}` (아래) + 헤더 `X-Agency-Token`(운영 시 필수) | 신규 `{summary_id}` / 재제출 `{summary_id, deduped:true, status, repaired?}` / 400/401/404/429 | 부서·음식점 단위 1건(§4.3). **beta.55**: 받는 가게가 활성 등록이 아니면(미등록·휴지통 모두) `404 {error:'not_registered'}`, 그 가게의 미수령(PENDING·72시간 이내) 신청이 이미 30건이면 `429 {error:'too_many_pending', max:30}` — 둘 다 이미 접수된 접수번호의 재시도(deduped)에는 적용하지 않는다(§4.7). 멱등 판정 키는 **접수번호**(`summary.submission_id`)이며 없으면 `batch_hash`+연월(§4.7). summary·blob·consent는 **한 트랜잭션**으로 저장된다(부분 저장 없음). `blob.ciphertext`는 **허용 4키 화이트리스트**(§2.1). 서버가 **토큰에서 읽은 인증 이메일 도메인**을 `deposit_summary.agency_domain`에 함께 기록한다(§4.11 — body로 온 값은 무시) |
-| `GET /api/inbox?restaurant_id=&auth_token=` (또는 헤더 `X-Auth-Token`) | — | `[{summary_id, summary, ciphertext, status}]` / 401 | 음식점 앱 폴링(PENDING만, `encrypted_blob` JOIN — 암호문 없는 건은 제외). **소유 증명 필수**(§4.1의 1회용 `auth_token`, 없거나 무효면 `401 {error:'auth_required'}`). `summary`에 **`batch_hash`는 실리지 않는다**(§4.9). `summary.agency_domain`(인증 이메일 도메인, 미인증·구버전이면 `null`)이 실린다(§4.11). **beta.55**: 한 번에 **최대 50건**, 오래된 것부터(순서는 예전과 같음) |
-| `GET /api/inbox-count?restaurant_id=` | — | `{"count":2}` / 400 | 알림 배지·경량 폴링용 **개수만**. `/api/inbox`와 동일 필터(PENDING + 72시간 이내 + `encrypted_blob` JOIN)를 COUNT로만 수행하고 요약 메타·암호문은 반환하지 않는다. `restaurant_id` 누락 시 `400 {error:'restaurant_id 필요'}`. **인증 없음** — 같은 id로 `/api/inbox`를 호출하면 이미 알 수 있는 값의 부분집합이라 새로 노출되는 정보가 0(남용 방어는 전역 레이트리밋 분당 60, §6.3) |
+| `POST /api/submit` | `{summary, blob, consent}` (아래) + 헤더 `X-Agency-Token`(운영 시 필수) | 신규 `{summary_id}` / 재제출 `{summary_id, deduped:true, status, repaired?}` / 400/401/404/429 | 부서·음식점 단위 1건(§4.3). **beta.55**: 받는 가게가 활성 등록이 아니면(미등록·휴지통 모두) `404 {error:'not_registered'}`, 그 가게의 미수령(PENDING·72시간 이내) 신청이 이미 30건이면 `429 {error:'too_many_pending', max:30}` — 둘 다 이미 접수된 접수번호의 재시도(deduped)에는 적용하지 않는다(§4.7). 멱등 판정 키는 **접수번호**(`summary.submission_id`)이며 없으면 `batch_hash`+연월(§4.7). summary·blob·consent는 **한 트랜잭션**으로 저장된다(부분 저장 없음). `blob.ciphertext`는 **허용 4키 화이트리스트**(§2.1). 서버가 **토큰에서 읽은 인증 이메일 도메인**을 `deposit_summary.agency_domain`에 함께 기록한다(§4.11 — body로 온 값은 무시) **2026-12(§4.15)**: 받는 가게 식별번호(`summary.restaurant_id`·`blob.restaurant_id`)가 관리번호 모양이 아니면 `400 invalid_restaurant_id`. 이름 칸(`institution`·`department`·`restaurant_name`, `consent`의 `institution`·`department`)에 전화번호·이메일 꼴(NFKC 정규화 뒤 검사)이 있으면 `400 {error:'pii_in_field'}`. 미수령 상한(보완 V1): **(가게, 보낸 사람)당 10건**(`scope:'sender'`), **(가게, 조직 도메인)당 30건**(`scope:'domain'` — 하위 도메인은 한 조직, 토큰 없는 제출은 '도메인 없음' 한 묶음), **가게 전체 60건**(`scope:'store'`) — 모두 `429 {error:'too_many_pending', max, scope}`. 가게 이름 칸은 그 가게의 등록 상호와 같으면 연락처 필터를 건너뛴다. 토큰 하나의 하루(UTC) 새 제출 200건(`429 {error:'submit_daily_limit', max, retry_after_s}` — 멱등 재전송은 세지 않음) |
+| `GET /api/inbox?restaurant_id=&auth_token=` (또는 헤더 `X-Auth-Token`) | — | `[{summary_id, summary, ciphertext, status}]` / 401 | 음식점 앱 폴링(PENDING만, `encrypted_blob` JOIN — 암호문 없는 건은 제외). **소유 증명 필수**(§4.1의 1회용 `auth_token`, 없거나 무효면 `401 {error:'auth_required'}`). `summary`에 **`batch_hash`는 실리지 않는다**(§4.9). `summary.agency_domain`(인증 이메일 도메인, 미인증·구버전이면 `null`)이 실린다(§4.11). **beta.55**: 한 번에 **최대 50건**, 오래된 것부터(순서는 예전과 같음) **2026-12**: 모양이 틀린 식별번호는 `401 auth_required`(없는 가게와 같음) |
+| `GET /api/inbox-count?restaurant_id=` | — | `{"count":2}` / 400 | 알림 배지·경량 폴링용 **개수만**. `/api/inbox`와 동일 필터(PENDING + 72시간 이내 + `encrypted_blob` JOIN)를 COUNT로만 수행하고 요약 메타·암호문은 반환하지 않는다. `restaurant_id` 누락 시 `400 {error:'restaurant_id 필요'}`. **인증 없음** — 같은 id로 `/api/inbox`를 호출하면 이미 알 수 있는 값의 부분집합이라 새로 노출되는 정보가 0(남용 방어는 전역 레이트리밋 분당 60, §6.3) **2026-12(1.0 §12-5 (d))**: 응답에 **`registered: true\|false`**(그 가게가 지금 활성 등록인가 — 휴지통·없는 가게·모양이 틀린 id는 `false`)를 더한다. `count`는 그대로. 옛 앱은 모르는 필드라 무시한다. 인증 없음은 그대로(1.0 정식판 뒤 재검토) |
 | `POST /api/approve` | `{summary_id, status:"APPROVED"\|"REJECTED", restaurant_id, auth_token}` | `{ok:true}` / 401/403/404/409 | 승인/거절. 상태 전이 성공 시 암호문(`encrypted_blob`) 즉시 파기(§6). 인증 필요. **beta.60**: 전이와 삭제가 **한 트랜잭션** — 삭제가 실패하면 전이도 취소돼 재시도가 200이 된다. 이미 처리된 건의 재시도(`409 already_processed`)도 남아 있던 암호문을 지운다 |
-| `POST /api/ledger-backup` | `{restaurant_id, auth_token, blob, blob_hash, gen?, seg_count?}` | `{ok:true}` / 400/401/409 | 암호화 원장 클라우드 백업 upsert(§4.2). 인증 필요. **beta.55** 선택 필드 `gen`(조각 백업의 머리, §4.13): 오면 형식 검사(틀리면 `400 {error:'invalid_gen'}`) 후 머리 저장과 **같은 배치로** 다른 세대 조각을 지운다 — **beta.60**부터는 **15분 넘게 아무도 쓰지 않은 세대만**(동시 백업 보호, §4.13). 없으면 조각을 건드리지 않는다(v1 앱 그대로). **beta.60** 선택 필드 `seg_count`(정수 1~1000, `gen`과 함께만): 그 세대의 조각 0..seg_count-1이 모두 있을 때만 머리를 쓰고, 아니면 `409 {error:'segments_missing'}`(머리·조각 무변경). 형식이 틀리면 `400 {error:'invalid_seg_count'}`. 진단용 id(`__diag_`)는 머리 2만 자까지(`400 backup_quota_exceeded`). **해제(휴지통) 상태에서는 `409 {error:'deregistered'}`** — 30일 뒤 지워질 자리에 새 백업을 받아 "백업해 뒀다"는 잘못된 안심을 주지 않는다(되찾기는 그대로 가능) |
+| `POST /api/ledger-backup` | `{restaurant_id, auth_token, blob, blob_hash, gen?, seg_count?}` | `{ok:true}` / 400/401/409 | 암호화 원장 클라우드 백업 upsert(§4.2). 인증 필요. **beta.55** 선택 필드 `gen`(조각 백업의 머리, §4.13): 오면 형식 검사(틀리면 `400 {error:'invalid_gen'}`) 후 머리 저장과 **같은 배치로** 다른 세대 조각을 지운다 — **beta.60**부터는 **15분 넘게 아무도 쓰지 않은 세대만**(동시 백업 보호, §4.13). 없으면 조각을 건드리지 않는다(v1 앱 그대로). **beta.60** 선택 필드 `seg_count`(정수 1~1000, `gen`과 함께만): 그 세대의 조각 0..seg_count-1이 모두 있을 때만 머리를 쓰고, 아니면 `409 {error:'segments_missing'}`(머리·조각 무변경). 형식이 틀리면 `400 {error:'invalid_seg_count'}`. 진단용 id(`__diag_`)는 머리 2만 자까지(`400 backup_quota_exceeded`). **해제(휴지통) 상태에서는 `409 {error:'deregistered'}`** — 30일 뒤 지워질 자리에 새 백업을 받아 "백업해 뒀다"는 잘못된 안심을 주지 않는다(되찾기는 그대로 가능) **2026-12(§4.15)**: 모양이 틀린 식별번호 `400 invalid_restaurant_id`. 가게당 글자 수 상한에 **머리도 포함**(조각 합계 + 머리 — 이 머리가 함께 지울 옛 세대는 빼고 센다), 넘으면 `400 backup_quota_exceeded`. 서버 전체 백업 합계가 상한(`BACKUP_TOTAL_MAX_CHARS`, 기본 3억 자)을 넘기는 **늘어나는** 쓰기는 `507 {error:'backup_storage_full'}`(같은 크기 이하 덮어쓰기·삭제는 그대로) |
 | `POST /api/ledger-backup/get` | `{restaurant_id, auth_token}` | `{blob, blob_hash, updated_at}` / 404 | 백업 조회. 인증 필요. 다른 열쇠 인수 **전**에 쓰인 백업은 404(§4.12, beta.55) |
 | `POST /api/ledger-backup/delete` | `{restaurant_id, auth_token}` | `{ok:true}` / 401/404 | 백업 삭제(예: 기기를 되찾아 클라우드 백업이 더 이상 필요 없을 때). 인증 필요. **beta.55**: 머리와 함께 조각(§4.13)도 지운다. 지울 것이 하나도 없으면 404 |
-| `POST /api/ledger-backup/seg` | `{restaurant_id, auth_token, gen, seg_no, blob, blob_hash?}` | `{ok:true, updated_at}` / 400/401/409 | **beta.55** 조각 1개 upsert(§4.13). 휴지통이면 `409 deregistered`, 가게당 1,000행 초과면 `400 too_many_segments`(24시간 지난 고아 세대는 먼저 비움, `reason` 동봉). **beta.60** 할당량: 실존 미확인(`verified=0`) 가게 250행·글자 합계 1,200만 자, 진단용 id 2행·2만 자 — 행 초과는 `too_many_segments`(`max`=그 가게의 행 한도), 글자 초과는 `400 {error:'backup_quota_exceeded', max_chars}` |
+| `POST /api/ledger-backup/seg` | `{restaurant_id, auth_token, gen, seg_no, blob, blob_hash?}` | `{ok:true, updated_at}` / 400/401/409 | **beta.55** 조각 1개 upsert(§4.13). 휴지통이면 `409 deregistered`, 가게당 1,000행 초과면 `400 too_many_segments`(24시간 지난 고아 세대는 먼저 비움, `reason` 동봉). **beta.60** 할당량: 실존 미확인(`verified=0`) 가게 250행·글자 합계 1,200만 자, 진단용 id 2행·2만 자 — 행 초과는 `too_many_segments`(`max`=그 가게의 행 한도), 글자 초과는 `400 {error:'backup_quota_exceeded', max_chars}` **2026-12(§4.15)**: 실존 확인 가게에도 글자 수 상한(`BACKUP_STORE_MAX_CHARS`, 기본 6,000만 자 — 조각 합계 + 머리), 넘으면 `400 backup_quota_exceeded`. 전체 상한을 넘기는 늘어나는 쓰기는 `507 backup_storage_full`. 모양이 틀린 식별번호 `400 invalid_restaurant_id` |
 | `POST /api/ledger-backup/seg/get` | `{restaurant_id, auth_token, gen, seg_nos:[…≤5]}` | `{segments:[{seg_no, blob, blob_hash, updated_at}]}` / 400/401 | **beta.55** 조각 받기(없는 번호는 빠짐). 휴지통 상태에서도 된다 |
 | `POST /api/ledger-backup/seg/list` | `{restaurant_id, auth_token}` | `{segments:[{gen, seg_no, blob_hash, updated_at, size}]}` / 401 | **beta.55** 조각 목록(본문 없음, `size`=blob 글자 수) |
 | `POST /api/ledger-archive/challenge` | `{restaurant_id, public_key}` | `{challenge_ct, archived_at, keep_until, has_head}` / 400/404/429 | **beta.60** 인수된 가게의 옛 백업 보관 칸 — **옛 열쇠 소유자 전용 읽기 챌린지**(§4.14). 옛 공개키로 봉인. 보관 칸이 없거나 30일이 지났으면 `404 not_found` |
 | `POST /api/ledger-archive/get` | `{restaurant_id, public_key, auth_token}` | `{blob, blob_hash, updated_at}` / 400/401/404 | **beta.60** 보관 칸의 옛 머리(§4.14, `/api/ledger-backup/get`과 같은 모양). 토큰은 보관 칸 전용 1회용 |
 | `POST /api/ledger-archive/seg/get` | `{restaurant_id, public_key, auth_token, gen, seg_nos:[…≤5]}` | `{segments:[{seg_no, blob, blob_hash, updated_at}]}` / 400/401/404 | **beta.60** 보관 칸의 옛 조각(§4.14, `/seg/get`과 같은 규칙) |
 | `POST /api/ledger-archive/seg/list` | `{restaurant_id, public_key, auth_token}` | `{segments:[{gen, seg_no, blob_hash, updated_at, size}]}` / 401/404 | **beta.60** 보관 칸의 옛 조각 목록(§4.14) |
-| `POST /api/agency/request-otp` | `{email}` | `{ok:true, dev_otp?, sent?}` / 400/429/500 | 기관 이메일 OTP 발급(§4.4). **beta.55**: OTP 전용 한도에 걸린 `429 {error:'rate_limited'}`에 `scope`(`'ip'`=IP당 시간당 5회, `'email'`=같은 이메일 60초)와 `retry_after_s`(다시 될 때까지 남은 초)가 함께 실린다. **beta.60**: 일일 예산은 발송 **전** 원자 예약 — 예산 저장소 오류면 보내지 않고 `500 {error:'email_send_failed'}`(§4.4) |
-| `POST /api/agency/verify-otp` | `{email, otp}` | `{token}` / 401/429 | OTP 검증 → 기관 토큰 발급. **beta.61**: 토큰 수명은 **인증한 때부터 90일 고정**(`AGENCY_TOKEN_TTL_MS`, 예전 24시간 — 쓸 때마다 늘지 않는다, §4.4). 시도 5회 초과 `429 {error:'too_many_attempts'}` — **beta.55**부터 시도 횟수는 비교 **전에** 원자적으로 센다(병렬 대입 차단, §4.4) |
-| `POST /api/agency/keycheck` | 헤더 `X-Agency-Token` + `{institution, department, restaurant_id, fingerprint}` | `{ok:true, fingerprint}` / 400/401/404/409 | 열쇠 지문 확인 기록(§4.8). 서버가 현재 공개키로 지문을 재계산해 **일치할 때만** 저장(upsert). 불일치 시 `409 {error:'fingerprint_mismatch', current}`. **beta.55**: 이미 **다른 지문으로 확인한 기록**이 있으면 `confirm_change:true`일 때만 덮어쓰고, 아니면 `409 {error:'fingerprint_changed', current, had_previous:true}`. **beta.60**: 기록은 **인증 도메인별로 따로** 저장된다 — 다른 도메인이 같은 기관·부서명을 적어도 남의 기록을 덮어쓰지 못하고, `fingerprint_changed` 비교도 같은 도메인의 기록과만 한다(§4.8) |
-| `GET /api/agency/keychecks?institution=&department=` | 헤더 `X-Agency-Token` | `{keychecks:[{restaurant_id, fingerprint, checked_at}]}` / 400/401 | 그 **부서가** 확인해 둔 음식점 목록(§4.8). **토큰이 인증한 도메인의 기록만** 반환한다(기관·부서명은 자칭 값이므로 — §4.8 도메인 결속). 다른 정보(인원·금액 등)는 절대 싣지 않는다 |
+| `POST /api/agency/request-otp` | `{email}` | `{ok:true, dev_otp?, sent?}` / 400/429/500 | 기관 이메일 OTP 발급(§4.4). **beta.55**: OTP 전용 한도에 걸린 `429 {error:'rate_limited'}`에 `scope`(`'ip'`=IP당 시간당 5회, `'email'`=같은 이메일 60초)와 `retry_after_s`(다시 될 때까지 남은 초)가 함께 실린다. **beta.60**: 일일 예산은 발송 **전** 원자 예약 — 예산 저장소 오류면 보내지 않고 `500 {error:'email_send_failed'}`(§4.4) **2026-12**: 해시(간격·예산·토큰 기록)는 **소문자로 맞춘 주소**로 만든다(발송은 적은 그대로). 같은 주소로 하루(UTC) 5통까지 — 넘으면 `429 {error:'rate_limited', scope:'email', retry_after_s}`(다음 날까지 남은 초, 실제 발송하는 prod에서만 셈). `AUTH_MODE="dev"`는 요청 주소가 localhost·127.0.0.1·::1일 때만 dev(아니면 prod처럼 — 인증번호를 응답에 싣지 않음) |
+| `POST /api/agency/verify-otp` | `{email, otp}` | `{token}` / 401/429 | OTP 검증 → 기관 토큰 발급. **beta.61**: 토큰 수명은 **인증한 때부터 90일 고정**(`AGENCY_TOKEN_TTL_MS`, 예전 24시간 — 쓸 때마다 늘지 않는다, §4.4). 시도 5회 초과 `429 {error:'too_many_attempts'}` — **beta.55**부터 시도 횟수는 비교 **전에** 원자적으로 센다(병렬 대입 차단, §4.4) **2026-12**: 주소는 소문자로 맞춰 대조(배포 직전에 대소문자 그대로 저장된 10분짜리 행도 찾는다). 토큰 행의 이메일 해시는 소문자 기준 — **이미 발급된 토큰은 토큰 해시로 찾으므로 그대로 통한다** |
+| `POST /api/agency/keycheck` | 헤더 `X-Agency-Token` + `{institution, department, restaurant_id, fingerprint}` | `{ok:true, fingerprint}` / 400/401/404/409 | 열쇠 지문 확인 기록(§4.8). 서버가 현재 공개키로 지문을 재계산해 **일치할 때만** 저장(upsert). 불일치 시 `409 {error:'fingerprint_mismatch', current}`. **beta.55**: 이미 **다른 지문으로 확인한 기록**이 있으면 `confirm_change:true`일 때만 덮어쓰고, 아니면 `409 {error:'fingerprint_changed', current, had_previous:true}`. **beta.60**: 기록은 **인증 도메인별로 따로** 저장된다 — 다른 도메인이 같은 기관·부서명을 적어도 남의 기록을 덮어쓰지 못하고, `fingerprint_changed` 비교도 같은 도메인의 기록과만 한다(§4.8) **2026-12(§4.8 사람 단위)**: 기록은 **확인한 사람**(토큰 행의 이메일 해시) 한 줄씩 — 쓰기는 언제나 자기 줄만(`confirm_change`도 자기 줄만). 응답에 `key_hash`(SPKI SHA-256 hex 64자)·`confirmed_at`·`mine:true`를 더한다. `fingerprint_changed` 판정은 내 기록(없으면 같은 도메인의 가장 최근 남의 기록)과 — 열쇠 전체 해시가 다르거나(없으면 지문) **그 가게 `registered_at`이 확인 시각보다 뒤**면 바뀐 것. 모양이 틀린 식별번호 `400 invalid_restaurant_id`, 기관·부서 칸에 연락처 꼴이면 `400 pii_in_field` |
+| `GET /api/agency/keychecks?institution=&department=` | 헤더 `X-Agency-Token` | `{keychecks:[{restaurant_id, fingerprint, checked_at}]}` / 400/401 | 그 **부서가** 확인해 둔 음식점 목록(§4.8). **토큰이 인증한 도메인의 기록만** 반환한다(기관·부서명은 자칭 값이므로 — §4.8 도메인 결속). 다른 정보(인원·금액 등)는 절대 싣지 않는다 **2026-12(§4.8)**: 항목에 `mine`(내가 확인했나)·`key_hash`(확인한 열쇠 전체 해시, 예전 표의 기록은 `null`)·`confirmed_at`(=`checked_at`)·`registered_at`(그 가게 열쇠가 등록·교체된 시각, 활성 아니면 `null`)을 더한다. 가게마다 한 줄 — 내 기록이 있으면 그것, 없으면 같은 도메인의 가장 최근 남의 기록(`mine:false`) |
 | `POST /api/agency/logout` | 헤더 `X-Agency-Token`(본문 없음) | 언제나 `200 {ok:true}` | **beta.61** 담당자 로그아웃(§4.4). 그 토큰 행 하나만 지운다. 머리가 없거나·모르는 토큰·이미 만료/로그아웃한 토큰이어도 `200 {ok:true}`(멱등 — 토큰 존재 여부를 알려 주지 않는다). 같은 이메일로 다른 PC에서 받은 토큰은 그대로 |
 | `GET /api/admin/stats` | 헤더 `X-Admin-Token` | `{restaurants, institutions_total, …, feedback[]}` / 401/503/429 | 비식별 집계 통계(관리자 전용, §8) |
 | `GET /api/admin/registry` | 헤더 `X-Admin-Token` | `{restaurants:[{restaurant_id, restaurant_name, district, registered_at, deregistered_at, purge_after, verified, has_contact, has_backup, pending, is_diag}], grace_ms}` / 401/503/429 | 등록 가게 목록(관리자 전용, §8.4). 공개 정보만 — 연락처·백업은 **있음/없음(boolean)만**, 공개키 미포함. 휴지통·진단(`__diag_`) 행도 포함하되 표시 |
-| `POST /api/admin/deregister` | 헤더 `X-Admin-Token` + `{restaurant_id, confirm_id, reason_code, memo?}` | `{ok:true, restaurant_id, deregistered_at, purge_after}` / 이미 휴지통 `{ok:true, already_deregistered:true, deregistered_at, purge_after}` / 400/401/404/429/503 | 운영자 **30일 휴지통** 처리(§8.4). 효과는 `/api/deregister`와 동일. `confirm_id`는 `restaurant_id`와 정확히 같아야 함. 감사 기록 `admin_action_log` |
+| `POST /api/admin/deregister` | 헤더 `X-Admin-Token` + `{restaurant_id, confirm_id, reason_code, memo?}` | `{ok:true, restaurant_id, deregistered_at, purge_after}` / 이미 휴지통 `{ok:true, already_deregistered:true, deregistered_at, purge_after}` / 400/401/404/429/503 | 운영자 **30일 휴지통** 처리(§8.4). 효과는 `/api/deregister`와 동일. `confirm_id`는 `restaurant_id`와 정확히 같아야 함. 감사 기록 `admin_action_log` **2026-12**: 모양이 틀린 식별번호는 그 행이 있을 때만 받는다(없으면 `400 invalid_restaurant_id` — 규칙 이전에 생긴 행을 휴지통에 넣을 수 있게) |
 | `GET /api/admin/actions?limit=` | 헤더 `X-Admin-Token` | `{actions:[{action, restaurant_id, reason_code, memo, created_at}]}` / 401/503/429 | 운영자 조치 기록 최신순(기본 50, 최대 200, §8.4) |
 | `GET /api/admin/dashboard` | 헤더 `X-Admin-Token` | `{snapshot, history[], store_series, weekly_due_at, server_time, refreshed}` / 401/503(`admin_not_configured`·`dashboard_not_ready`)/429 | **2026-11-29** 운영자 대시보드(§8.5). 가장 최근 비식별 집계 스냅샷 + weekly 추이(최대 52) + 가게별 시계열(최근 weekly 26 + manual 꼬리, 백업 시각·크기와 명단 건수만). 스냅샷이 하나도 없으면 그 자리에서 `manual` 하나를 만들어 준다 |
 | `POST /api/admin/dashboard/refresh` | 헤더 `X-Admin-Token`(본문 없음) | GET과 같은 모양 / 401/503/429 | **2026-11-29** [지금 갱신] — 새 `manual` 스냅샷(예전 manual은 지움). 30초 안의 재호출은 새로 만들지 않고 방금 것(`refreshed:false`)(§8.5) |
-| `POST /api/feedback` | `{role, message, contact?}` | `{ok:true}` / 400/429 | 피드백 수신(§8.3). **beta.60**: 유선전화·공백/점 구분 전화·국가번호 표기·이메일 주소도 `400 no_personal_info` |
+| `POST /api/feedback` | `{role, message, contact?}` | `{ok:true}` / 400/429 | 피드백 수신(§8.3). **beta.60**: 유선전화·공백/점 구분 전화·국가번호 표기·이메일 주소도 `400 no_personal_info` **2026-12**: 연락처 검사는 NFKC 정규화 뒤(전각 숫자 등), 밑줄 구분 전화번호도. 하루(UTC) 전체 200건(`429 {error:'rate_limited', scope:'daily', retry_after_s}`) |
+
+**모든 `POST` 본문(2026-12)**: 깨진 JSON이거나 JSON 객체가 아니면(`null`·배열·문자열·숫자) `400 {"error":"invalid_json"}`(예전 `500 internal`). 서버 로그에 본문을 남기지 않는다.
 
 `POST /api/submit` 본문:
 ```json
@@ -177,6 +179,8 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
    `SHA-256(token_b64)`만 D1(`auth_challenge`)에 5분 TTL로 저장(평문 토큰은 저장하지 않음).
    응답으로 `challenge_ct = base64(RSA-OAEP-2048/SHA-256(UTF8(token_b64), 등록된 공개키))`를 반환.
    (RSA-OAEP-2048 평문 상한 190바이트 — `token_b64`는 44자이므로 직접 봉인 가능, 하이브리드 불필요.)
+   **토큰 모양은 계약이다(2026-12)**: 32바이트 난수의 표준 base64 — 44자, 끝 `=` 하나(`/^[A-Za-z0-9+/]{43}=$/`). 1.0 이상 앱은 푼 값이 이 모양일 때만
+   서버에 돌려보내므로, **이 모양을 바꾸면 1.0 이상 앱의 승인·백업·해제가 막힌다.** 보관 칸 챌린지(§4.14)도 같은 모양이다.
 3. 클라이언트가 자신의 개인키로 `challenge_ct`를 복호화해 `token_b64` 문자열을 얻고, 이를 그대로
    보호 엔드포인트의 `auth_token` 필드에 실어 보낸다.
 4. 서버는 `SHA-256(auth_token)`이 해당 `restaurant_id`의 미만료 챌린지와 일치하면 그 챌린지 행을
@@ -499,6 +503,23 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
   같은 도메인이 남긴 옛 기록은 그 도메인이 새로 확인하기 전까지 그대로 목록에 나온다(기존 행을 고치는 마이그레이션
   없음). `confirm_change` 비교(아래)도 **같은 도메인의 기록**과만 한다. 도메인이 없는 구버전 토큰의 확인은 저장하지
   않는다(어차피 조회되지 않는다).
+- **사람 단위(2026-12 보안 수정)**: 같은 메일 도메인에는 많은 사람이 있다(전국 공무원 공용 도메인·대학 도메인 등). 그래서 도메인 단위
+  기록은 "같은 도메인의 누군가가 확인함"을 "내가 확인함"과 구별하지 못했고, 남의 기록을 덮어쓸 수도 있었다. 새 기록은
+  `agency_keycheck_person`(키 = 기관·부서·음식점·**확인한 사람의 이메일 해시** — 토큰 행 `agency_token.email`과 같은 값, 평문 아님)에만 쓰고,
+  쓰기는 언제나 **자기 줄만** 만든다·고친다(`confirm_change`도 자기 줄만). 예전 두 표(`agency_keycheck`·`agency_keycheck_dom`)는 읽기만 하며
+  누가 남겼는지 모르므로 언제나 남의 기록이다.
+  - 조회 응답 항목: 예전 세 칸 + `mine`(true = 내 기록) · `key_hash`(확인한 열쇠 SPKI의 SHA-256 hex 64자, 예전 표 기록은 `null`) ·
+    `confirmed_at`(= `checked_at`) · `registered_at`(그 가게 열쇠가 등록·교체된 시각 — 활성이 아니면 `null`). 가게마다 한 줄 — 내 기록이 있으면 그것,
+    없으면 **같은 도메인**의 가장 최근 남의 기록(`mine:false`). 도메인이 다르면 보이지 않는다(위 도메인 결속 그대로).
+  - 담당자 웹의 판정: `mine:true`만 "확인 완료". "확인한 뒤 열쇠가 바뀌었나"는 지문 8글자가 아니라 **`key_hash`가 지금 열쇠와 다르거나
+    `registered_at > confirmed_at`**. `registered_at`은 다른 열쇠로 교체·인수될 때만 새로 쓰이고, 같은 열쇠 되돌리기·같은 열쇠 재등록 때는
+    그대로다(헛경고가 없다 — 하니스가 셋 다 고정).
+  - 서버의 `fingerprint_changed`(아래) 판정도 같은 재료: 내 기록(없으면 같은 도메인의 가장 최근 남의 기록)의 `key_hash`가 다르거나(없으면 지문),
+    그 기록 뒤에 열쇠가 등록·교체됐으면 `confirm_change:true`가 있어야 내 줄을 쓴다.
+  - 보존: 확인한 날부터 **400일** 뒤 일일 정리 회차가 그 줄을 지운다(그 담당자는 다시 한 번 확인한다). 이메일 해시를 무기한 두지 않기 위해서다.
+  - 사람 구분은 이메일 해시로 한다 — 2026-12부터 해시는 소문자 주소 기준이라, 그 전에 대소문자를 섞어 인증한 사람은 다음 인증 뒤
+    자기 예전 기록을 남의 기록으로 보고 한 번 다시 확인한다.
+  - 표가 없는 DB(마이그레이션 전)에서 새 서버는 예전 도메인 표로 물러나 쓰고 예전 표만 읽는다(전부 `mine:false`) — 배포 순서가 어긋나도 멈추지 않는다.
 - **부서 단위 격리**: 같은 부서는 재확인이 필요 없지만, **같은 기관의 다른 부서**는 처음 보낼 때
   다시 확인해야 한다(한 부서의 확인이 기관 전체의 신뢰로 번지지 않게). 기관 간에도 물론 격리된다.
 - **이미 확인한 지문을 바꾸려면 `confirm_change:true`(beta.55, D-7)**: 같은 (기관·부서·음식점)에 **다른
@@ -510,7 +531,7 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
   처음 확인하는 가게·같은 지문 재확인에는 필요 없다.
 - **키가 바뀌면 확인은 무효가 된다**: 음식점이 소유 증명 후 다른 키로 재등록하면(기기 교체·탈취 모두
   이 경로다) 지문이 달라져 이전 지문 제출은 `409`가 되고, 담당자 웹은 재확인을 요구해야 한다.
-- **보존**: `agency_keycheck`는 **TTL 정리 대상이 아니다**(장기 보관). 확인 이력을 지우면 담당자가
+- **보존**: `agency_keycheck`(예전 두 표)는 **TTL 정리 대상이 아니다**(장기 보관 — 사람 단위 표는 위의 400일). 확인 이력을 지우면 담당자가
   매번 다시 전화해야 하므로, 개인정보가 없는(조직정보·공개ID·지문·인증 도메인·시각) 이 표만 예외로
   유지한다. 음식점이 등록을 해제해도 행은 남지만, 재등록 시 지문이 바뀌면 위 규칙으로 자연히
   무효화된다. 해제(휴지통) 상태의 음식점에는 **새 확인 기록을 남길 수 없다**(`404 {error:'not_found'}`).
@@ -543,6 +564,8 @@ canonical에 끼워 넣으면 담당자 웹/음식점 앱 버전이 엇갈릴 �
   앱이 어떻게 처리할지(경고 후 진행 / 차단)는 앱·담당자 웹 릴리스 정책에서 정한다.
 
 ### 4.10 가게 등록 강화 (공공데이터 실존·상호 대조)
+
+> **2026-12**: 식별번호는 관리번호 모양만 받고, 실존 대조는 가운데 번호(101·104·121)로 업종 조회서비스를 고른다 — §4.15.
 
 `POST /api/register-key`의 **최초 등록**(그 `restaurant_id`가 아직 없을 때)에는 공공데이터
 (data.go.kr 일반음식점)로 실존 여부와 상호를 대조한다. 실서비스 경로는 **관리번호(MNG_NO) 정확
@@ -721,8 +744,8 @@ A 머리가 B 조각을, B 머리가 A 조각을 지워 "B 머리 + 조각 없�
 - **업로드 중 상한**: 새 행이 1,000행 상한에 걸리면 **24시간** 넘게 조용한 고아 세대(①③ 제외)를 그 자리에서 지우고 다시 센다.
   지워진 고아 세대를 나중에 같은 gen으로 이어 올리는 앱은 `seg/list`를 보고 빠진 조각을 다시 올린다(머리는 마지막).
 
-**알아 둘 것**: 가게당 최대 1,000 × 400,000자 ≈ 400MB까지 이론상 가능하므로 D1 무료 용량(5GB)을
-생각해 클라이언트는 압축으로 조각 수를 작게 유지하고, 서명 조각은 아래 상한(한 세대 장부+서명 450행 이하)을 지킨다.
+**알아 둘 것**: 가게당 최대 1,000 × 400,000자 ≈ 400MB까지 이론상 가능하므로 D1 DB 하나의 용량(무료 500MB·유료 10GB —
+5GB는 무료 계정 합계이지 DB 하나의 한도가 아니다, 2026-12-10 정정)을 생각해 클라이언트는 압축으로 조각 수를 작게 유지하고, 서명 조각은 아래 상한(한 세대 장부+서명 450행 이하)을 지킨다.
 관리자 목록의 `has_backup`은 머리 존재 여부 그대로다.
 
 **서명 조각 (beta.62 — 클라이언트 약속, 서버 코드·스키마 무변경)**: 서명 그림을 서버 백업에 넣으면서 서버는 고치지 않았다.
@@ -790,6 +813,48 @@ A 머리가 B 조각을, B 머리가 A 조각을 지워 "B 머리 + 조각 없�
 이 기기가 예전에 서버 백업을 올린 적이 있을 때만 [서버에서 되찾기]를 보여 주고("이 기기가 예전에 서버에 올린 백업을 찾아요(30일 동안
 남아 있어요)") 곧바로 보관 칸을 본다. 404면 앱 안 창 "서버에 남은 예전 백업이 없어요"로 [파일에서 되찾기]를 안내한다.
 
+### 4.15 2026-12 보안 수정 — 서버 계약 한눈에
+
+> 이 절은 무엇을 왜 막는가만 적는다. 표의 각 줄에 같은 내용이 "**2026-12**"로 붙어 있다.
+
+- **가게 식별번호 형식** — 한 함수 `validRestaurantId`: `^\d{7}-\d{3}-\d{4}-\d{5}$`(공공데이터 관리번호, ASCII) 또는 진단용 `^__diag_[A-Za-z0-9_-]{1,40}$`.
+  문자열이 아니거나 앞뒤 공백·보이지 않는 문자·비ASCII가 섞이면 거짓. 저장 키와 공공데이터 대조가 서로 다른 가게를 가리키지 않게 하려는 것이다.
+  - 행을 만들거나 바꾸는 입구(`register-key`·`submit`·백업 머리·조각·`contact`·`agency/keycheck` 쓰기·운영자 해제) → `400 {error:'invalid_restaurant_id'}`.
+  - 읽기만 하는 입구(`public-key`·`registered`·`inbox-count`·`challenge`·`inbox`·백업 받기 등) → **그 가게가 없을 때와 같은 답**(새 오류 코드 없음 — 옛 앱 호환).
+  - 실존 대조(`lookupStoreById`)는 값을 다듬지 않는다. 관리번호 모양이 아니면 '없음'(거절), 모르는 업종 번호는 '판정 불가'(등록 허용·`verified=0`).
+- **카페·빵집 실존 확인** — 관리번호 가운데 번호로 조회서비스를 고른다: `101` 일반음식점(`general_restaurants`) · `104` 휴게음식점(`rest_cafes`) ·
+  `121` 제과점영업(`bakeries`), 모두 `apis.data.go.kr/1741000/<이름>/info`·같은 인증키·`cond[MNG_NO::EQ]`. 업종별 주소 덮어쓰기: `PUBLIC_API_BASE_101`(없으면
+  `PUBLIC_API_BASE`)·`PUBLIC_API_BASE_104`·`PUBLIC_API_BASE_121`. 조회서비스 활용신청 전(403)이면 '판정 불가' → 등록 허용·`verified=0`(지금 원칙).
+  이름·우편번호 검색(`/api/restaurants`)은 일반음식점만 그대로다(카페·빵집은 가게 색인으로 찾는다).
+- **새 열쇠의 모양** — 새로 등록·교체·인수되는 공개키는 모듈러스 2048~4096비트·**공개 지수 65537**만, 그리고 **정규 DER**만(읽은 n·e로 다시 만든 SPKI가 입력 바이트와 같을 때 — 같은 열쇠에 지문이 하나만 있게)(SPKI를 직접 읽어 확인). 공개 지수를 고를 수
+  있으면 짧은 지문을 원하는 값에 맞춘 열쇠를 쉽게 만들 수 있다. 이미 저장된 열쇠의 같은 열쇠 재등록에는 걸지 않는다.
+- **저장 공간 상한** — ① 가게당 서버 백업 글자 수(조각 합계 + 머리): 실존 확인 가게 `BACKUP_STORE_MAX_CHARS`(기본 6,000만 자 — 실측 3만 건 ≈ 570만 자),
+  미확인 가게 1,200만 자·진단 2만 자(예전 그대로, 머리 포함으로 바뀜). ② 서버 전체(머리·조각·보관 칸) `BACKUP_TOTAL_MAX_CHARS`(기본 3억 자 — D1 DB 하나
+  500MB 안에서 명단·인증용 자리를 남김): 넘기는 **늘어나는** 쓰기만 `507 backup_storage_full`. 합계는 요청마다 다시 세지 않고 `stats_counter`의
+  `backup_chars_total` 한 행에 둔다 — 쓰고 지우는 **그 배치 안에서** 실제로 바뀌는 양으로 고치고(미리 읽은 값으로 빼지 않는다 — 보완 V1),
+  늘어나는 쓰기는 고친 합계가 상한 이하일 때만 쓰며 못 쓰면 같은 배치에서 되돌린다. 일일 정리의 삭제도 같은 방식이고, 마지막에 실제 값으로 다시 맞춘다(안전망). 운영 대시보드
+  `storage.backup_total_*`(§8.5)로 보이고 70%에서 경고한다.
+- **새 가게 하루 상한** — 새 `restaurant_id` 행을 만드는 등록만 하루(UTC) `REGISTER_DAILY_MAX`(기본 100)곳. 그보다 **먼저** 한 IP당
+  `REGISTER_IP_DAILY_MAX`(기본 5)곳 — IP는 저장하지 않고 날짜(+서버 비밀값)를 섞은 해시 16자로 하루짜리 카운터를 만들어 다음 정리 회차가 지운다.
+  진단 id(`__diag_`)는 따로 `REGISTER_DIAG_DAILY_MAX`(기본 20)곳. 같은 열쇠 재등록·되돌리기·다른 열쇠 인수는 세지 않는다.
+  넘으면 `429 {error:'register_daily_limit', max, scope:'ip'|'all'}`.
+- **수신함 채우기** — 미수령 상한을 셋으로: (가게, **보낸 사람**) `PENDING_PER_SENDER_MAX`(기본 10) · (가게, **조직 도메인**) `PENDING_PER_DOMAIN_MAX`(기본 30)
+  · 가게 전체 60. 조직 도메인 = `go.kr`·`or.kr`·`ac.kr` 하위는 끝 세 라벨(`a.b.gwangjin.go.kr` → `gwangjin.go.kr`), `korea.kr`은 하나(전국 공용). 같은 구청의
+  여러 과가 한꺼번에 보내도 막히지 않고, 하위 도메인을 늘려도 한 묶음이다. 보낸 사람은 `deposit_summary.sender_key`(담당자 토큰의 이메일 해시에서 만든 값,
+  평문 아님 — 요약과 함께 30일 뒤 삭제). 토큰 하나의 하루(UTC) 새 제출 `SUBMIT_DAILY_PER_TOKEN`(기본 200)건. 오류 코드는 예전 `too_many_pending`
+  (+`scope:'sender'|'domain'|'store'`)과 새 `submit_daily_limit`.
+- **지문 확인 기록은 사람 단위** — §4.8.
+- **인증 메일** — 소문자 주소로 해시, 주소당 하루 5통(`OTP_PER_EMAIL_DAILY`). `AUTH_MODE="dev"`는 로컬 주소에서만.
+- **이름 칸 연락처 필터** — 명단 제출의 기관·부서·가게 이름, 동의 기록의 기관·부서, 확인 기록의 기관·부서 → NFKC 정규화 뒤 전화번호·이메일 꼴이면
+  `400 pii_in_field`(정상 이름 "1388…"·"제2별관…"·"3·1운동…"은 통과 — 하니스 고정, 기관·부서 자료 전체도 오탐 0). 대시류·'ㅡ'·'/'·숫자 사이 공백·'(at)' 표기도
+  같은 꼴로 바꿔 한 번 더 본다. 가게 이름 칸은 그 가게의 **등록 상호와 같으면** 검사하지 않는다(공식 상호라 담당자가 고칠 수 없다). 의견 보내기도 같은 검사.
+- **보관 기한** — `seen_*`(기관·부서·가게 공개ID 누적) 표는 마지막으로 본 날부터 400일(`last_seen_at`, 컬럼이 생기기 전 행은 처음 도는 정리 회차가 그날로 채움).
+  하루짜리 남용 방지 카운터(`subtok_`·`otpmail_`)는 다음 정리 회차가 지운다.
+- **그 밖** — 깨진 JSON 본문 `400 invalid_json`, 의견 보내기 하루 전체 200건, 옛 출처(`https://nulmaru.github.io`)에서 온 요청이 있던 날을
+  `stats_counter`의 `origin_legacy_YYYY-MM-DD`에 센다(같은 isolate에서 하루 한 번 쓰기 — 허용 목록에서 뺄 근거 모으기).
+- **바꾸지 않은 것** — `inbox-count`의 인증 방식(정식판 뒤 재검토), `ALLOW_ORIGIN`의 `https://nulmaru.github.io`(옛 주소로 설치된 앱이 캐시 화면으로
+  뜨는 경우를 아직 배제하지 못함 — 위 카운터가 몇 주 0이면 뺀다), `batch_hash` canonical·암호 형식·모든 기존 응답 필드.
+
 ## 5. 상태 머신
 `deposit_summary.status`: `PENDING` →(approve)→ `APPROVED` / `REJECTED`, 또는
 `PENDING` →(72시간 미수령)→ `EXPIRED`.
@@ -855,6 +920,9 @@ TTL cron이 삭제한다(§6.3). 이메일 해시의 pepper(HMAC)는 2026-08에 
   ⑨ (2026-11-29) 일일 정리가 끝난 **뒤** 운영자 대시보드 주간 스냅샷(§8.5): 가장 최근 `weekly`가 6일 20시간보다 오래됐으면 하나 만들고,
   2년 지난 `weekly`를 지운다. 정리 단계(①~⑧)와 따로 try/catch — 실패해도 정리 결과는 그대로이고 `console.error('admin snapshot error')`
   한 줄. `admin_snapshot` 표가 없으면(마이그레이션 전) **조용히 건너뛴다**(`console.log`만).
+  **2026-12**: 일일 정리에 단계 넷이 붙는다 — ⑨' `daily_scratch_counters`(지난 날의 `subtok_`·`otpmail_` 카운터 삭제) ⑩ `backup_total`(서버 전체 백업 글자 수를
+  실제 값으로 다시 맞춤, §4.15) ⑪ `seen_retention`(`seen_*` 400일, 컬럼이 없으면 건너뜀) ⑫ `keycheck_person_retention`(사람별 확인 기록 400일, 표가 없으면 건너뜀).
+  질의 수는 고정 19회 + 청크 수(무료 플랜 호출당 50 안).
 - **TTL cron** (일일 정리, UTC 18:17=KST 새벽 03:17): 개인정보
   최소화 목적으로 ① 72시간 지난 `PENDING`을 `EXPIRED`로 전이하며 `encrypted_blob`을 즉시 삭제
   (§6.2 — 승인/거절 건은 §6.1에서 이미 즉시 삭제되었으므로 이 단계는 대개 no-op),
@@ -978,7 +1046,7 @@ CORS 헤더와는 독립이므로 **CORS 동작(화이트리스트 echo / Origin
   `seen_restaurant` 행수(역대 누적, 해제해도 유지).
 - `sends.this_month`는 **서버가 계산한 현재 UTC 연월**(`sends_YYYY-MM`) 카운터.
 - `feedback`은 최근 50개, 최신순.
-- `admin.html`은 `nulmaru.github.io`에서 서빙되어 이미 `ALLOW_ORIGIN`에 포함(CORS는
+- `admin.html`은 앱 주소(`https://app.bapjangbu.com/docs/admin.html`)에서 서빙되며 그 출처가 `ALLOW_ORIGIN`에 있다(CORS는
   `X-Admin-Token` 헤더 허용).
 
 ### 8.3 피드백 수신 API
@@ -1068,8 +1136,10 @@ CORS 헤더와는 독립이므로 **CORS 동작(화이트리스트 echo / Origin
   agency:{tokens_active, domains_active, otp_today, otp_7d, otp_max_day_7d, otp_month, otp_budget|null},
   storage:{db_bytes|null, db_limit_bytes:500000000,
            rows:{registry, summaries, blobs, backups, backup_segs, sig_segs, archives, tokens, consent, feedback, snapshots},
-           backup_chars, sig_chars},
+           backup_chars, sig_chars,
+           backup_total_chars, backup_total_max_chars, backup_total_ratio|null, backup_total_warn, backup_store_max_chars},   // 2026-12
   feedback:{d7, total}, admin_actions30, diag_rows,
+  security:{register_today, register_daily_max, legacy_origin_days_7d},   // 2026-12
   per_store:[{id, name, district|null, registered_at, verified, last_backup_at|null, ledger_chars, sig_chars, sub7, appr7, pending}]≤300,
   per_store_more? }   // 2차(2026-11-29 오후) — 가게별 주간 자료. per_store_more는 300곳을 넘을 때만(넘친 수)
 ```
@@ -1091,6 +1161,11 @@ CORS 헤더와는 독립이므로 **CORS 동작(화이트리스트 echo / Origin
   return object 문서, 읽기 문장에도 실림). 값이 없으면 `null`(0이 아님). `rows.backups` = 머리 행, `backup_segs` = 장부 조각(0~499) 행,
   `sig_segs` = 서명 조각(500~999) 행, `archives` = 보관 칸 머리 행, `tokens` = 만료 포함 토큰 행. `backup_chars` = 머리 + 장부 조각 글자 수, `sig_chars` = 서명 조각 글자 수.
   `rows.snapshots` = 이 스냅샷을 만들기 **직전**의 행 수.
+  **2026-12**: `backup_total_chars` = 머리 + 장부·서명 조각 + 보관 칸(머리·조각) 글자 수(쓰기 상한 `BACKUP_TOTAL_MAX_CHARS`와 같은 정의),
+  `backup_total_max_chars` = 그 상한(기본 3억), `backup_total_ratio` = 둘의 비(소수 4자리, 상한이 0이면 `null`), `backup_total_warn` = 비가 0.7 이상,
+  `backup_store_max_chars` = 실존 확인 가게 하나의 상한(기본 6,000만). 운영 화면 "지금 볼 것"은 `backup_total_warn`이 참이면 한 줄.
+- `security`(2026-12): `register_today` = 오늘(UTC) 새로 만든 가게 수(`reg_new_YYYY-MM-DD`), `register_daily_max` = 하루 상한,
+  `legacy_origin_days_7d` = 지난 7일 중 옛 출처(`https://nulmaru.github.io`) 요청이 있던 날 수(0~7).
 - `feedback.d7` = 지난 7일 의견 수, `admin_actions30` = 지난 30일 운영자 조치 수.
 - `per_store`(2차) = active·진단 아닌 가게마다 한 항목, 관리번호(`id`) 오름차순. 300곳을 넘으면 등록 오래된 순 300곳(그다음 관리번호 순)과
   최상위 `per_store_more`(넘친 수). 서버가 가게별로 볼 수 있는 것은 **서버 백업(시각·크기)과 명단 건수뿐**이다(거래·금액은 암호문 안).
@@ -1163,10 +1238,45 @@ probe(`server/probe-emd.mjs`) 실측 결과 공공 API 응답·조건에 법정�
 찾기 창)에 **우편번호 칸을 두지 않는다** — 칸은 가게 이름·지역(구·군과 동) 두 개다. `?zip=`은 위 동네 순회가
 내부에서 쓴다(서버 계약 무변경). 담당자 웹 '이름으로 검색'과 직원 앱 검색은 우편번호 입력을 그대로 받는다.
 
+## 10. 서비스 종료 응답(`service_ended`) — **앱 준비됨, 종료판 워커 파일 있음(배포하지 않음)** (2026-12, 1.0 시험판)
+
+> 지금 라이브 서버에는 이 응답이 **없다**. 음식점 앱(1.0 시험판 `1.0.0-beta.66` 이상)이 이 응답을 알아듣도록 먼저 준비해 두었고,
+> "종료판" 워커는 `server/ended/worker.js` + `server/ended/wrangler.ended.toml`로 만들어 두었다(**배포하지 않는다**). 설정 파일 이름이 `wrangler.toml`이
+> 아니어서 그 폴더에서 그냥 `wrangler deploy`를 해도 종료판은 올라가지 않는다. 서버 기능을 실제로 끝내기로 결정하면 `ENDED_AT`을 채워
+> `cd server/ended && npx wrangler deploy -c wrangler.ended.toml`로 배포한다(절차는 `docs/handover/07-deploy-runbook.md` §14).
+> `phase2.e2e.mjs`의 `[종료판]` 묶음이 아래 계약(모든 경로·메서드 410 + 정확한 본문·머리글, OPTIONS 204)을 고정한다.
+
+서버 기능을 끝낼 때 중계 서버는 "종료판" 워커로 바뀐다. 종료판은 D1·secret에 접근하지 않고, **모든 `/api/*` 경로·메서드·본문에 같은 답**을 준다.
+
+- `OPTIONS` → `204`, 머리글 `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type, X-Auth-Token, X-Agency-Token`, `Access-Control-Max-Age: 86400`.
+- 그 밖 → `410 Gone`, `Content-Type: application/json; charset=utf-8`, `Access-Control-Allow-Origin: *`, `Cache-Control: no-store`, 본문 `{"error":"service_ended","ended_at":"YYYY-MM-DD"}`(그 밖의 필드 없음 — 사람 말 문장은 앱·웹이 만든다).
+- **절대 주지 않는 답**: 모든 2xx(특히 `/api/registered`의 `200 []` — beta.63 이후 앱이 "가게 등록이 해제되어 있어요 [다시 등록하기]"를 띄운다; `/api/inbox-count`의 `200 {count:0}`), 401·403·404(앱이 "가게 확인 실패"·"등록을 찾지 못했어요"로 엉뚱한 곳을 가리킨다), 429(재시도를 부른다), 3xx·HTML 본문, CORS 머리글이 없는 응답(브라우저가 상태 코드를 숨겨 앱은 '와이파이 문제'로만 본다), 5xx.
+- 해석(1.0 이상): `410`이고 본문 `error==="service_ended"`일 때만 종료로 본다. 410이라도 본문이 다르면 일반 오류.
+- 종료판의 `ENDED_AT`이 비었거나 날짜 꼴이 아니면 본문은 `{"error":"service_ended"}`(`ended_at` 없음)다 — 날짜를 지어내지 않는다. 앱·웹은 `ended_at`이 없으면 날짜 없는 문구를 쓴다.
+- 워커를 지우거나 계정이 닫히면 이 계약을 지킬 수 없다 — 종료 뒤에도 Cloudflare 계정과 `workers.dev` 이름, 도메인·앱 주소는 유지한다.
+
+**앱 쪽 처리(1.0 시험판에 들어 있음)**: `relayFetch`가 410 본문을 읽어 `error==="service_ended"`면 `meta.serverEnded={at,on:ended_at,checkedAt}`를 세운다(응답은 호출부에 그대로 돌려준다). 그 뒤로는 `relayFetch` 입구가 네트워크 없이 `service_ended`를 던진다(서버 호출 0). 잘못 나간 410에 대비해, 앱 판 상수 종료일이 지나지 않았으면 `checkedAt`에서 7일 뒤 `GET /api/registered?ids=__diag_alive` 한 번으로 다시 묻고 `200` + 배열이면 종료 표지를 지운다 — **그래서 종료판은 이 조회에도 410을 줘야 하고, 정상 서버는 이 조회에 `200 []`(등록된 적 없는 id)를 준다**. 앱 판 상수 `SERVER_END={notice,end}`(한국 날짜)로도 같은 종료 상태가 된다 — 담당자 웹도 같은 값.
+
+**옛 판(beta.65 이하)이 410을 받으면** — 1.0이 종료 전에 퍼져 있어야 하는 이유:
+
+| 자리 | beta.65의 모습 |
+|---|---|
+| 홈 칩 | "공공기관 명단 받는 중" 그대로(`checkServerReg`는 `!r.ok`면 판정 안 함) |
+| 📩 | 4xx는 조용히 넘김 → 마지막 건수 그대로. 누르면 "신청을 불러오지 못했어요" + 기본 문구 |
+| 서버 백업 | 챌린지 410 → 코드 `service_ended`(문구 없음) → "⚠ 서버 백업이 안 됐어요 / 잠시 뒤 다시 해 주세요. — 인터넷을 연결하고…", 8일 뒤부터 홈 배너가 앱을 열 때마다 |
+| 가게 찾기 | 색인 길은 정상, 이름만 찾기는 "가게 목록을 불러오지 못했어요. 와이파이…" |
+| 등록·중단·연락처 | "…실패했어요. 인터넷 연결을 확인하고…" |
+| 장부 쓰기·파일 백업·파일 되찾기 | 영향 없음 |
+
+→ 종료 절차의 D-60 이전에 1.0(이 처리가 든 판)이 배포돼 있어야 한다. 앱 화면은 네트워크 우선이라 온라인으로 한 번 연 기기는 새 판을 받는다.
+
 ## 9. 변경 이력 (서버 계약)
 
 | 버전 | 날짜 | 계약 변경 | 마이그레이션 |
 |---|---|---|---|
+| 챌린지 토큰 모양 고정 | 2026-12 | 계약 문장만 추가(코드 무변경): 챌린지·보관 칸 챌린지 토큰은 32바이트 난수의 표준 base64(44자, 끝 `=`) — 1.0 이상 앱이 이 모양만 돌려보낸다(§4.1). 하니스가 메모리·D1에서 고정 | 없음 |
+| 보안 수정(서버) | 2026-12 | §4.15 한눈에 — ① 식별번호 형식(`invalid_restaurant_id`, 읽기는 없는 가게와 같은 답) ② 저장 상한(가게당 머리 포함·실존 확인 가게 6,000만 자, 전체 3억 자 `507 backup_storage_full`, 새 가게 하루 100 `register_daily_limit`) ③ 새 열쇠는 공개 지수 65537·2048비트 이상 ④ 수신함 (가게, 도메인) 10건·가게 60건·토큰 하루 200건(`submit_daily_limit`) ⑤ 지문 확인 기록 사람 단위(`mine`·`key_hash`·`confirmed_at`·`registered_at` 추가, §4.8) ⑥ 인증 메일 소문자 해시·주소당 하루 5통 ⑦ 이름 칸 연락처 필터(`pii_in_field`)·NFKC ⑧ `inbox-count`에 `registered` ⑨ 카페·빵집 실존 확인(104·121) ⑩ 깨진 JSON `400 invalid_json`·dev 모드 로컬 한정·의견 하루 200 ⑪ 종료판 워커 파일(§10, 배포 안 함 — `wrangler.ended.toml`, `ENDED_AT`이 없으면 `ended_at` 없이). **보완(V1)**: 전체 합계를 쓰기·지우기 배치 안에서 고침, IP당 하루 새 가게 5·진단 id 20(`scope:'ip'\|'all'`), 수신함 상한 보낸 사람 10·조직 도메인 30·가게 60(`scope:'sender'\|'domain'\|'store'`), 가게 이름 칸은 등록 상호면 필터 건너뜀, 정규 DER만, 필터 표기 추가. **기존 응답 필드·코드는 그대로**(더하기만 — 하니스 '옛 클라이언트 호환' 묶음) | **`migrations-2026-12.sql`**(신규) 6문(`agency_keycheck_person` 표·인덱스, `seen_*.last_seen_at` 3, `deposit_summary.sender_key`) — `--command` 한 문장씩. 표·컬럼이 없어도 새 서버는 예전 모양으로 물러나 동작 |
+| 1.0 시험판 | 2026-12 | **서버 계약 무변경(코드·스키마 그대로)**. 서비스 종료 응답 `410 {"error":"service_ended","ended_at"}` 계약을 문서로만 추가(§10) — **앱은 준비됨(1.0 시험판이 해석), 서버 종료판 워커는 구현 예정**. 앱 쪽 변화: 약관 판(`TERMS_VER`)이 기기에 동의한 판과 다르면 앱이 서버 호출을 멈춘다(서버는 모름 — 등록·인증·쓰기 요청이 동의할 때까지 오지 않을 뿐), 새 명단 확인(`/api/inbox-count`)이 하루 한 번 + 사장님이 볼 때로 줄어든다(같은 엔드포인트·같은 응답). `inbox-count` 답의 `registered` 추가 필드는 앱이 있으면 읽고 없으면 무시 — 서버 쪽 추가는 다음 서버 작업 | 없음. 배포는 앱·문서·담당자 웹·홈페이지 |
 | admin-dash | 2026-11-29 | 운영자 대시보드: `GET /api/admin/dashboard`·`POST /api/admin/dashboard/refresh` 신설(§8.5), 일일 정리 회차 ⑨ 주간 스냅샷(§6.3). 기존 계약 무변경(`/api/admin/stats` 응답 그대로). 앱 버전 변화 없음 | **`migrations-2026-11c.sql`**(신규 파일) 문 1(`admin_snapshot`) — `--command`. 표가 없어도 새 서버는 대시보드 길만 503 |
 | beta.62 | 2026-11 | **서버 계약 무변경**(코드·스키마 그대로). 클라이언트 약속만 추가: 서명 조각을 같은 세대의 `seg_no` 500~999에, 머리(`v:2`)의 추가 필드 `sigSegs:[{n,ph,count}]`, `seg_count`는 장부 조각만(§4.13 "서명 조각"). 예전 앱은 `sigSegs`를 무시한다 | 없음. 배포는 음식점 앱만 |
 | beta.61 | 2026-11 | ① 기관 토큰 수명 24시간 → **90일, 인증한 때부터 고정**(`AGENCY_TOKEN_TTL_MS`, 쓸 때마다 늘지 않음 — §4.4). ② `POST /api/agency/logout` 신설(헤더 `X-Agency-Token`, 언제나 `200 {ok:true}` — 멱등, 그 토큰 행만 삭제, §4.4). 예전 담당자 웹은 그대로 동작(토큰을 더 오래 쓸 수 있을 뿐) | 없음(스키마 무변경). 배포 순서: 서버 → 담당자 웹 |

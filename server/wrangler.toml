@@ -4,8 +4,10 @@ compatibility_date = "2026-06-01"
 
 # 담당자 웹/음식점 앱 출처(콤마 구분 화이트리스트). Origin 헤더 없는 요청(curl 등 서버간 호출)은 차단되지 않음.
 [vars]
-# staff.bapjangbu.com은 직원용 앱(bapjangbu-staff 리포)의 커스텀 도메인 전환 대비 선등재
-# (현 직원용 라이브 주소 nulmaru.github.io/bapjangbu-staff는 nulmaru.github.io 오리진으로 이미 허용됨)
+# staff.bapjangbu.com = 밥장부 개인용 앱(bapjangbu-staff 리포). 옛 주소들(nulmaru.github.io/Prepaid_PWA·/bapjangbu-staff)은
+# 새 주소로 넘어가지만, 옛 주소로 설치된 앱이 캐시 화면으로 뜨는 경우를 아직 배제하지 못해 https://nulmaru.github.io를 남겨 둔다
+# (2026-12 보안 점검 21번 — 서버가 그 출처의 요청이 있던 날을 stats_counter `origin_legacy_YYYY-MM-DD`에 세고, 운영 대시보드
+#  security.legacy_origin_days_7d로 보인다. 몇 주 동안 0이면 이 목록에서 뺀다).
 ALLOW_ORIGIN = "https://nulmaru.github.io,https://prepaid-agency.pages.dev,https://agency.bapjangbu.com,https://app.bapjangbu.com,https://bapjangbu.com,https://www.bapjangbu.com,https://staff.bapjangbu.com"
 # data.go.kr 행정안전부_식품_일반음식점 조회서비스 (/info 오퍼레이션)
 PUBLIC_API_BASE = "https://apis.data.go.kr/1741000/general_restaurants/info"
@@ -29,6 +31,12 @@ REQUIRE_AGENCY_AUTH = "1"
 # 초과하면 Resend를 호출하지 않고 429 {error:'email_quota_exceeded'}로 응답한다. Resend 무료
 # 플랜의 "하루 100통"에 닿기 전에 우리 쪽에서 먼저 멈추기 위한 안전 여유값(기본 80).
 OTP_DAILY_BUDGET = "80"
+# 2026-12 보안 수정의 상한들은 코드 기본값을 쓴다(바꿀 때만 여기에 적는다 — 숫자 문자열):
+#   BACKUP_STORE_MAX_CHARS(가게 하나 6천만 자) · BACKUP_TOTAL_MAX_CHARS(전체 3억 자, 넘으면 507) · REGISTER_DAILY_MAX(새 가게 하루 100 —
+#   공개 홍보 주간에는 올려 둘 수 있다) · REGISTER_IP_DAILY_MAX(한 IP 하루 5) · REGISTER_DIAG_DAILY_MAX(진단 id 하루 20) ·
+#   PENDING_PER_SENDER_MAX(한 가게·한 사람 대기 10) · PENDING_PER_DOMAIN_MAX(한 가게·한 조직 도메인 대기 30) · PENDING_PER_RESTAURANT_MAX(가게 대기 60) · SUBMIT_DAILY_PER_TOKEN(토큰 하루 200) ·
+#   OTP_PER_EMAIL_DAILY(주소 하루 5통) · FEEDBACK_DAILY_MAX(의견 하루 200)
+# 카페·빵집 실존 확인 주소(업종별, 덮어쓸 때만): PUBLIC_API_BASE_104(휴게음식점)·PUBLIC_API_BASE_121(제과점영업). 101은 위 PUBLIC_API_BASE.
 
 # D1 바인딩. 아래 database_id는 `wrangler d1 create prepaid-relay` 후 출력값으로 교체.
 [[d1_databases]]

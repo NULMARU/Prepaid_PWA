@@ -77,15 +77,20 @@ const HEAD_SEG_GRACE_MS = 15 * 60 * 1000;
 // 근거(2026-11-16 실측): 300건 조각 하나 = 서명 그림 없이 gzip + 암호화 + base64 ≈ 5.7만 자(해시가 무작위라 잘 안 줄어든다).
 //   장부 3만 건 = 조각 100개 ≈ 570만 자. 새 세대를 다시 올리는 동안 옛 세대가 함께 있을 수 있어 2배 + 여유 → 1,200만 자·250행.
 //   필드테스트 가게의 서버 백업은 35만 자 수준이라 미확인으로 남아 있어도 넉넉하다.
-// verified=1(공공데이터에서 실존·상호가 확인된 가게)은 예전 한도(1,000행) 그대로 — 글자 수 합계는 세지 않는다(length() 비용).
+// verified=1(공공데이터에서 실존·상호가 확인된 가게)은 예전 한도(1,000행) 그대로. 2026-12부터 글자 수 상한도 둔다
+// (segQuotaFor — BACKUP_STORE_MAX_CHARS, 머리 포함). 아래 chars는 segQuotaFor가 env 값으로 바꿔 쓴다.
 const SEG_QUOTA_VERIFIED = { rows: MAX_SEGMENTS_PER_STORE, chars: Infinity };
 const SEG_QUOTA_UNVERIFIED = { rows: 250, chars: 12000000 };
 // 진단용 id는 라이브 스모크가 등록·해제만 쓴다(백업은 올리지 않는다) — 가장 작게.
 const SEG_QUOTA_DIAG = { rows: 2, chars: 20000 };
 const DIAG_HEAD_MAX = 20000; // 진단용 id의 머리(ledger_backup) 상한(일반 가게는 MAX_LEDGER_BLOB)
-function segQuotaFor(restaurant_id, reg) {
+// 2026-12: 실존 확인 가게도 글자 수 상한(BACKUP_STORE_MAX_CHARS, 기본 6,000만 자 — 실측 3만 건 ≈ 570만 자의 10배)을 둔다.
+//   '실존 확인'은 그 가게가 공공데이터에 있다는 뜻이지 등록한 사람이 주인이라는 뜻이 아니다. 합계에는 머리도 들어간다.
+function segQuotaFor(restaurant_id, reg, env) {
   if (isDiagId(restaurant_id)) return SEG_QUOTA_DIAG;
-  return reg && Number(reg.verified) === 1 ? SEG_QUOTA_VERIFIED : SEG_QUOTA_UNVERIFIED;
+  if (reg && Number(reg.verified) === 1)
+    return { rows: SEG_QUOTA_VERIFIED.rows, chars: envInt(env, 'BACKUP_STORE_MAX_CHARS', BACKUP_STORE_MAX_CHARS_DEFAULT) };
+  return SEG_QUOTA_UNVERIFIED;
 }
 const ORPHAN_GEN_LIMIT = 200; // cron 한 번에 지우는 고아 세대 수 상한(남은 것은 다음 날)
 // stats: 한 가게의 [{gen, mn, mx}] (세대별 최소·최대 updated_at). 지워도 되는 세대 이름 목록을 돌려준다.
@@ -95,14 +100,15 @@ const ORPHAN_GEN_LIMIT = 200; // cron 한 번에 지우는 고아 세대 수 상
 //   지우는 세대: mx < cutoff(세대 전체가 14일 넘게 조용) AND mx < top_mx(가장 최근 세대 아님)
 //               AND 그 가게 머리의 gen이 아님(h.gen = g.gen인 머리 행이 없음 — gen이 NULL이면 일치하지 않는다).
 //   바깥 updated_at < ? 는 행 단위 이중 안전장치.
-const ORPHAN_SEG_SQL =
-  'DELETE FROM ledger_backup_seg WHERE updated_at < ? AND (restaurant_id, gen) IN (' +
+const ORPHAN_SEG_WHERE =
+  'updated_at < ? AND (restaurant_id, gen) IN (' +
   'WITH g AS (SELECT restaurant_id, gen, MAX(updated_at) AS mx FROM ledger_backup_seg GROUP BY restaurant_id, gen), ' +
   't AS (SELECT restaurant_id, MAX(mx) AS top_mx FROM g GROUP BY restaurant_id) ' +
   'SELECT g.restaurant_id, g.gen FROM g JOIN t ON t.restaurant_id = g.restaurant_id ' +
   'WHERE g.mx < ? AND g.mx < t.top_mx ' +
   'AND NOT EXISTS (SELECT 1 FROM ledger_backup h WHERE h.restaurant_id = g.restaurant_id AND h.gen = g.gen) ' +
   'ORDER BY g.mx LIMIT ?)';
+const ORPHAN_SEG_SQL = 'DELETE FROM ledger_backup_seg WHERE ' + ORPHAN_SEG_WHERE;
 // headGen: 머리 행의 gen(없거나 NULL이면 null — 지킬 머리 세대 없음).
 function pickOrphanGens(stats, { headGen = null, keepGen = '', keepTop, cutoff }) {
   if (!stats.length) return [];
@@ -112,9 +118,12 @@ function pickOrphanGens(stats, { headGen = null, keepGen = '', keepTop, cutoff }
 }
 // ── 명단 신청 상한(beta.55, E-5) ──
 // 가게 하나에 쌓일 수 있는 미수령(PENDING·72시간 이내) 신청 수 상한. 정상 운용은 한 달에 부서 수만큼
-// (수 건~십수 건)이라 30이면 넉넉하고, 이를 넘는 것은 오작동·남용이다(사장님 수신함이 묻힌다).
+// (수 건~십수 건)이고, 이를 넘는 것은 오작동·남용이다(사장님 수신함이 묻힌다).
 // 동시 제출 경합으로 1~2건 넘칠 수 있는 '느슨한 상한'이다(정확한 원자 상한은 필요 없다).
-const MAX_PENDING_PER_RESTAURANT = 30;
+// 2026-12: 30 → 60. 대신 같은 메일 도메인 하나가 쌓을 수 있는 건수를 따로 10건으로 묶는다(PENDING_PER_DOMAIN_MAX_DEFAULT)
+//   — 한 도메인이 가게 전체 상한을 혼자 채워 다른 기관의 명단을 막지 못하게. 수신함 응답은 한 번에 50건(INBOX_LIMIT)이라
+//   60건이 쌓여도 앱이 받거나 거절한 뒤 다시 부르면 나머지가 나온다.
+const MAX_PENDING_PER_RESTAURANT = 60;
 const INBOX_LIMIT = 50;            // /api/inbox 한 번에 돌려주는 최대 건수(오래된 것부터)
 // ── 운영자 휴지통 가게의 인수 잠금(beta.55, E-2) ──
 // 운영자(/api/admin/deregister)가 휴지통에 넣은 가게는 7일 동안 '다른 열쇠'로 인수할 수 없다.
@@ -189,6 +198,81 @@ function validKakaoLink(v) { return typeof v === 'string' && v.length <= MAX_STR
 function validEmailFormat(v) { return typeof v === 'string' && v.length <= MAX_STR && EMAIL_RE.test(v); }
 function validAmount(v) { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 && n <= 1e13; }
 function validCount(v) { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 && n <= 100000; }
+
+// ── 가게 식별번호 형식(2026-12 보안 수정, PROTOCOL §4.15) ──
+// 가게 식별번호는 공공데이터의 관리번호(`0000000-000-0000-00000`, ASCII 숫자·하이픈) 하나뿐이다. 예외는 라이브 스모크의
+// 진단용 `__diag_…`. 모양이 다른 값(앞뒤 공백·보이지 않는 문자·비ASCII 등)은 공공데이터 대조와 저장 키가 서로 다른 가게를
+// 가리키게 만들 수 있어 받지 않는다. 판정은 이 함수 하나로 한다:
+//   · 행을 만들거나 바꾸는 입구 → 400 invalid_restaurant_id
+//   · 읽기만 하는 입구 → 그 가게가 '없을 때'와 같은 답(새 오류 코드를 만들지 않는다 — 옛 앱 호환)
+const RESTAURANT_ID_RE = /^\d{7}-\d{3}-\d{4}-\d{5}$/;
+const DIAG_ID_RE = /^__diag_[A-Za-z0-9_-]{1,40}$/;
+function validRestaurantId(id) { return typeof id === 'string' && (RESTAURANT_ID_RE.test(id) || DIAG_ID_RE.test(id)); }
+
+// 자유 입력 칸의 연락처 검사는 NFKC로 정규화한 뒤에 한다(전각 숫자 등으로 모양만 바꾼 연락처를 같은 값으로 본다).
+// 저장은 원문 그대로다 — 검사용으로만 바꾼다.
+function nfkc(v) { try { return String(v == null ? '' : v).normalize('NFKC'); } catch (_) { return String(v == null ? '' : v); } }
+
+// ── 저장 공간·남용 상한(2026-12 보안 수정) ── 값은 env로 바꿀 수 있다(숫자가 아니면 기본값).
+const BACKUP_STORE_MAX_CHARS_DEFAULT = 60000000;   // 실존 확인 가게 하나의 서버 백업(조각 합계 + 머리) 글자 수 상한
+const BACKUP_TOTAL_MAX_CHARS_DEFAULT = 300000000;  // 서버 전체 백업(머리·조각·보관 칸) 글자 수 상한 — 넘으면 늘어나는 쓰기를 507
+const BACKUP_TOTAL_COUNTER = 'backup_chars_total'; // stats_counter의 전체 합계 행(쓸 때 더하고 빼며, 일일 정리 회차가 실제 값으로 다시 맞춘다)
+const BACKUP_TOTAL_WARN_RATIO = 0.7;               // 운영 대시보드 '지금 볼 것' 경고 기준
+const REGISTER_DAILY_MAX_DEFAULT = 100;            // 하루(UTC)에 새로 만들어지는 가게 행 수 상한(재등록·되돌리기·인수·진단 id는 세지 않음)
+const REGISTER_IP_DAILY_MAX_DEFAULT = 5;           // (보완 V1) 한 IP의 하루 새 가게 등록 수 — 전체 상한보다 먼저 건다
+const REGISTER_DIAG_DAILY_MAX_DEFAULT = 20;        // (보완 V1) 진단용 __diag_ id의 하루 새 등록 수(라이브 스모크는 한 번에 1곳)
+const PENDING_PER_SENDER_MAX_DEFAULT = 10;         // (보완 V1) 한 가게에 같은 보낸 사람(인증 메일 주소)이 쌓아 둘 수 있는 미수령 신청 수
+const PENDING_PER_DOMAIN_MAX_DEFAULT = 30;         // (보완 V1) 한 가게에 같은 조직 도메인(orgDomainOf)이 쌓아 둘 수 있는 미수령 신청 수
+const SUBMIT_DAILY_PER_TOKEN_DEFAULT = 200;        // 담당자 인증 토큰 하나의 하루(UTC) 제출 수
+const OTP_PER_EMAIL_DAILY_DEFAULT = 5;             // 같은 메일 주소로 하루(UTC) 보내는 인증 메일 수
+const FEEDBACK_DAILY_MAX_DEFAULT = 200;            // 의견 보내기 하루(UTC) 전체 건수
+const SEEN_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;     // seen_* 표: 마지막으로 본 날부터 400일
+const KEYCHECK_RETENTION_MS = 400 * 24 * 60 * 60 * 1000; // 사람별 지문 확인 기록: 확인한 날부터 400일(그 뒤에는 다시 확인)
+function envInt(env, name, dflt) {
+  const raw = env && env[name];
+  if (raw == null || raw === '') return dflt;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
+}
+// 하루 단위 카운터 이름에 붙이는 UTC 날짜(otp_sent_YYYY-MM-DD와 같은 규칙).
+function utcDay(now) {
+  const d = new Date(now);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
+function secondsToUtcMidnight(now) {
+  const d = new Date(now);
+  return Math.max(1, Math.ceil((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now) / 1000));
+}
+// 하루만 쓰고 버리는 카운터(토큰별 제출 수·메일 주소별 인증 메일 수)의 접두사. 일일 정리 회차가 어제 이전 행을 지운다.
+const DAILY_SCRATCH_PREFIXES = ['subtok_', 'otpmail_', 'reg_ip_'];
+// 날짜를 섞은 해시(하루짜리 카운터 이름용 — 원래 값(IP 등)을 저장하지 않는다). 서버 비밀값(EMAIL_PEPPER)이 있으면 HMAC.
+async function dayHash(env, purpose, day, value) {
+  const msg = purpose + '|' + day + '|' + String(value);
+  return env && env.EMAIL_PEPPER ? await hmacSha256hex(env.EMAIL_PEPPER, msg) : await sha256hex(msg);
+}
+// 조직 도메인(보완 V1): 허용 도메인 규칙(go.kr·or.kr·ac.kr 하위 / korea.kr)에서 기관 하나를 가리키는 부분만 남긴다.
+//   a.b.gwangjin.go.kr → gwangjin.go.kr · s1.evil.or.kr → evil.or.kr · x.korea.kr → korea.kr. 하위 도메인을 늘려 상한을 비켜 가지 못하게.
+function orgDomainOf(domain) {
+  const d = String(domain || '').toLowerCase();
+  if (!d) return null;
+  const labels = d.split('.');
+  if (d === 'korea.kr' || d.endsWith('.korea.kr')) return 'korea.kr';
+  if (/\.(go|or|ac)\.kr$/.test('.' + d)) return labels.slice(-3).join('.');
+  return labels.slice(-3).join('.');
+}
+const LEGACY_ORIGIN = 'https://nulmaru.github.io';
+let legacyOriginNotedDay = '';
+// AUTH_MODE="dev"(응답에 인증번호를 싣는 로컬 개발 모드)는 요청 주소가 이 기기 자신일 때만 dev로 동작한다.
+// 설정이 잘못 실려 운영 주소에서 dev가 켜져도 인증번호가 응답에 나가지 않게 — 그때는 prod처럼 동작한다.
+function isLocalHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+function effectiveAuthMode(env, url) {
+  const m = env && env.AUTH_MODE;
+  if (m === 'dev' && !isLocalHost(url && url.hostname)) return 'prod';
+  return m;
+}
 
 // ── 접수번호(submission_id)와 중복 판정 키(dedupe_key) ──
 // 담당자 웹이 [보내기]를 누를 때마다 새로 만드는 값(재시도만 같은 값). 이 값이 있으면
@@ -276,11 +360,29 @@ async function normalizeEmailHash(env, v) {
 // 하이픈("ABCD-EF12"). 담당자(서무)가 사장님과 전화로 육성 대조하는 값이므로 세 컴포넌트
 // (음식점 앱·담당자 웹·서버)가 반드시 같은 규칙으로 계산해야 한다(PROTOCOL §4.8).
 const FINGERPRINT_RE = /^[0-9A-F]{4}-[0-9A-F]{4}$/;
+// 지문 확인 기록 후보 행들 → 가게마다 한 줄(2026-12, 사람 단위). 행: {restaurant_id, fingerprint, key_hash, checked_at, mine, registered_at}.
+// 내 기록이 있으면 그것, 없으면 가장 최근의 남의 기록. 메모리·D1이 같은 함수를 쓴다. 최근 확인 순.
+function pickKeychecks(rows) {
+  const best = new Map();
+  for (const r of rows || []) {
+    if (!r || r.restaurant_id == null) continue;
+    const rid = String(r.restaurant_id), mine = !!Number(r.mine), at = Number(r.checked_at) || 0;
+    const cur = best.get(rid);
+    if (!cur || (mine && !cur.mine) || (mine === cur.mine && at > cur.at)) best.set(rid, { r, mine, at });
+  }
+  return [...best.values()].sort((a, b) => b.at - a.at).map(({ r, mine, at }) => ({
+    restaurant_id: String(r.restaurant_id), fingerprint: String(r.fingerprint || ''), checked_at: at,
+    confirmed_at: at, key_hash: r.key_hash != null && r.key_hash !== '' ? String(r.key_hash) : null, mine,
+    registered_at: r.registered_at != null ? Number(r.registered_at) : null
+  }));
+}
 async function fingerprintOfSpki(publicKeySpkiB64) {
   const h = await subtle.digest('SHA-256', unb64(String(publicKeySpkiB64)));
   const s = hex(h).slice(0, 8).toUpperCase();
   return s.slice(0, 4) + '-' + s.slice(4, 8);
 }
+// ⚠️ 챌린지·보관 칸 챌린지 토큰은 randomB64(32) = 표준 base64 44자(끝 '=')가 계약이다(PROTOCOL §4.1) — 1.0 이상 앱은 이 모양만 돌려보내므로
+//    길이·인코딩을 바꾸면 승인·백업·해제가 막힌다.
 function randomB64(nBytes) {
   const b = new Uint8Array(nBytes);
   crypto.getRandomValues(b);
@@ -311,6 +413,84 @@ async function validRsaPublicKey(publicKeySpkiB64) {
   } catch (_) {
     return false;
   }
+}
+// 2026-12 보안 수정: **새로 등록·교체되는 열쇠**는 음식점 앱이 만드는 모양(모듈러스 2048비트 이상, 공개 지수 65537)만 받는다.
+// 공개 지수를 마음대로 고를 수 있으면 전화로 부르는 짧은 지문을 원하는 값에 맞춘 열쇠를 쉽게 만들 수 있다.
+// 런타임의 CryptoKey 속성에 기대지 않고 SPKI(DER)를 직접 읽는다. 이미 저장된 열쇠(같은 열쇠 재등록)에는 걸지 않는다.
+const RSA_ENCRYPTION_OID = '2a864886f70d010101'; // 1.2.840.113549.1.1.1
+function derRead(u, pos) {
+  if (pos + 2 > u.length) return null;
+  const tag = u[pos];
+  let len = u[pos + 1], p = pos + 2;
+  if (len & 0x80) {
+    const nb = len & 0x7f;
+    if (nb < 1 || nb > 3 || p + nb > u.length) return null;
+    len = 0;
+    for (let i = 0; i < nb; i++) len = (len << 8) | u[p + i];
+    p += nb;
+  }
+  if (p + len > u.length) return null;
+  return { tag, start: p, end: p + len };
+}
+function rsaSpkiParams(publicKeySpkiB64) {
+  let u;
+  try { u = new Uint8Array(unb64(String(publicKeySpkiB64))); } catch (_) { return null; }
+  const spki = derRead(u, 0);
+  if (!spki || spki.tag !== 0x30 || spki.end !== u.length) return null;
+  const alg = derRead(u, spki.start);
+  if (!alg || alg.tag !== 0x30) return null;
+  const oid = derRead(u, alg.start);
+  if (!oid || oid.tag !== 0x06 || hex(u.slice(oid.start, oid.end)) !== RSA_ENCRYPTION_OID) return null;
+  const bits = derRead(u, alg.end);
+  if (!bits || bits.tag !== 0x03 || bits.end !== spki.end || u[bits.start] !== 0) return null;
+  const rsa = derRead(u, bits.start + 1);
+  if (!rsa || rsa.tag !== 0x30 || rsa.end !== bits.end) return null;
+  const n = derRead(u, rsa.start);
+  if (!n || n.tag !== 0x02) return null;
+  const e = derRead(u, n.end);
+  if (!e || e.tag !== 0x02 || e.end !== rsa.end) return null;
+  let ns = n.start; while (ns < n.end - 1 && u[ns] === 0) ns++;
+  const modBits = (n.end - ns) * 8 - Math.clz32(u[ns]) + 24;
+  let es = e.start; while (es < e.end - 1 && u[es] === 0) es++;
+  if (e.end - es > 4) return { bits: modBits, e: -1 };
+  let ev = 0; for (let i = es; i < e.end; i++) ev = ev * 256 + u[i];
+  return { bits: modBits, e: ev };
+}
+// 보완(V1): 정규 DER만 — 읽은 n·e로 SPKI를 다시 만들어(최소 길이 정수·짧은 꼴 길이·NULL 매개변수) 입력 바이트와 같을 때만.
+// 같은 열쇠도 앞에 0을 덧붙이거나 길이를 긴 꼴로 쓰면 SPKI 바이트(=지문)가 달라지므로, 한 열쇠에 지문 하나만 있게 한다.
+function derLen(n) {
+  if (n < 0x80) return [n];
+  const out = [];
+  while (n > 0) { out.unshift(n & 0xff); n = Math.floor(n / 256); }
+  return [0x80 | out.length, ...out];
+}
+function derTlv(tag, body) { return [tag, ...derLen(body.length), ...body]; }
+function derUint(bytes) {
+  let i = 0; while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  const b = Array.from(bytes.slice(i));
+  return derTlv(0x02, b[0] & 0x80 ? [0, ...b] : b);
+}
+function canonicalRsaSpki(u) {
+  const spki = derRead(u, 0), alg = derRead(u, spki.start), bits = derRead(u, alg.end), rsa = derRead(u, bits.start + 1);
+  const n = derRead(u, rsa.start), e = derRead(u, n.end);
+  const algId = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const key = derTlv(0x30, [...derUint(u.slice(n.start, n.end)), ...derUint(u.slice(e.start, e.end))]);
+  return derTlv(0x30, [...algId, ...derTlv(0x03, [0, ...key])]);
+}
+function strictRsaPublicKey(publicKeySpkiB64) {
+  const p = rsaSpkiParams(publicKeySpkiB64);
+  if (!p || p.e !== 65537 || p.bits < RSA_MIN_BITS || p.bits > RSA_MAX_BITS) return false;
+  let u;
+  try { u = new Uint8Array(unb64(String(publicKeySpkiB64))); } catch (_) { return false; }
+  const c = canonicalRsaSpki(u);
+  if (c.length !== u.length) return false;
+  for (let i = 0; i < c.length; i++) if (c[i] !== u[i]) return false;
+  return true;
+}
+// 열쇠 전체 해시(key_hash): SPKI 바이트의 SHA-256 hex 64자. 전화로 부르는 8글자 지문(fingerprintOfSpki)은 그대로 두고,
+// 확인 기록에는 이 값을 함께 남겨 "확인한 뒤 열쇠가 바뀌었나"를 지문 길이와 상관없이 판정한다.
+async function keyHashOfSpki(publicKeySpkiB64) {
+  return hex(await subtle.digest('SHA-256', unb64(String(publicKeySpkiB64))));
 }
 // 보호 엔드포인트 공통 인증 검사: SHA-256(auth_token)이 해당 restaurant_id의 미만료 챌린지와
 // 일치하면 그 챌린지 행을 삭제(1회용)하고 true. 아니면 false → 호출부에서 401 auth_required.
@@ -456,18 +636,32 @@ const ADMIN_MEMO_MAX = 100;
 // 운영자 메모에 개인정보가 섞이지 않게(불변식 3·4): 휴대전화(PHONE_RE, 피드백과 같은 규칙) +
 // 유선 번호(구분자 있는 02-123-4567 형태 / 0으로 시작하는 9~11자리 연속 숫자) + 이메일 모양.
 // 앞뒤가 숫자·하이픈이면 번호가 아니라 관리번호(예 3040000-101-2017-00034)의 일부이므로 제외한다.
-const ADMIN_MEMO_LANDLINE_RE = /(^|[^\d-])0\d{1,2}[-.)\s]\s?\d{3,4}[-.\s]\d{4}(?![\d-])/;
+const ADMIN_MEMO_LANDLINE_RE = /(^|[^\d-])0\d{1,2}[-._)\s]\s?\d{3,4}[-._\s]\d{4}(?![\d-])/;
 const ADMIN_MEMO_DIGITRUN_RE = /(^|\D)0\d{8,10}(\D|$)/;
 const ADMIN_MEMO_EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 // beta.60(S-D2): 공백·점으로 끊어 쓴 휴대전화(010 1234 5678 · 010.1234.5678)와 국가번호 표기(+82 10-…)도 잡는다.
-const PHONE_SPACED_RE = /(^|\D)01[0-9][-.\s]\s?\d{3,4}[-.\s]\s?\d{4}(?!\d)/;
+const PHONE_SPACED_RE = /(^|\D)01[0-9][-._\s]\s?\d{3,4}[-._\s]\s?\d{4}(?!\d)/; // 2026-12: 밑줄 구분도
 const PHONE_INTL_RE = /(^|[^\d])\+?82[-.\s)]*\(?0?\)?1[0-9][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/;
 // 자유 입력(의견함·운영자 메모)에 연락처가 섞였는가 — 휴대전화(기존 PHONE_RE + 공백·점 구분 + 국가번호) +
 // 유선 번호(구분자 있는 02-123-4567 / 0으로 시작하는 9~11자리 연속 숫자) + 이메일 모양. 관리번호(3040000-101-2017-00034)는 제외된다.
-function hasPersonalContact(m) {
-  const s = String(m == null ? '' : m);
+// 2026-12: NFKC로 정규화한 뒤 검사한다(전각 숫자·전각 기호로 모양만 바꾼 연락처).
+// 보완(V1): 흔한 다른 표기도 같은 꼴로 바꿔 한 번 더 본다 — 대시류(‐‑‒–—―−)·한글 'ㅡ'·'/'를 하이픈으로, 숫자·하이픈 사이 공백을 지운 꼴,
+// '(at)'·'[at]'을 '@'로 바꾼 꼴. 원래 꼴로도 그대로 본다(어느 한 꼴이라도 걸리면 연락처).
+const CONTACT_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\u3161\u1173\/]/g; // ㅡ는 NFKC 뒤 U+1173
+function contactLooks(s) {
   return PHONE_RE.test(s) || PHONE_SPACED_RE.test(s) || PHONE_INTL_RE.test(s) || ADMIN_MEMO_LANDLINE_RE.test(s)
     || ADMIN_MEMO_DIGITRUN_RE.test(s) || ADMIN_MEMO_EMAIL_RE.test(s);
+}
+function hasPersonalContact(m) {
+  const s = nfkc(m);
+  if (contactLooks(s)) return true;
+  const compact = s.replace(CONTACT_DASH_RE, '-').replace(/(?<=[\d-])\s+(?=[\d-])/g, '');
+  if (compact !== s && contactLooks(compact)) return true;
+  if (/[(\[]\s*at\s*[)\]]/i.test(s)) {
+    const at = s.replace(/\s*[(\[]\s*at\s*[)\]]\s*/gi, '@').replace(/\s*@\s*/g, '@');
+    if (ADMIN_MEMO_EMAIL_RE.test(at)) return true;
+  }
+  return false;
 }
 function memoHasPersonalInfo(m) { return hasPersonalContact(m); }
 // 피드백 수신(/api/feedback)은 스팸 방지를 위해 IP당 분당 5회로 별도 제한한다(독립 카운터).
@@ -560,13 +754,17 @@ function snapshotParams(now) {
   for (let i = 6; i >= 0; i--) days.push('otp_sent_' + utcDayKey(now - i * DAY_MS));
   const ym = currentYearMonth(new Date(now));
   const monthFirst = 'otp_sent_' + ym + '-01';
+  // 2026-12: 오늘 새로 만든 가게 수(reg_new_)·지난 7일 옛 출처 요청이 있던 날(origin_legacy_)
+  const originDays = [];
+  for (let i = 6; i >= 0; i--) originDays.push('origin_legacy_' + utcDayKey(now - i * DAY_MS));
   return {
     now, ym,
     since7: now - 7 * DAY_MS, since30: now - 30 * DAY_MS,
     otpDays: days, otpMonthPrefix: 'otp_sent_' + ym + '-',
     // 카운터 범위 조회 하한·상한(이름이 'otp_sent_YYYY-MM-DD'라 사전순 = 날짜순).
     otpFrom: days[0] < monthFirst ? days[0] : monthFirst, otpTo: days[days.length - 1],
-    counterNames: ['sends', 'sends_' + ym, 'members_total', 'amount_total']
+    counterNames: ['sends', 'sends_' + ym, 'members_total', 'amount_total', 'reg_new_' + utcDayKey(now)],
+    originDays, originFrom: originDays[0], originTo: originDays[originDays.length - 1]
   };
 }
 // 원자료(raw) → 스냅샷 JSON(v1). 메모리·D1이 같은 함수를 써서 정의가 갈라지지 않게 한다.
@@ -709,12 +907,29 @@ function buildAdminSnapshot(raw, { now, kind, env, params }) {
     },
     backup_chars: num(heads.chars) + num(segL.chars), sig_chars: num(segS.chars)
   };
+  // 2026-12: 서버 전체 백업 글자 수(머리·조각·보관 칸 — 쓰기 상한 BACKUP_TOTAL_MAX_CHARS와 같은 정의)와 상한, 70% 경고.
+  {
+    const totalChars = num(heads.chars) + num(segL.chars) + num(segS.chars) + num(raw.archive_chars);
+    const maxChars = envInt(env, 'BACKUP_TOTAL_MAX_CHARS', BACKUP_TOTAL_MAX_CHARS_DEFAULT);
+    const ratio = maxChars > 0 ? Math.round((totalChars / maxChars) * 10000) / 10000 : null;
+    storage.backup_total_chars = totalChars;
+    storage.backup_total_max_chars = maxChars;
+    storage.backup_total_ratio = ratio;
+    storage.backup_total_warn = ratio != null && ratio >= BACKUP_TOTAL_WARN_RATIO;
+    storage.backup_store_max_chars = envInt(env, 'BACKUP_STORE_MAX_CHARS', BACKUP_STORE_MAX_CHARS_DEFAULT);
+  }
   const out = {
     v: SNAPSHOT_VERSION, taken_at: now, kind,
     stores, stale, rosters, totals, agency, storage,
     feedback: { d7: num(counts.feedback7), total: num(counts.feedback) },
     admin_actions30: num(counts.admin_actions30),
     diag_rows: diag.length,
+    // 2026-12: 오늘(UTC) 새로 만든 가게 수와 하루 상한, 지난 7일 중 옛 출처(nulmaru.github.io) 요청이 있던 날 수.
+    security: {
+      register_today: cnt(p.counterNames[4]),
+      register_daily_max: envInt(env, 'REGISTER_DAILY_MAX', REGISTER_DAILY_MAX_DEFAULT),
+      legacy_origin_days_7d: (p.originDays || []).filter(k => cnt(k) > 0).length
+    },
     per_store
   };
   if (perMore > 0) out.per_store_more = perMore;
@@ -843,10 +1058,11 @@ function publicApiDeadline(env, long) {
 }
 function publicApiTimeoutError() { const e = new Error('공공API 응답 시간 초과'); e.code = 'public_api_timeout'; return e; }
 // deadline(절대 시각 ms)을 주면 그때까지만 기다린다. 응답 머리뿐 아니라 본문 읽기까지 같은 한도 안이다.
-async function fetchPublicRows(env, extraParams, deadline) {
+// base(선택): 조회서비스 주소. 없으면 일반음식점(env.PUBLIC_API_BASE 또는 기본값) — 이름·우편번호 검색은 늘 이쪽이다.
+async function fetchPublicRows(env, extraParams, deadline, base) {
   const key = env.PUBLIC_API_KEY || env.LOCALDATA_KEY;
   if (!key) throw new Error('PUBLIC_API_KEY 미설정');
-  const base = env.PUBLIC_API_BASE || 'https://apis.data.go.kr/1741000/general_restaurants/info';
+  base = base || env.PUBLIC_API_BASE || 'https://apis.data.go.kr/1741000/general_restaurants/info';
   const params = [['serviceKey', key], ['returnType', 'json']].concat(extraParams);
   const qs = params.map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   const left = (deadline || publicApiDeadline(env)) - Date.now();
@@ -922,15 +1138,34 @@ async function defaultSearch(env, region, q, zip, opts) {
   if (q) extra.push([nameParam, q]);
   return mapStoreRows(await fetchPublicRows(env, extra, publicApiDeadline(env, !!(opts && opts.long))), q);
 }
+// 실존 확인에 쓰는 조회서비스를 관리번호 가운데 번호(업종)로 고른다(2026-12, 카페·빵집 등록 — S1 실측).
+//   101 일반음식점 · 104 휴게음식점(카페 등) · 121 제과점영업(빵집). 응답 칸 이름(MNG_NO·BPLC_NM …)과 조건(cond[MNG_NO::EQ])은 같다.
+//   env로 업종별 주소를 덮어쓸 수 있다(하니스·대체 주소): PUBLIC_API_BASE_101(없으면 PUBLIC_API_BASE)·PUBLIC_API_BASE_104·PUBLIC_API_BASE_121.
+//   표에 없는 가운데 번호는 null → '판정 불가'(지금 원칙 그대로 — 등록은 허용, verified=0).
+const PUBLIC_API_KIND_BASES = {
+  '101': 'https://apis.data.go.kr/1741000/general_restaurants/info',
+  '104': 'https://apis.data.go.kr/1741000/rest_cafes/info',
+  '121': 'https://apis.data.go.kr/1741000/bakeries/info'
+};
+function publicApiBaseForId(env, id) {
+  const m = /^\d{7}-(\d{3})-/.exec(String(id || ''));
+  if (!m || !PUBLIC_API_KIND_BASES[m[1]]) return null;
+  const k = m[1];
+  if (k === '101') return (env && (env.PUBLIC_API_BASE_101 || env.PUBLIC_API_BASE)) || PUBLIC_API_KIND_BASES[k];
+  return (env && env['PUBLIC_API_BASE_' + k]) || PUBLIC_API_KIND_BASES[k];
+}
 // 공개ID(관리번호 MNG_NO)로 한 곳만 조회 — 값이 ASCII라 위 한글 조건 장애의 영향을 받지 않는다.
-// 반환: 행 객체 | null(실존하지 않음) | undefined(판정 불가 — 장애·키 미설정 등)
+// 반환: 행 객체 | null(실존하지 않음) | undefined(판정 불가 — 장애·키 미설정·모르는 업종 번호)
+// 2026-12: 값을 다듬지 않는다(앞뒤 공백을 떼면 다른 저장 키가 같은 가게로 대조된다). 관리번호 모양이 아니면 '없음'.
 async function lookupStoreById(env, restaurant_id) {
   const idParam = env.PUBLIC_API_ID_PARAM || 'cond[MNG_NO::EQ]';
-  const id = String(restaurant_id == null ? '' : restaurant_id).trim();
-  if (!id || /[^\x20-\x7E]/.test(id)) return undefined; // 관리번호는 ASCII다 — 아니면 판정 불가
+  const id = typeof restaurant_id === 'string' ? restaurant_id : '';
+  if (!RESTAURANT_ID_RE.test(id)) return null;
+  const base = publicApiBaseForId(env, id);
+  if (!base) return undefined; // 모르는 업종 번호 — 판정 불가
   let rows;
   try {
-    rows = await fetchPublicRows(env, [[idParam, id], ['pageNo', '1'], ['numOfRows', '5']]);
+    rows = await fetchPublicRows(env, [[idParam, id], ['pageNo', '1'], ['numOfRows', '5']], undefined, base);
   } catch (_) {
     return undefined; // 공공 API 장애·키 미설정·타임아웃 — 가용성 우선
   }
@@ -1010,6 +1245,21 @@ export async function handle(request, env, store) {
   // 비식별 집계 통계 증가(베스트 에포트): 실패해도 본 기능이 깨지지 않도록 삼켜서 처리하며,
   // 개인정보(직원명·개인금액·이메일)는 절대 기록·로깅하지 않는다(조직정보·공개ID·누적 카운터만).
   const bumpStats = async (fn) => { try { await fn(); } catch (_) { /* 집계 실패 무시(개인정보 로깅 금지) */ } };
+  // 요청 본문(JSON 객체) 읽기(2026-12): 깨진 JSON·객체가 아닌 본문은 400 invalid_json(예전에는 500 internal).
+  // 파싱 오류 메시지에는 본문 일부가 들어 있을 수 있어 로그로 흘리지 않는다(바깥 catch가 code만 보고 답한다).
+  const readJson = async () => {
+    let v;
+    try { v = await request.json(); } catch (_) { throw Object.assign(new Error('invalid_json'), { code: 'invalid_json' }); }
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('invalid_json'), { code: 'invalid_json' });
+    return v;
+  };
+  const authMode = effectiveAuthMode(env, url);
+  // 옛 출처(https://nulmaru.github.io)에서 오는 요청이 아직 있는지 하루 단위로 센다(2026-12, 보안 점검 21번 — 허용 목록에서
+  // 빼기 전 근거 모으기). 같은 isolate에서는 하루 한 번만 쓴다(저장 횟수를 늘리지 않게). 값은 '그날 본 적 있음'뿐이다.
+  if (request.headers.get('Origin') === LEGACY_ORIGIN) {
+    const day = utcDay(Date.now());
+    if (legacyOriginNotedDay !== day) { legacyOriginNotedDay = day; await bumpStats(async () => { await store.incrCounter('origin_legacy_' + day, 1); }); }
+  }
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...CORS(env, request) } });
   if (!checkRateLimit(request)) return j({ error: 'rate_limited' }, 429);
   // 연락처 크롤링 완화(감사 항목 3): public-key 조회만 더 낮은 한도로 추가 제한.
@@ -1032,8 +1282,9 @@ export async function handle(request, env, store) {
 
   try {
     if (path === '/api/register-key' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       if (!b.restaurant_id || !b.public_key) return j({ error: 'restaurant_id·public_key 필요' }, 400);
+      if (!validRestaurantId(b.restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
       const restaurant_id = String(b.restaurant_id);
       const restaurant_name = String(b.restaurant_name || '');
       const public_key = String(b.public_key);
@@ -1051,6 +1302,9 @@ export async function handle(request, env, store) {
       // 수 있으므로 인증 없이 200(멱등). 최초 등록은 선착순으로 인증 불요.
       // 어느 재등록 경로든 district가 오면 갱신한다(레거시/미채움 등록분을 앱 재등록으로 채울 수 있게).
       const existing = await store.getPublicKey(restaurant_id);
+      // 2026-12: 새로 등록·교체되는 열쇠는 앱이 만드는 모양(2048비트 이상·공개 지수 65537)만. 같은 열쇠 재등록은 그대로 받는다.
+      if (!(existing && existing.public_key === public_key) && !strictRsaPublicKey(public_key))
+        return j({ error: 'invalid_public_key' }, 400);
       // beta.60(S-10): 상호가 비어 있으면 실존 대조가 성립하지 않는다(예전에는 '판정 불가'로 보고 verified=0 등록을
       // 허용해, 아무 id·자기 키로 대조 없이 가게를 만들 수 있었다). 최초 등록·다른 열쇠 인수에서는 400으로 거절한다.
       // 앱은 검색 결과(상호가 있는 행만)에서 고른 가게만 등록하므로 빈 상호를 보내는 경로가 없다.
@@ -1168,10 +1422,41 @@ export async function handle(request, env, store) {
       // 등록을 막지 않고 verified=0으로 표시만 한다 — 가용성 우선.
       const verdict = await verifyStoreIdentity(env, restaurant_id, restaurant_name);
       if (verdict === 'mismatch') return j({ error: 'store_not_found' }, 400);
-      await store.registerKey({
-        restaurant_id, restaurant_name, public_key, registered_at: Date.now(),
-        district: district || null, verified: verdict === 'ok' ? 1 : 0
-      });
+      // 2026-12(C14): 새 가게 행을 만드는 등록만 하루 상한으로 센다(같은 열쇠 재등록·되돌리기·인수는 위에서 이미 끝났다).
+      // 진단용 id는 세지 않는다. 대조를 통과한 뒤에 한 칸 예약하고, 저장이 실패하면 되돌린다.
+      //   보완(V1): ① 진단용 id는 따로 하루 REGISTER_DIAG_DAILY_MAX(기본 20)곳 ② 한 IP가 전체 예산을 다 쓰지 못하게 IP당 하루
+      //   REGISTER_IP_DAILY_MAX(기본 5)곳을 전체 상한보다 **먼저** 건다. IP는 저장하지 않는다 — 날짜(+서버 비밀값)를 섞은 해시 앞 16자로
+      //   하루짜리 카운터 이름을 만들고, 다음 정리 회차가 지운다. 거절은 429 register_daily_limit + scope('ip'|'all').
+      const nowReg = Date.now(), regDay = utcDay(nowReg);
+      const held = [];
+      const releaseHeld = async () => { for (const k of held) { try { await store.releaseCounter(k); } catch (_) { /* 보수적으로 센 셈 */ } } };
+      if (isDiagId(restaurant_id)) {
+        const diagMax = envInt(env, 'REGISTER_DIAG_DAILY_MAX', REGISTER_DIAG_DAILY_MAX_DEFAULT);
+        const k = 'reg_diag_' + regDay;
+        if (diagMax <= 0 || !(await store.reserveCounter(k, diagMax))) return j({ error: 'register_daily_limit', max: diagMax, scope: 'all' }, 429);
+        held.push(k);
+      } else {
+        const ip = request.headers.get('CF-Connecting-IP');
+        if (ip) {
+          const ipMax = envInt(env, 'REGISTER_IP_DAILY_MAX', REGISTER_IP_DAILY_MAX_DEFAULT);
+          const k = 'reg_ip_' + regDay + '_' + (await dayHash(env, 'reg-ip', regDay, ip)).slice(0, 16);
+          if (ipMax <= 0 || !(await store.reserveCounter(k, ipMax))) return j({ error: 'register_daily_limit', max: ipMax, scope: 'ip' }, 429);
+          held.push(k);
+        }
+        const regMax = envInt(env, 'REGISTER_DAILY_MAX', REGISTER_DAILY_MAX_DEFAULT);
+        const k = 'reg_new_' + regDay;
+        if (regMax <= 0 || !(await store.reserveCounter(k, regMax))) { await releaseHeld(); return j({ error: 'register_daily_limit', max: regMax, scope: 'all' }, 429); }
+        held.push(k);
+      }
+      try {
+        await store.registerKey({
+          restaurant_id, restaurant_name, public_key, registered_at: nowReg,
+          district: district || null, verified: verdict === 'ok' ? 1 : 0
+        });
+      } catch (e) {
+        await releaseHeld();
+        throw e;
+      }
       // 비식별 집계: 신규 등록된 음식점 공개ID(LOCALDATA mgtNo — 공개값)만 기록, 누적 등록 카운터 +1.
       await bumpStats(async () => {
         await store.noteRestaurant(restaurant_id);
@@ -1182,7 +1467,8 @@ export async function handle(request, env, store) {
 
     if (path === '/api/public-key' && request.method === 'GET') {
       const id = url.searchParams.get('restaurant_id') || '';
-      const row = await store.getPublicKey(id);
+      // 모양이 틀린 식별번호는 '없는 가게'와 같은 답(2026-12).
+      const row = validRestaurantId(id) ? await store.getPublicKey(id) : null;
       // 해제(휴지통) 상태는 '없는 것'과 같이 보인다 — 담당자가 해제한 가게로 명단을 보낼 수
       // 없어야 하기 때문이다(행은 30일 남지만 외부에 노출되지 않는다, §4.12).
       if (!row || row.deregistered_at != null) return j({ error: '등록된 공개키 없음' }, 404);
@@ -1195,11 +1481,11 @@ export async function handle(request, env, store) {
     // 소유 증명 챌린지 발급. 등록된 공개키로 무작위 토큰을 봉인해 돌려주고,
     // 해시만 서버에 5분 보관한다(평문 토큰은 저장하지 않음).
     if (path === '/api/challenge' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
       if (tooLong(restaurant_id, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
-      const row = await store.getPublicKey(restaurant_id);
+      const row = validRestaurantId(restaurant_id) ? await store.getPublicKey(restaurant_id) : null;
       if (!row) return j({ error: '등록된 공개키 없음' }, 404);
       // 저장 남용 방어: 삽입 전에 만료분을 먼저 지우고, 미만료 챌린지가 상한(5)에 차 있으면
       // 가장 오래된 것부터 지워 새 1건이 들어갈 자리를 만든다(beta.55 E-1 — 예전엔 429 거절이라
@@ -1225,7 +1511,7 @@ export async function handle(request, env, store) {
     // 해제 시각부터 30일 동안 자기 옛 개인키로 소유를 증명하고 읽기만 할 수 있다. 쓰기·삭제·등록 변경 경로는 없다.
     // 토큰은 보관 칸 전용 표(archive_challenge)에 따로 둔다 — 일반 엔드포인트(verifyAuth)로는 절대 통하지 않는다.
     if (path.startsWith('/api/ledger-archive/') && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String((b && b.restaurant_id) || '');
       const public_key = String((b && b.public_key) || '');
       if (!restaurant_id || !public_key) return j({ error: 'restaurant_id·public_key 필요' }, 400);
@@ -1282,10 +1568,10 @@ export async function handle(request, env, store) {
     //   (소유 증명은 공개키 행이 있어야 발급되므로 복구 경로 자체가 닫힌다). 30일 안에 같은
     //   열쇠로 재등록하면 백업을 그대로 되찾을 수 있고, 30일이 지나면 cron이 둘 다 지운다.
     if (path === '/api/deregister' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
-      const authed = await verifyAuth(store, restaurant_id, b.auth_token);
+      const authed = validRestaurantId(restaurant_id) && await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const deregisteredAt = Date.now();
       await store.deregisterKey(restaurant_id, deregisteredAt);
@@ -1295,10 +1581,11 @@ export async function handle(request, env, store) {
     // 음식점 주인이 직접 등록·삭제하는 선택적 "업무용 연락처"(카톡 오픈채팅 링크·공식 접수
     // 이메일). 소유 증명(auth_token) 필요. 빈 문자열을 보내면 해당 필드를 삭제(NULL)한다.
     if (path === '/api/contact' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
       if (tooLong(restaurant_id, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
+      if (!validRestaurantId(restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
       const authed = await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const kakaoRaw = b.kakao_link != null ? String(b.kakao_link) : '';
@@ -1319,7 +1606,8 @@ export async function handle(request, env, store) {
       // D1의 IN (...) 바인딩 상한을 넘기면 500(internal)으로 터졌다 → 명확한 400으로 바꾼다(F-14).
       // 담당자 웹은 후보 목록을 100개 이하로 잘라 여러 번 호출한다(청킹은 클라이언트 몫).
       if (ids.length > MAX_REGISTERED_IDS) return j({ error: 'too_many_ids', max: MAX_REGISTERED_IDS }, 400);
-      return j(await store.registeredAmong(ids));
+      // 모양이 틀린 식별번호는 '등록 안 됨'과 같다(묻지 않고 뺀다 — 2026-12).
+      return j(await store.registeredAmong(ids.filter(validRestaurantId)));
     }
 
     // 담당자 웹: 특정 시도(+선택 시군구)의 '등록된(명단 받기 가능)' 음식점 목록.
@@ -1361,7 +1649,7 @@ export async function handle(request, env, store) {
     }
 
     if (path === '/api/submit' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const s = b.summary, blob = b.blob, consent = b.consent;
       if (!s || !blob || !blob.ciphertext) return j({ error: 'summary·blob 필요' }, 400);
       // 평문 PII 방어(화이트리스트): ciphertext는 암호 blob이어야 하며 **허용된 4키 외에는 어떤
@@ -1375,6 +1663,16 @@ export async function handle(request, env, store) {
       if ([institution, department, restaurant_id, restaurant_name, year_month, batch_hash, blob_restaurant_id]
         .some(v => tooLong(v, MAX_STR)))
         return j({ error: '입력 길이 초과' }, 400);
+      // 2026-12: 받는 가게의 식별번호는 관리번호 모양만(쓰는 입구 — 400 invalid_restaurant_id).
+      if (!validRestaurantId(restaurant_id) || !validRestaurantId(blob_restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
+      // 2026-12: 이름 칸(기관·부서·가게 이름)은 평문으로 저장되므로 연락처(전화번호·이메일 꼴)가 섞이면 받지 않는다(NFKC 뒤 검사).
+      if ([institution, department].some(hasPersonalContact)) return j({ error: 'pii_in_field' }, 400);
+      // 가게 이름 칸(보완 V1): 담당자가 적는 값이 아니라 등록된 공식 상호다 — 그 가게의 등록 상호와 같으면(정규화 비교) 검사하지 않는다
+      // (공식 상호가 우연히 연락처 꼴이어도 그 가게로 보낼 수 있게). 다르면 지금처럼 검사한다.
+      if (hasPersonalContact(restaurant_name)) {
+        const regName = await store.getPublicKey(restaurant_id);
+        if (!regName || normalizeStoreName(regName.restaurant_name || '') !== normalizeStoreName(restaurant_name)) return j({ error: 'pii_in_field' }, 400);
+      }
       // 저장은 화이트리스트로 재조립한 객체만(요청에 다른 필드가 있었다면 위에서 이미 400).
       const ciphertextStr = JSON.stringify(ctCheck.value);
       if (ciphertextStr.length > MAX_CIPHERTEXT) return j({ error: '입력 길이 초과' }, 400);
@@ -1395,6 +1693,7 @@ export async function handle(request, env, store) {
         const cYearMonth = String(consent.year_month || '');
         if ([cInstitution, cDepartment, cYearMonth].some(v => tooLong(v, MAX_STR)))
           return j({ error: '입력 길이 초과' }, 400);
+        if ([cInstitution, cDepartment].some(hasPersonalContact)) return j({ error: 'pii_in_field' }, 400);
         consentRow = { institution: cInstitution, department: cDepartment, year_month: cYearMonth };
       }
 
@@ -1450,10 +1749,34 @@ export async function handle(request, env, store) {
       }
 
       if (!(await requireActiveRestaurant())) return j({ error: 'not_registered' }, 404);
-      // 가게별 미수령 신청 상한(beta.55, E-5): 수신함(PENDING·72시간 이내, 암호문 있는 건)이 이미
-      // 30건이면 새 건을 받지 않는다. 사장님이 받거나 거절하면(또는 72시간이 지나면) 다시 받는다.
-      if (await store.inboxCount(restaurant_id) >= MAX_PENDING_PER_RESTAURANT)
-        return j({ error: 'too_many_pending', max: MAX_PENDING_PER_RESTAURANT }, 429);
+      // 가게별 미수령 신청 상한(beta.55 E-5 → 2026-12 → 보완 V1): 수신함(PENDING·72시간 이내, 암호문 있는 건) 기준으로
+      //   ① 같은 **보낸 사람**(토큰 행의 이메일 해시로 만든 보낸 사람 키)이 10건 — 한 사람이 남의 가게 수신함을 채우지 못하게
+      //   ② 같은 **조직 도메인**(orgDomainOf — 하위 도메인을 늘려도 한 묶음, 토큰 없는 제출은 '도메인 없음' 한 묶음)이 30건 —
+      //      같은 구청의 여러 과가 한꺼번에 보내도 막히지 않을 만큼, 한 조직이 가게 전체를 채우지는 못하게
+      //   ③ 가게 전체 60건. 오류 코드는 예전과 같은 too_many_pending, 어느 상한인지는 scope('sender'|'domain'|'store').
+      //   사장님이 받거나 거절하면(또는 72시간이 지나면) 다시 받는다.
+      const senderKey = agencyRow && agencyRow.email_hash != null ? (await sha256hex('pend-sender|' + String(agencyRow.email_hash))).slice(0, 32) : null;
+      const orgDomain = orgDomainOf(agency_domain);
+      if (senderKey) {
+        const sMax = envInt(env, 'PENDING_PER_SENDER_MAX', PENDING_PER_SENDER_MAX_DEFAULT);
+        if (await store.inboxCountBySender(restaurant_id, senderKey) >= sMax)
+          return j({ error: 'too_many_pending', max: sMax, scope: 'sender' }, 429);
+      }
+      const pendDomMax = envInt(env, 'PENDING_PER_DOMAIN_MAX', PENDING_PER_DOMAIN_MAX_DEFAULT);
+      if (await store.inboxCountByDomain(restaurant_id, orgDomain) >= pendDomMax)
+        return j({ error: 'too_many_pending', max: pendDomMax, scope: 'domain' }, 429);
+      const pendMax = envInt(env, 'PENDING_PER_RESTAURANT_MAX', MAX_PENDING_PER_RESTAURANT);
+      if (await store.inboxCount(restaurant_id) >= pendMax)
+        return j({ error: 'too_many_pending', max: pendMax, scope: 'store' }, 429);
+      // 담당자 인증 토큰 하나의 하루 제출 수(2026-12): 접수번호가 새로운 제출만 센다(위의 멱등 응답은 세지 않음).
+      // 토큰 해시 앞 16자로 하루짜리 카운터를 만들고, 일일 정리 회차가 지난 날 행을 지운다.
+      let tokKey = null;
+      if (agencyRow) {
+        const tokMax = envInt(env, 'SUBMIT_DAILY_PER_TOKEN', SUBMIT_DAILY_PER_TOKEN_DEFAULT);
+        tokKey = 'subtok_' + utcDay(nowSubmit) + '_' + (await sha256hex(String(agencyToken))).slice(0, 16);
+        if (tokMax <= 0 || !(await store.reserveCounter(tokKey, tokMax)))
+          return j({ error: 'submit_daily_limit', max: tokMax, retry_after_s: secondsToUtcMidnight(nowSubmit) }, 429);
+      }
 
       // 원자 저장: summary + blob + consent를 **한 배치(D1 트랜잭션)**로 쓴다. 예전에는 문장을
       // 따로 실행해, blob 삽입이 실패하면 요약만 남는 고아 상태가 만들어졌다(위 복구 경로가
@@ -1463,7 +1786,7 @@ export async function handle(request, env, store) {
         summary: {
           id: summary_id,
           institution, department, restaurant_id, restaurant_name, year_month,
-          total_amount, member_count, agency_domain,
+          total_amount, member_count, agency_domain, sender_key: senderKey,
           batch_hash, dedupe_key, status: 'PENDING', created_at: nowSubmit
         },
         blob: {
@@ -1483,6 +1806,7 @@ export async function handle(request, env, store) {
       try {
         await store.insertSubmission(submission);
       } catch (e) {
+        if (tokKey) { try { await store.releaseCounter(tokKey); } catch (_) { /* 보수적으로 센 셈 */ } }
         // 동시 제출 경합(같은 접수번호로 두 요청이 동시에 들어와 UNIQUE 충돌)은 실패가 아니라
         // 중복이다 — 다시 조회해 dedupe 응답으로 돌려준다. 그 밖의 오류는 그대로 500으로 올린다
         // (배치 실패 = 아무것도 저장되지 않음이므로 담당자가 재시도하면 된다).
@@ -1511,7 +1835,7 @@ export async function handle(request, env, store) {
       const id = url.searchParams.get('restaurant_id') || '';
       if (!id) return j({ error: 'restaurant_id 필요' }, 400);
       const auth_token = url.searchParams.get('auth_token') || request.headers.get('X-Auth-Token') || '';
-      const authed = await verifyAuth(store, id, auth_token);
+      const authed = validRestaurantId(id) && await verifyAuth(store, id, auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const items = await store.inbox(id);
       return j(items);
@@ -1520,17 +1844,22 @@ export async function handle(request, env, store) {
     // 경량 알림용(배지·백그라운드 폴링): 수신함 '개수만' 반환. 요약 메타(기관·부서·총액)나
     // 암호문은 일절 담지 않는다 — 응답은 {count:N} 뿐. 필터는 /api/inbox와 동일
     // (PENDING + created_at > 72시간 cutoff, 이중 방어 §6)하되 COUNT로만 수행한다.
-    // 인증 없음: 같은 restaurant_id로 /api/inbox를 그냥 호출하면 이미 알 수 있는 값의
-    // 부분집합(개수)이라 새로 노출되는 정보가 0이다. 남용 방어는 전역 레이트리밋(분당 60).
+    // 인증 없음(건수만 — 앱이 이 건수를 그대로 보여 주므로 2026-12 묶음에서는 바꾸지 않았다, 1.0 정식판 뒤 재검토).
+    // 남용 방어는 전역 레이트리밋(분당 60).
+    // 2026-12(1.0 §12-5 (d)): `registered`(그 가게가 지금 활성 등록인가)를 함께 싣는다 — 새 앱은 이것으로 등록 풀림 확인을
+    //   대신해 /api/registered를 따로 부르지 않는다. 옛 앱은 모르는 필드라 무시한다. count는 예전 그대로.
+    //   모양이 틀린 식별번호는 '없는 가게'와 같은 답({count:0, registered:false}).
     if (path === '/api/inbox-count' && request.method === 'GET') {
       const id = url.searchParams.get('restaurant_id') || '';
       if (!id) return j({ error: 'restaurant_id 필요' }, 400);
+      if (!validRestaurantId(id)) return j({ count: 0, registered: false });
       const count = await store.inboxCount(id);
-      return j({ count });
+      const reg = await store.getPublicKey(id);
+      return j({ count, registered: !!reg && reg.deregistered_at == null });
     }
 
     if (path === '/api/approve' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const status = b.status === 'APPROVED' ? 'APPROVED' : b.status === 'REJECTED' ? 'REJECTED' : null;
       if (!b.summary_id || !status || !b.restaurant_id) return j({ error: 'summary_id·status·restaurant_id 필요' }, 400);
       const summary_id = String(b.summary_id), restaurant_id = String(b.restaurant_id);
@@ -1556,11 +1885,12 @@ export async function handle(request, env, store) {
     // ── 암호화 원장 클라우드 백업 (zero-knowledge). blob은 클라이언트가 자기 공개키로
     // 하이브리드 암호화한 base64 — 서버는 복호화할 수 없다. 소유 증명 필요. ──
     if (path === '/api/ledger-backup' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       const blob = b.blob, blob_hash = String(b.blob_hash || '');
       if (!restaurant_id || typeof blob !== 'string' || !blob) return j({ error: 'restaurant_id·blob 필요' }, 400);
       if (tooLong(restaurant_id, MAX_STR) || tooLong(blob_hash, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
+      if (!validRestaurantId(restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
       if (blob.length > MAX_LEDGER_BLOB) return j({ error: 'blob 크기 초과(1MB)' }, 400);
       // 선택 필드 gen(beta.55, §4.13): 조각 백업의 '머리'라는 표시. 오면 형식을 검사하고, 머리 저장과
       // **같은 배치로** 이 가게의 다른 세대(gen) 조각을 지운다. 없으면(v1 앱) 조각을 건드리지 않는다.
@@ -1583,16 +1913,28 @@ export async function handle(request, env, store) {
       // 안에는 그대로 되고, 다시 쓰려면 재등록(같은 열쇠)으로 되살리면 된다.
       const regRow = await store.getPublicKey(restaurant_id);
       if (regRow && regRow.deregistered_at != null) return j({ error: 'deregistered' }, 409);
-      const wrote = await store.upsertLedgerBackup({ restaurant_id, blob, blob_hash, updated_at: Date.now(), gen: gen || null, seg_count });
-      if (wrote === false) return j({ error: 'segments_missing' }, 409);
+      // 2026-12: 가게당 글자 수 상한에 머리도 넣는다(조각 합계 + 머리). 이 머리가 함께 지울 옛 세대(유예가 지난 다른 세대)는 빼고 센다.
+      const nowHead = Date.now();
+      const quotaH = segQuotaFor(restaurant_id, regRow, env);
+      const genStats = await store.segGenStats(restaurant_id);
+      const dropped = (s) => !!gen && s.gen !== gen && s.mx < nowHead - HEAD_SEG_GRACE_MS;
+      const keepChars = genStats.filter(s => !dropped(s)).reduce((a, s) => a + (Number(s.chars) || 0), 0);
+      if (keepChars + blob.length > quotaH.chars) return j({ error: 'backup_quota_exceeded', max_chars: quotaH.chars }, 400);
+      // 서버 전체 상한(2026-12): 늘어나는 쓰기만 막는다(같은 크기 이하로 덮어쓰기·줄이기는 그대로). 합계 행 고치기와 상한 판정은
+      // 쓰기와 같은 배치 안에서 한다(store.upsertLedgerBackup — 미리 읽은 값으로 빼지 않는다).
+      await store.ensureBackupTotal();
+      const wrote = await store.upsertLedgerBackup({ restaurant_id, blob, blob_hash, updated_at: nowHead, gen: gen || null, seg_count },
+        envInt(env, 'BACKUP_TOTAL_MAX_CHARS', BACKUP_TOTAL_MAX_CHARS_DEFAULT));
+      if (wrote === 'storage_full') return j({ error: 'backup_storage_full' }, 507);
+      if (wrote !== true) return j({ error: 'segments_missing' }, 409);
       return j({ ok: true });
     }
 
     if (path === '/api/ledger-backup/get' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
-      const authed = await verifyAuth(store, restaurant_id, b.auth_token);
+      const authed = validRestaurantId(restaurant_id) && await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const row = await store.getLedgerBackup(restaurant_id);
       // 다른 열쇠로 인수되기 전의 옛 백업은 새 주인에게 '없는 것'이다(beta.55 E-2 — 예전엔 인수 때 지워져
@@ -1605,13 +1947,13 @@ export async function handle(request, env, store) {
     // 소유 증명(auth_token) 필요(감사 항목 2). beta.55: 머리와 함께 조각(§4.13)도 지운다.
     // 응답은 예전과 같다 — 지울 것이 하나도 없으면 404, 있으면 {ok:true}.
     if (path === '/api/ledger-backup/delete' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
-      const authed = await verifyAuth(store, restaurant_id, b.auth_token);
+      const authed = validRestaurantId(restaurant_id) && await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const since = takeoverCutoff(await store.getPublicKey(restaurant_id));
-      const removed = await store.deleteLedgerBackup(restaurant_id, since);
+      const removed = await store.deleteLedgerBackup(restaurant_id, since); // 전체 합계도 같은 배치에서 뺀다
       if (!removed) return j({ error: 'not_found' }, 404);
       return j({ ok: true });
     }
@@ -1620,7 +1962,7 @@ export async function handle(request, env, store) {
     // 서버는 조각의 내용을 모른다(클라이언트가 자기 공개키로 암호화한 문자열). 조각은 세대(gen)로 묶이고,
     // 그 세대의 '머리'를 /api/ledger-backup(gen 포함)에 올리는 순간 다른 세대 조각은 같은 배치로 지워진다.
     if (path === '/api/ledger-backup/seg' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       const gen = String(b.gen == null ? '' : b.gen);
       const seg_no = b.seg_no;
@@ -1628,6 +1970,7 @@ export async function handle(request, env, store) {
       const blob_hash = b.blob_hash != null ? String(b.blob_hash) : '';
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
       if (tooLong(restaurant_id, MAX_STR) || tooLong(blob_hash, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
+      if (!validRestaurantId(restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
       if (!SEG_GEN_RE.test(gen)) return j({ error: 'invalid_gen' }, 400);
       if (!validSegNo(seg_no)) return j({ error: 'invalid_seg_no' }, 400);
       if (typeof blob !== 'string' || !blob) return j({ error: 'blob 필요' }, 400);
@@ -1639,10 +1982,11 @@ export async function handle(request, env, store) {
       // 가게당 조각 할당량(모든 세대 합계). 이미 있는 (gen,seg_no)를 다시 올리는 것은 행이 늘지 않으므로 행 수는 허용.
       // beta.60(S-10): 할당량은 가게 상태에 따라 다르다(segQuotaFor) — 실존 확인 가게는 1,000행(예전 그대로),
       // 미확인 가게는 250행·1,200만 자, 진단용 id는 2행·2만 자. 글자 수는 상한이 있는 가게만 센다.
-      const quota = segQuotaFor(restaurant_id, regRow);
+      // 2026-12: 실존 확인 가게에도 글자 수 상한(BACKUP_STORE_MAX_CHARS, 기본 6,000만 자)이 있고, 합계에 머리도 넣는다.
+      const quota = segQuotaFor(restaurant_id, regRow, env);
       const withChars = Number.isFinite(quota.chars);
       const rowsOk = (c) => c.exists || c.total < quota.rows;
-      const charsOk = (c) => !withChars || (c.chars - c.existingChars + blob.length) <= quota.chars;
+      const charsOk = (c) => !withChars || (c.chars - c.existingChars + blob.length + (c.headChars || 0)) <= quota.chars;
       let cnt = await store.countLedgerSegs(restaurant_id, gen, seg_no, withChars);
       if (!rowsOk(cnt) || !charsOk(cnt)) {
         // 상한에 닿았다: 24시간 넘게 손대지 않은 고아 세대(지금 올리는 세대·머리의 세대 제외)를 비우고 다시 센다.
@@ -1652,7 +1996,7 @@ export async function handle(request, env, store) {
         const stats = await store.segGenStats(restaurant_id);
         const evict = pickOrphanGens(stats, { headGen, keepGen: gen, keepTop: false, cutoff: evictCutoff });
         if (evict.length) {
-          await store.deleteSegGens(restaurant_id, evict, evictCutoff);
+          await store.deleteSegGens(restaurant_id, evict, evictCutoff); // 전체 합계도 같은 배치에서 뺀다
           cnt = await store.countLedgerSegs(restaurant_id, gen, seg_no, withChars);
         }
         if (rowsOk(cnt) && !charsOk(cnt))
@@ -1670,13 +2014,18 @@ export async function handle(request, env, store) {
           return j({ error: 'too_many_segments', max: quota.rows, reason: 'full' }, 400);
         }
       }
+      // 서버 전체 상한(2026-12): 늘어나는 쓰기만 막는다(같은 조각을 같은 크기 이하로 다시 올리는 것은 그대로). 합계 고치기·판정은
+      // 쓰기와 같은 배치 안에서(store.upsertLedgerSeg).
+      await store.ensureBackupTotal();
       const updated_at = Date.now();
-      await store.upsertLedgerSeg({ restaurant_id, gen, seg_no, blob, blob_hash: blob_hash || null, updated_at });
+      const wroteS = await store.upsertLedgerSeg({ restaurant_id, gen, seg_no, blob, blob_hash: blob_hash || null, updated_at },
+        envInt(env, 'BACKUP_TOTAL_MAX_CHARS', BACKUP_TOTAL_MAX_CHARS_DEFAULT));
+      if (wroteS !== true) return j({ error: 'backup_storage_full' }, 507);
       return j({ ok: true, updated_at });
     }
 
     if (path === '/api/ledger-backup/seg/get' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       const gen = String(b.gen == null ? '' : b.gen);
       const seg_nos = b.seg_nos;
@@ -1685,7 +2034,7 @@ export async function handle(request, env, store) {
       if (!SEG_GEN_RE.test(gen)) return j({ error: 'invalid_gen' }, 400);
       if (!Array.isArray(seg_nos) || seg_nos.length < 1 || seg_nos.length > MAX_SEG_GET || !seg_nos.every(validSegNo))
         return j({ error: 'invalid_seg_nos', max: MAX_SEG_GET }, 400);
-      const authed = await verifyAuth(store, restaurant_id, b.auth_token);
+      const authed = validRestaurantId(restaurant_id) && await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       // 휴지통 상태에서도 된다(v1 get과 같다 — 30일 복구 경로). 인수 전 옛 조각은 빠진다.
       const since = takeoverCutoff(await store.getPublicKey(restaurant_id));
@@ -1699,11 +2048,11 @@ export async function handle(request, env, store) {
     }
 
     if (path === '/api/ledger-backup/seg/list' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const restaurant_id = String(b.restaurant_id || '');
       if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
       if (tooLong(restaurant_id, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
-      const authed = await verifyAuth(store, restaurant_id, b.auth_token);
+      const authed = validRestaurantId(restaurant_id) && await verifyAuth(store, restaurant_id, b.auth_token);
       if (!authed) return j({ error: 'auth_required' }, 401);
       const since = takeoverCutoff(await store.getPublicKey(restaurant_id));
       const rows = await store.listLedgerSegs(restaurant_id);
@@ -1724,7 +2073,7 @@ export async function handle(request, env, store) {
     //   감사 항목 1(정직성 원칙): 어떤 모드의 응답에도 평문 OTP가 실려나가서는 안 되므로
     //   dev_otp는 AUTH_MODE==='dev'일 때만 포함하고, prod는 발송 성공 시 sent:true만 반환한다.
     if (path === '/api/agency/request-otp' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const email = String(b.email || '').trim();
       if (!email) return j({ error: 'email 필요' }, 400);
       if (tooLong(email, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
@@ -1734,8 +2083,11 @@ export async function handle(request, env, store) {
       const now = Date.now();
       // 저장 키는 이메일 해시(평문 미저장, §0) — EMAIL_PEPPER가 있으면 HMAC, 없으면 SHA-256.
       // 60초 재요청 스로틀도 해시 키 기준이며, 전환기에는 구 SHA-256 키 행도 함께 살핀다.
-      const email_hash = await emailKey(env, email);
-      const email_hash_legacy = await emailKeyLegacy(email);
+      // 2026-12: 해시는 **소문자로 맞춘 주소**로 만든다(대소문자만 바꾼 같은 편지함을 다른 사람으로 세지 않게 — 간격·예산·토큰 기록 모두).
+      //   발송은 사람이 적은 주소 그대로 한다. 이미 발급된 토큰은 토큰 해시로 찾으므로 영향이 없다.
+      const emailNorm = email.toLowerCase();
+      const email_hash = await emailKey(env, emailNorm);
+      const email_hash_legacy = await emailKeyLegacy(emailNorm);
       const existing = await store.getAgencyOtp(email_hash)
         || (email_hash_legacy !== email_hash ? await store.getAgencyOtp(email_hash_legacy) : null);
       // beta.55(D-3): 이메일 단위 60초 스로틀은 scope:'email' + 남은 초를 함께 알린다.
@@ -1751,23 +2103,34 @@ export async function handle(request, env, store) {
       //     실제로 나갔는지 알 수 없으므로 되돌리지 않는다(예산을 보수적으로 센다).
       const budgetKey = otpBudgetKey(new Date(now));
       let budgetReserved = false;
-      if (env.AUTH_MODE === 'prod') {
+      // 2026-12: 같은 주소(소문자 기준)로는 하루(UTC) OTP_PER_EMAIL_DAILY(기본 5)통까지만 보낸다. 넘으면 예전과 같은 스로틀 응답
+      //   (rate_limited·scope:'email')에 다음 날까지 남은 초를 싣는다. 실제로 메일을 보내는 prod에서만 센다.
+      const mailKey = 'otpmail_' + utcDay(now) + '_' + String(email_hash).slice(0, 16);
+      let mailReserved = false;
+      const releaseBudget = async () => {
+        if (budgetReserved) { budgetReserved = false; try { await store.releaseCounter(budgetKey); } catch (_) { /* 되돌리기 실패는 보수적으로 센 셈 — 무시 */ } }
+        if (mailReserved) { mailReserved = false; try { await store.releaseCounter(mailKey); } catch (_) { /* 같은 이유로 무시 */ } }
+      };
+      if (authMode === 'prod') {
+        const perEmail = envInt(env, 'OTP_PER_EMAIL_DAILY', OTP_PER_EMAIL_DAILY_DEFAULT);
+        try { mailReserved = perEmail > 0 && await store.reserveCounter(mailKey, perEmail); }
+        catch (e) {
+          console.error('agency-otp budget store unavailable: ' + ((e && e.message) || 'error'));
+          return j({ error: 'email_send_failed' }, 500);
+        }
+        if (!mailReserved) return j({ error: 'rate_limited', scope: 'email', retry_after_s: secondsToUtcMidnight(now) }, 429);
         const budget = Number(env.OTP_DAILY_BUDGET != null ? env.OTP_DAILY_BUDGET : OTP_DAILY_BUDGET_DEFAULT);
         if (Number.isFinite(budget)) {
-          if (budget <= 0) return j({ error: 'email_quota_exceeded' }, 429);
+          if (budget <= 0) { await releaseBudget(); return j({ error: 'email_quota_exceeded' }, 429); }
           try { budgetReserved = await store.reserveCounter(budgetKey, budget); }
           catch (e) {
             console.error('agency-otp budget store unavailable: ' + ((e && e.message) || 'error'));
+            await releaseBudget();
             return j({ error: 'email_send_failed' }, 500);
           }
-          if (!budgetReserved) return j({ error: 'email_quota_exceeded' }, 429);
+          if (!budgetReserved) { await releaseBudget(); return j({ error: 'email_quota_exceeded' }, 429); }
         }
       }
-      const releaseBudget = async () => {
-        if (!budgetReserved) return;
-        budgetReserved = false;
-        try { await store.releaseCounter(budgetKey); } catch (_) { /* 되돌리기 실패는 보수적으로 센 셈 — 무시 */ }
-      };
       // 예외 환원(beta.60 검증 보완): 발송 요청을 **보내기 전**에 던진 예외(OTP 행 쓰기 실패 등)는 메일이 나가지 않은 것이
       // 확실하므로 예약을 되돌린다. Resend 호출을 시작한 뒤의 예외·끊김은 나갔는지 알 수 없어 되돌리지 않는다
       // (예산 = 보낸 통수의 상한 — 모호하면 쓴 것으로 센다).
@@ -1779,8 +2142,8 @@ export async function handle(request, env, store) {
       // 전환기 정리: 구 SHA-256 키로 남아 있던 같은 이메일의 행은 지운다(같은 이메일에 두 행이
       // 살아남아 스로틀·시도 횟수가 갈라지지 않게).
       if (email_hash_legacy !== email_hash) await store.deleteAgencyOtp(email_hash_legacy);
-      if (env.AUTH_MODE === 'dev') return j({ ok: true, dev_otp: otp });
-      if (env.AUTH_MODE === 'prod') {
+      if (authMode === 'dev') return j({ ok: true, dev_otp: otp });
+      if (authMode === 'prod') {
         // 발송에 실패하면 방금 쓴 OTP 행을 되돌린다 — 남겨두면 60초 스로틀에 걸려 담당자가
         // 재시도조차 못 하는 블랙홀이 된다(행이 없으면 다음 요청이 곧바로 새 OTP를 발급받는다).
         if (!env.RESEND_API_KEY) {
@@ -1819,21 +2182,22 @@ export async function handle(request, env, store) {
     }
 
     if (path === '/api/agency/verify-otp' && request.method === 'POST') {
-      const b = await request.json();
+      const b = await readJson();
       const email = String(b.email || '').trim();
       const otp = String(b.otp || '');
       if (!email || !otp) return j({ error: 'email·otp 필요' }, 400);
       if (tooLong(email, MAX_STR) || tooLong(otp, 20)) return j({ error: '입력 길이 초과' }, 400);
       // 조회·삭제 모두 해시 키 기준(평문 미저장, §0). EMAIL_PEPPER 도입 전에 저장된 구
       // SHA-256 키 행도 찾아 처리한다(전환기 폴백 — 그 행의 키로 시도 증가·삭제를 수행).
-      const email_hash = await emailKey(env, email);
-      const email_hash_legacy = await emailKeyLegacy(email);
+      // 2026-12: 해시는 소문자로 맞춘 주소로 만든다(request-otp와 같다). 배포 직전에 대소문자 그대로 저장된 행(10분 안에 사라짐)도
+      //   찾을 수 있게 원래 표기의 해시도 뒤에 시도한다. 토큰 행에는 언제나 소문자 기준 해시를 남긴다.
+      const emailNorm = email.toLowerCase();
+      const email_hash = await emailKey(env, emailNorm);
+      const candidates = [email_hash, await emailKey(env, email), await emailKeyLegacy(emailNorm), await emailKeyLegacy(email)]
+        .filter((v, i, a) => a.indexOf(v) === i);
       let lookup_key = email_hash;
-      let row = await store.getAgencyOtp(email_hash);
-      if (!row && email_hash_legacy !== email_hash) {
-        row = await store.getAgencyOtp(email_hash_legacy);
-        if (row) lookup_key = email_hash_legacy;
-      }
+      let row = null;
+      for (const k of candidates) { row = await store.getAgencyOtp(k); if (row) { lookup_key = k; break; } }
       if (!row || row.expires_at < Date.now()) return j({ error: 'invalid_otp' }, 401);
       if (row.attempts >= OTP_MAX_ATTEMPTS) return j({ error: 'too_many_attempts' }, 429);
       // beta.55(E-4): 시도 횟수를 **비교하기 전에 원자적으로** 하나 올린다(attempts<5일 때만).
@@ -1861,7 +2225,7 @@ export async function handle(request, env, store) {
       // 이 값은 /api/submit이 요약에 실어 음식점 앱까지 전달하며, 사장님이 기관명과 대조한다.
       // 도메인은 verify-otp를 실제로 통과한 경우에만 생긴다 — pilot 모드처럼 OTP 검증 단계를
       // 건너뛰는 경로에는 토큰 자체가 없으므로 전달되는 도메인도 없다(null).
-      const email_domain = emailDomainOf(email);
+      const email_domain = emailDomainOf(emailNorm);
       await store.createAgencyToken({ token_hash, email_hash, email_domain, expires_at: Date.now() + AGENCY_TOKEN_TTL_MS });
       return j({ token });
     }
@@ -1882,47 +2246,59 @@ export async function handle(request, env, store) {
     // (부서별 독립 확인 — 한 부서의 확인이 기관 전체의 신뢰로 번지지 않게).
     // 서버는 '지문 계산'을 클라이언트에 맡기지 않고 등록된 공개키로 직접 재계산해 대조한다 —
     // 그래야 "확인했다"는 기록이 실제로 그 시점의 공개키를 가리킨다는 보증이 생긴다.
+    // 2026-12(사람 단위): 기록은 **확인한 사람**(토큰 행의 이메일 해시) 한 줄씩이다(agency_keycheck_person).
+    //   같은 메일 도메인에는 많은 사람이 있을 수 있어(전국 공무원·대학 공용 도메인 등), 남이 남긴 '확인함'이 내 화면에서
+    //   '확인 완료'로 보이거나 남이 내 기록을 덮어쓰면 안 된다. 쓰기는 언제나 **내 줄만** 만들고 고친다.
+    //   조회는 줄마다 mine(내가 확인했나)·key_hash(확인한 열쇠 전체 해시)·confirmed_at·registered_at(그 가게 열쇠가 등록된 시각)을
+    //   함께 준다 — 담당자 웹은 mine:true만 '확인 완료'로, key_hash가 다르거나 registered_at > confirmed_at이면 '열쇠가 바뀜'으로 본다.
+    //   예전 표(agency_keycheck·agency_keycheck_dom)의 기록은 누가 남겼는지 모르므로 언제나 '남의 기록'(mine:false)으로 읽는다.
     if (path === '/api/agency/keycheck' && request.method === 'POST') {
       const agencyRow = await verifyAgencyToken(store, request.headers.get('X-Agency-Token') || '');
       if (!agencyRow) return j({ error: 'agency_auth_required' }, 401);
-      const b = await request.json();
+      const b = await readJson();
       const institution = String(b.institution || ''), department = String(b.department || '');
       const restaurant_id = String(b.restaurant_id || ''), fingerprint = String(b.fingerprint || '').toUpperCase();
       if (!institution || !department || !restaurant_id || !fingerprint)
         return j({ error: 'institution·department·restaurant_id·fingerprint 필요' }, 400);
       if ([institution, department, restaurant_id, fingerprint].some(v => tooLong(v, MAX_STR)))
         return j({ error: '입력 길이 초과' }, 400);
+      if (!validRestaurantId(restaurant_id)) return j({ error: 'invalid_restaurant_id' }, 400);
       if (!FINGERPRINT_RE.test(fingerprint)) return j({ error: 'invalid_fingerprint' }, 400);
+      if ([institution, department].some(hasPersonalContact)) return j({ error: 'pii_in_field' }, 400);
       const row = await store.getPublicKey(restaurant_id);
       // 해제(휴지통) 상태는 담당자에게 '없는 가게'다 — 확인 기록을 새로 남길 대상이 아니다.
       if (!row || row.deregistered_at != null) return j({ error: 'not_found' }, 404);
       const current = await fingerprintOfSpki(row.public_key);
+      const key_hash = await keyHashOfSpki(row.public_key);
       if (current !== fingerprint) return j({ error: 'fingerprint_mismatch', current }, 409);
-      // beta.55(D-7): 이 (기관·부서·음식점)에 **이미 다른 지문으로 확인한 기록**이 있으면, 담당자가
-      // "기기 변경을 사장님과 통화로 확인했다"는 뜻으로 confirm_change:true를 보낼 때만 덮어쓴다.
-      // 예전에는 조용히 덮어써, 확인 이력이 '바뀐 열쇠'를 아무 표시 없이 승인한 것처럼 바뀌었다.
-      // 예전 값 자체는 돌려주지 않는다(다른 도메인이 남긴 기록일 수 있다) — 있었다는 사실만 알린다.
-      // 담당자 웹(confirmKey)은 409에 current가 화면 지문과 같으면 confirm_change:true로 다시 보낸다.
-      // beta.60(S-12): 확인 기록은 **도메인별로 따로** 둔다(agency_keycheck_dom, 키에 agency_domain 포함). 예전 표는
-      // (기관·부서·음식점)만 키라서, 다른 도메인 토큰이 같은 기관·부서명을 적어 확인하면 원래 도메인의 기록을 덮어써
-      // 그 도메인의 확인 목록에서 사라지게 할 수 있었다. 이전 기록 비교(D-7)도 **같은 도메인의 기록**과만 한다.
+      // beta.55(D-7): 이 (기관·부서·음식점)에 **이미 다른 열쇠로 확인한 기록**(내 기록, 없으면 같은 도메인의 가장 최근 남의 기록)이 있으면,
+      // 담당자가 "기기 변경을 사장님과 통화로 확인했다"는 뜻으로 confirm_change:true를 보낼 때만 내 줄을 쓴다.
+      // 2026-12: '다른 열쇠'는 지문 8글자가 아니라 열쇠 전체 해시(있으면)와 등록 시각(확인 뒤에 열쇠가 등록·교체됐나)으로 판정한다.
+      // 예전 값 자체는 돌려주지 않는다 — 있었다는 사실만 알린다. 남의 줄은 어떤 경우에도 고치지 않는다.
+      // beta.60(S-12) 도메인 결속은 그대로: 남의 기록도 **같은 도메인의 기록**만 본다.
       const kcDomain = emailDomainOf(agencyRow.email_domain);
-      const prevKc = await store.getKeycheck(institution, department, restaurant_id, kcDomain);
-      if (prevKc && prevKc.fingerprint && prevKc.fingerprint !== current && b.confirm_change !== true)
-        return j({ error: 'fingerprint_changed', current, had_previous: true }, 409);
-      // 확인 기록은 **그 도메인으로 인증한 담당자**의 것이다(F5). 기관·부서명은 담당자가 직접
-      // 적는 자칭 값이라, 남의 기관명을 적어 조회하면 그 부서의 확인 이력을 읽어갈 수 있었다
-      // (어느 음식점과 거래하는지 + 지문이 새는 경로). 저장 시 토큰 도메인을 함께 박아 두고
-      // 조회는 같은 도메인만 돌려준다. 도메인이 없는 구버전 토큰의 확인은 저장하지 않는다(어차피 조회되지 않는다).
-      await store.upsertKeycheck({
-        institution, department, restaurant_id, fingerprint: current,
-        agency_domain: kcDomain, checked_at: Date.now()
-      });
-      return j({ ok: true, fingerprint: current });
+      const myHash = agencyRow.email_hash != null ? String(agencyRow.email_hash) : '';
+      const prevKc = kcDomain ? await store.getKeycheckFor(institution, department, restaurant_id, kcDomain, myHash) : null;
+      const prevChanged = !!prevKc && (
+        (prevKc.key_hash ? prevKc.key_hash !== key_hash : (!!prevKc.fingerprint && prevKc.fingerprint !== current))
+        || Number(row.registered_at) > Number(prevKc.checked_at));
+      if (prevChanged && b.confirm_change !== true)
+        return j({ error: 'fingerprint_changed', current, key_hash, had_previous: true }, 409);
+      // 확인 기록은 **그 도메인으로 인증한 담당자 본인**의 것이다(F5 + 2026-12 사람 단위). 기관·부서명은 담당자가 직접
+      // 적는 자칭 값이라, 조회는 같은 도메인만 돌려준다. 도메인이 없는 구버전 토큰의 확인은 저장하지 않는다(어차피 조회되지 않는다).
+      const checked_at = Date.now();
+      if (kcDomain && myHash) {
+        await store.upsertKeycheckPerson({
+          institution, department, restaurant_id, email_hash: myHash, agency_domain: kcDomain,
+          fingerprint: current, key_hash, checked_at
+        });
+      }
+      return j({ ok: true, fingerprint: current, key_hash, confirmed_at: checked_at, mine: true });
     }
 
-    // 그 부서가 이미 확인해 둔 음식점 목록(재확인 안내를 끄기 위한 조회). 응답에는
-    // restaurant_id·fingerprint·checked_at만 담는다 — 인원·금액 등 다른 정보는 절대 싣지 않는다.
+    // 그 부서가 이미 확인해 둔 음식점 목록(재확인 안내를 끄기 위한 조회). 응답에는 가게마다 한 줄 —
+    // restaurant_id·fingerprint·checked_at(예전과 같음) + mine·key_hash·confirmed_at(=checked_at)·registered_at(2026-12)만 담는다.
+    // 인원·금액·다른 사람이 누구인지는 절대 싣지 않는다. 같은 가게에 여러 사람의 기록이 있으면 내 것, 없으면 같은 도메인의 가장 최근 남의 것.
     if (path === '/api/agency/keychecks' && request.method === 'GET') {
       const agencyRow = await verifyAgencyToken(store, request.headers.get('X-Agency-Token') || '');
       if (!agencyRow) return j({ error: 'agency_auth_required' }, 401);
@@ -1931,10 +2307,10 @@ export async function handle(request, env, store) {
       if (!institution || !department) return j({ error: 'institution·department 필요' }, 400);
       if (tooLong(institution, MAX_STR) || tooLong(department, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
       // 도메인 결속(F5): 토큰이 인증한 도메인의 기록만 돌려준다. `agency_domain`이 없는
-      // 레거시 행(2026-09 이전 기록)은 어느 도메인의 것인지 알 수 없으므로 돌려주지 않는다 —
-      // 담당자가 한 번 재확인하면 도메인이 채워져 다시 보인다(재확인 1회 비용 < 이력 유출).
-      const keychecks = await store.listKeychecks(institution, department, emailDomainOf(agencyRow.email_domain));
-      return j({ keychecks });
+      // 레거시 행(2026-09 이전 기록)은 어느 도메인의 것인지 알 수 없으므로 돌려주지 않는다.
+      const kcDomain = emailDomainOf(agencyRow.email_domain);
+      const rows = kcDomain ? await store.listKeycheckRows(institution, department, kcDomain, agencyRow.email_hash != null ? String(agencyRow.email_hash) : '') : [];
+      return j({ keychecks: pickKeychecks(rows) });
     }
 
     // ── 관리자 통계 API (비밀번호 보호, 비식별 집계만 노출) ──
@@ -2030,7 +2406,7 @@ export async function handle(request, env, store) {
         // isDereg — 효과는 사장님의 /api/deregister와 **똑같다**(deregistered_at만 기록, 행·연락처·
         // 원장 백업·미수령 신청은 그대로). 다른 점은 ① 이미 휴지통이면 시각을 덮어쓰지 않는다(30일 유예를
         // 운영자가 늘리지 못하게) ② 감사 기록(admin_action_log)을 같은 배치로 남긴다는 것뿐이다.
-        const b = await request.json();
+        const b = await readJson();
         const restaurant_id = String((b && b.restaurant_id) || '');
         const confirm_id = String((b && b.confirm_id) || '');
         const reason_code = String((b && b.reason_code) || '');
@@ -2038,6 +2414,8 @@ export async function handle(request, env, store) {
         if (!restaurant_id) return j({ error: 'restaurant_id 필요' }, 400);
         if (tooLong(restaurant_id, MAX_STR)) return j({ error: '입력 길이 초과' }, 400);
         if (confirm_id !== restaurant_id) return j({ error: 'confirm_mismatch' }, 400);
+        // 2026-12: 모양이 틀린 식별번호는 받지 않는다 — 다만 이 규칙 이전에 생긴 그런 행이 남아 있으면 휴지통에는 넣을 수 있게 둔다.
+        if (!validRestaurantId(restaurant_id) && !(await store.getPublicKey(restaurant_id))) return j({ error: 'invalid_restaurant_id' }, 400);
         if (!ADMIN_DEREGISTER_REASONS.includes(reason_code)) return j({ error: 'invalid_reason' }, 400);
         if (memo.length > ADMIN_MEMO_MAX) return j({ error: 'invalid_memo' }, 400);
         if (memo && memoHasPersonalInfo(memo)) return j({ error: 'no_personal_info' }, 400);
@@ -2067,7 +2445,7 @@ export async function handle(request, env, store) {
     // 자유 입력이므로 저장은 그대로 하되 응답·로그에 내용을 반영하지 않는다. 스팸 방지 레이트리밋.
     if (path === '/api/feedback' && request.method === 'POST') {
       if (!checkFeedbackRateLimit(request)) return j({ error: 'rate_limited' }, 429);
-      const b = await request.json();
+      const b = await readJson();
       const role = String(b.role || '');
       const message = String(b.message || '');
       const contact = b.contact != null ? String(b.contact) : '';
@@ -2079,12 +2457,19 @@ export async function handle(request, env, store) {
       // beta.60(S-D2, 결정 2): 휴대전화(01x)만 막던 것을 유선전화·공백/점 구분·국가번호 표기·이메일 주소까지 넓혔다
       // (운영자 메모와 같은 규칙 hasPersonalContact). 응답 형태는 예전과 같다. 이미 저장된 행은 건드리지 않는다(180일 cron 몫).
       if (hasPersonalContact(message) || hasPersonalContact(contact)) return j({ error: 'no_personal_info' }, 400);
+      // 2026-12: 하루(UTC) 전체 상한(FEEDBACK_DAILY_MAX, 기본 200) — 도배가 운영 화면의 의견 목록을 덮지 않게.
+      const fbMax = envInt(env, 'FEEDBACK_DAILY_MAX', FEEDBACK_DAILY_MAX_DEFAULT);
+      const nowFb = Date.now();
+      if (fbMax <= 0 || !(await store.reserveCounter('feedback_day_' + utcDay(nowFb), fbMax)))
+        return j({ error: 'rate_limited', scope: 'daily', retry_after_s: secondsToUtcMidnight(nowFb) }, 429);
       await store.insertFeedback({ id: uuid(), role, message, contact: contact || null, created_at: Date.now() });
       return j({ ok: true });
     }
 
     return j({ error: 'not found' }, 404);
   } catch (e) {
+    // 깨진 JSON 본문(2026-12): 서버 고장이 아니라 요청 오류다 — 400으로 알리고 로그는 남기지 않는다(본문 조각 유출 방지).
+    if (e && e.code === 'invalid_json') return json(env, request, { error: 'invalid_json' }, 400);
     // 예외 객체 전체를 찍으면 스택·요청 본문 조각(개인정보 포함 가능)이 로그로 흘러갈 수 있다 —
     // 메시지만 남긴다(F-16).
     console.error(e && e.message);
@@ -2093,6 +2478,23 @@ export async function handle(request, env, store) {
 }
 
 // ── D1 store (운영) ──
+// 서버 전체 백업 글자 수의 실제 값(머리·조각·보관 칸 머리·보관 칸 조각). 표 이름은 상수 — 사용자 값이 들어가지 않는다.
+const BACKUP_TOTAL_SUM_SQL =
+  '(SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg)' +
+  ' + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive_seg)';
+// 표·컬럼이 아직 없는 DB(마이그레이션 전)인가 — D1("D1_ERROR: no such table: x: SQLITE_ERROR")·node:sqlite·메모리 모두 같은 문구.
+function isTableMissing(e, name) { return new RegExp('no such (table|column):?\\s*' + name, 'i').test(String((e && e.message) || e || '')); }
+function isColumnMissing(e) { return /no such column|has no column named/i.test(String((e && e.message) || e || '')); }
+// seen_* 표 기록(마지막으로 본 시각 포함). table·col은 이 파일의 상수만 넘긴다.
+async function seenUpsert(DB, table, col, val) {
+  try {
+    await DB.prepare('INSERT INTO ' + table + ' (' + col + ',last_seen_at) VALUES (?,?) ON CONFLICT(' + col + ') DO UPDATE SET last_seen_at=excluded.last_seen_at')
+      .bind(val, Date.now()).run();
+  } catch (e) {
+    if (!isColumnMissing(e)) throw e;
+    await DB.prepare('INSERT OR IGNORE INTO ' + table + ' (' + col + ') VALUES (?)').bind(val).run();
+  }
+}
 export function makeD1Store(DB) {
   return {
     async registerKey(r) {
@@ -2122,7 +2524,8 @@ export function makeD1Store(DB) {
     async getPublicKey(id) {
       // taken_over_at(beta.55): 다른 열쇠 인수 시각 — 그보다 오래된 백업은 새 주인에게 보이지 않는다.
       // verified(beta.60 S-10): 조각 백업 할당량(segQuotaFor)이 실존 확인 여부를 본다.
-      return await DB.prepare('SELECT restaurant_id,restaurant_name,public_key,contact_kakao,contact_email,district,deregistered_at,taken_over_at,verified FROM public_key_registry WHERE restaurant_id=?').bind(id).first();
+      // registered_at(2026-12): 지문 확인 기록의 '확인 뒤 열쇠가 바뀌었나' 판정(키 교체·인수 때 새로 쓰이고 같은 열쇠 재활성 때는 그대로).
+      return await DB.prepare('SELECT restaurant_id,restaurant_name,public_key,registered_at,contact_kakao,contact_email,district,deregistered_at,taken_over_at,verified FROM public_key_registry WHERE restaurant_id=?').bind(id).first();
     },
     // 등록 해제 = 30일 휴지통(§4.12). 행·연락처·원장 백업을 지우지 않고 표시만 남긴다 —
     // 담당자에게는 즉시 '없는 가게'가 되고(활성 필터), 30일 뒤 cron이 실제로 지운다.
@@ -2246,16 +2649,25 @@ export function makeD1Store(DB) {
     // 문장을 따로 실행하면 blob 삽입 실패 시 "요약만 있고 암호문이 없는" 고아 행이 남는다 —
     // 수신함(JOIN)에는 안 보이는데 재전송은 dedupe로 막히는 막다른 길이라 반드시 한 배치여야 한다.
     // agency_domain: 인증된 기관 이메일의 도메인(로컬파트 없음 — 개인정보 아님, §4.11).
-    async insertSubmission({ summary: s, blob: b, consent: c }) {
+    // sender_key(보완 V1): 보낸 사람별 대기 상한용 키(이메일 해시에서 만든 값 — 평문 아님). 컬럼이 없는 DB(마이그레이션 전)면 빼고 쓴다.
+    async insertSubmission({ summary: s, blob: b, consent: c }, noSenderCol) {
+      const withSender = !noSenderCol;
       const stmts = [
-        DB.prepare('INSERT INTO deposit_summary (id,institution,department,restaurant_id,restaurant_name,year_month,total_amount,member_count,batch_hash,dedupe_key,status,created_at,agency_domain) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-          .bind(s.id, s.institution, s.department, s.restaurant_id, s.restaurant_name, s.year_month, s.total_amount, s.member_count, s.batch_hash, s.dedupe_key != null ? s.dedupe_key : null, s.status, s.created_at, s.agency_domain != null ? s.agency_domain : null),
+        (withSender
+          ? DB.prepare('INSERT INTO deposit_summary (id,institution,department,restaurant_id,restaurant_name,year_month,total_amount,member_count,batch_hash,dedupe_key,status,created_at,agency_domain,sender_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          : DB.prepare('INSERT INTO deposit_summary (id,institution,department,restaurant_id,restaurant_name,year_month,total_amount,member_count,batch_hash,dedupe_key,status,created_at,agency_domain) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)'))
+          .bind(s.id, s.institution, s.department, s.restaurant_id, s.restaurant_name, s.year_month, s.total_amount, s.member_count, s.batch_hash, s.dedupe_key != null ? s.dedupe_key : null, s.status, s.created_at, s.agency_domain != null ? s.agency_domain : null,
+            ...(withSender ? [s.sender_key != null ? s.sender_key : null] : [])),
         DB.prepare('INSERT INTO encrypted_blob (id,summary_id,restaurant_id,ciphertext,delivered,created_at) VALUES (?,?,?,?,?,?)')
           .bind(b.id, b.summary_id, b.restaurant_id, b.ciphertext, b.delivered, b.created_at)
       ];
       if (c) stmts.push(DB.prepare('INSERT INTO consent_log (id,institution,department,year_month,agency_email_hash,consented_at) VALUES (?,?,?,?,?,?)')
         .bind(c.id, c.institution, c.department, c.year_month, c.agency_email_hash || null, c.consented_at));
-      await DB.batch(stmts);
+      try { await DB.batch(stmts); }
+      catch (e) {
+        if (withSender && isColumnMissing(e)) return this.insertSubmission({ summary: s, blob: b, consent: c }, true);
+        throw e;
+      }
     },
     // 고아 요약 복구 전용(암호문만 뒤늦게 채워 넣는 경로). 문장 하나라 그 자체로 원자적이다.
     async insertBlob(b) {
@@ -2303,6 +2715,23 @@ export function makeD1Store(DB) {
       const r = await DB.prepare("SELECT COUNT(*) c FROM deposit_summary s JOIN encrypted_blob b ON b.summary_id=s.id WHERE s.restaurant_id=? AND s.status='PENDING' AND s.created_at>?")
         .bind(restaurant_id, cutoff).first();
       return (r && r.c) || 0;
+    },
+    // 같은 필터 + 보낸 사람의 메일 도메인(2026-12, 도메인별 대기 상한). domain이 없으면(토큰 없는 제출) '도메인 없음' 묶음.
+    // 보완 V1: domain은 조직 도메인 — 그 도메인 자체이거나 그 하위 도메인('.' + domain으로 끝남)인 건을 함께 센다.
+    async inboxCountByDomain(restaurant_id, domain) {
+      const cutoff = Date.now() - PENDING_TTL_MS;
+      const r = domain
+        ? await DB.prepare("SELECT COUNT(*) c FROM deposit_summary s JOIN encrypted_blob b ON b.summary_id=s.id WHERE s.restaurant_id=? AND s.status='PENDING' AND s.created_at>? AND (s.agency_domain=? OR (length(s.agency_domain)>length(?) AND substr(s.agency_domain, -(length(?)+1))=('.' || ?)))").bind(restaurant_id, cutoff, domain, domain, domain, domain).first()
+        : await DB.prepare("SELECT COUNT(*) c FROM deposit_summary s JOIN encrypted_blob b ON b.summary_id=s.id WHERE s.restaurant_id=? AND s.status='PENDING' AND s.created_at>? AND s.agency_domain IS NULL").bind(restaurant_id, cutoff).first();
+      return (r && r.c) || 0;
+    },
+    // 같은 필터 + 보낸 사람 키(보완 V1). 컬럼이 없으면(마이그레이션 전) 0 — 그때는 조직 도메인·가게 상한만 걸린다.
+    async inboxCountBySender(restaurant_id, sender_key) {
+      const cutoff = Date.now() - PENDING_TTL_MS;
+      try {
+        const r = await DB.prepare("SELECT COUNT(*) c FROM deposit_summary s JOIN encrypted_blob b ON b.summary_id=s.id WHERE s.restaurant_id=? AND s.status='PENDING' AND s.created_at>? AND s.sender_key=?").bind(restaurant_id, cutoff, sender_key).first();
+        return (r && r.c) || 0;
+      } catch (e) { if (isColumnMissing(e)) return 0; throw e; }
     },
     async setStatus(summary_id, status) {
       // 상태 전이 가드: PENDING인 건만 전이 가능. 영향 row 0이면 이미 처리·만료된 것.
@@ -2359,26 +2788,43 @@ export function makeD1Store(DB) {
     // 머리 행의 gen 컬럼에는 이번 업로드의 gen을 그대로 적는다 — gen 없는 v1 업로드는 NULL로 되돌린다
     // (그 머리는 조각을 가리키지 않는다). 고아 조각 정리가 이 값으로 '머리의 세대'를 정확히 지킨다.
     // beta.60(S-9): ① 다른 세대 조각은 **최근 HEAD_SEG_GRACE_MS 동안 아무도 쓰지 않은 세대만** 지운다(진행 중인 다른
-    //   세션의 업로드 보호). ② seg_count가 오면 그 세대의 조각 0..seg_count-1이 **모두 있을 때만** 머리를 쓰고 지운다
-    //   (두 문장 모두 같은 조건 — 한 트랜잭션이라 같은 값으로 평가된다). 반환: 머리를 썼으면 true.
-    async upsertLedgerBackup(b) {
+    //   세션의 업로드 보호). ② seg_count가 오면 그 세대의 조각 0..seg_count-1이 **모두 있을 때만** 머리를 쓰고 지운다.
+    // 2026-12(전체 합계): 합계 행을 **같은 배치 안에서** 실제로 바뀌는 양(새 머리 - 옛 머리 - 이 배치가 지우는 옛 세대 조각)만큼
+    //   고친다 — 미리 읽어 둔 값으로 빼면, 그 사이 같은 가게의 다른 요청이 옛 세대를 다시 써서 지워지지 않을 때 합계가 실제보다 작아진다.
+    //   늘어나는 쓰기는 고친 합계가 limit 이하일 때만 쓰고, 못 쓰면 같은 배치에서 되돌린다(전부 한 트랜잭션).
+    //   반환: true(썼다) | 'segments_missing'(seg_count 조건) | 'storage_full'(전체 상한).
+    async upsertLedgerBackup(b, limit) {
       const g = b.gen ? String(b.gen) : null;
+      const rid = b.restaurant_id, len = String(b.blob).length;
       const upsertTail = ' ON CONFLICT(restaurant_id) DO UPDATE SET blob=excluded.blob, blob_hash=excluded.blob_hash, updated_at=excluded.updated_at, gen=excluded.gen';
-      if (!g) {
-        await DB.prepare('INSERT INTO ledger_backup (restaurant_id,blob,blob_hash,updated_at,gen) VALUES (?,?,?,?,?)' + upsertTail)
-          .bind(b.restaurant_id, b.blob, b.blob_hash, b.updated_at, null).run();
-        return true;
+      const n = g && b.seg_count != null ? Number(b.seg_count) : null;
+      const seg = n == null ? '1=1' : '(SELECT COUNT(*) FROM ledger_backup_seg WHERE restaurant_id=? AND gen=? AND seg_no>=0 AND seg_no<?)=?';
+      const segA = n == null ? [] : [rid, g, n, n];
+      const stale = 'restaurant_id=? AND gen<>? AND gen IN (SELECT gen FROM ledger_backup_seg WHERE restaurant_id=? GROUP BY gen HAVING MAX(updated_at)<?)';
+      const staleA = g ? [rid, g, rid, b.updated_at - HEAD_SEG_GRACE_MS] : [];
+      const delta = '((? - COALESCE((SELECT length(blob) FROM ledger_backup WHERE restaurant_id=?),0))' +
+        (g ? ' - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg WHERE ' + stale + ')' : '') + ')';
+      const deltaA = [len, rid, ...staleA];
+      const ok = limit == null ? '1=1' : '(' + delta + ' <= 0 OR (SELECT count FROM stats_counter WHERE name=?) <= ?)';
+      const okA = limit == null ? [] : [...deltaA, BACKUP_TOTAL_COUNTER, limit];
+      const wrote = 'EXISTS (SELECT 1 FROM ledger_backup WHERE restaurant_id=? AND updated_at=? AND gen IS ? AND length(blob)=?)';
+      const wroteA = [rid, b.updated_at, g, len];
+      const stmts = [
+        DB.prepare('UPDATE stats_counter SET count=MAX(0, count + ' + delta + ') WHERE name=? AND ' + seg).bind(...deltaA, BACKUP_TOTAL_COUNTER, ...segA),
+        DB.prepare('INSERT INTO ledger_backup (restaurant_id,blob,blob_hash,updated_at,gen) SELECT ?,?,?,?,? WHERE ' + seg + ' AND ' + ok + upsertTail)
+          .bind(rid, b.blob, b.blob_hash, b.updated_at, g, ...segA, ...okA)
+      ];
+      if (g) stmts.push(DB.prepare('DELETE FROM ledger_backup_seg WHERE ' + stale + ' AND ' + wrote).bind(...staleA, ...wroteA));
+      // 못 썼으면(상한) 첫 문장의 더하기를 되돌린다 — 머리·조각이 그대로라 같은 식이 같은 값이다.
+      stmts.push(DB.prepare('UPDATE stats_counter SET count=MAX(0, count - ' + delta + ') WHERE name=? AND ' + seg + ' AND NOT ' + wrote)
+        .bind(...deltaA, BACKUP_TOTAL_COUNTER, ...segA, ...wroteA));
+      const res = await DB.batch(stmts);
+      if (res && res[1] && res[1].meta && res[1].meta.changes > 0) return true;
+      if (n != null) {
+        const c = await DB.prepare('SELECT COUNT(*) c FROM ledger_backup_seg WHERE restaurant_id=? AND gen=? AND seg_no>=0 AND seg_no<?').bind(rid, g, n).first();
+        if (!c || Number(c.c) !== n) return 'segments_missing';
       }
-      const n = b.seg_count != null ? Number(b.seg_count) : null;
-      const cond = n == null ? '1=1' : '(SELECT COUNT(*) FROM ledger_backup_seg WHERE restaurant_id=? AND gen=? AND seg_no>=0 AND seg_no<?)=?';
-      const condArgs = n == null ? [] : [b.restaurant_id, g, n, n];
-      const res = await DB.batch([
-        DB.prepare('DELETE FROM ledger_backup_seg WHERE restaurant_id=? AND gen<>? AND gen IN (SELECT gen FROM ledger_backup_seg WHERE restaurant_id=? GROUP BY gen HAVING MAX(updated_at)<?) AND ' + cond)
-          .bind(b.restaurant_id, g, b.restaurant_id, b.updated_at - HEAD_SEG_GRACE_MS, ...condArgs),
-        DB.prepare('INSERT INTO ledger_backup (restaurant_id,blob,blob_hash,updated_at,gen) SELECT ?,?,?,?,? WHERE ' + cond + upsertTail)
-          .bind(b.restaurant_id, b.blob, b.blob_hash, b.updated_at, g, ...condArgs)
-      ]);
-      return !!(res && res[1] && res[1].meta && res[1].meta.changes > 0);
+      return 'storage_full';
     },
     // gen은 서버 안에서만 쓴다(/api/ledger-backup/get 응답은 blob·blob_hash·updated_at 그대로).
     async getLedgerBackup(restaurant_id) {
@@ -2386,25 +2832,55 @@ export function makeD1Store(DB) {
     },
     // 머리와 조각을 한 배치로 지운다. since(인수 시각)가 있으면 그 뒤에 쓰인 것만 — 인수 전 옛 백업은
     // 새 주인이 지울 수 있는 '자기 것'이 아니다(cron 몫). 반환: 하나라도 지웠으면 true.
+    // 2026-12: 전체 합계는 같은 배치 안에서 지워지는 바로 그 행들의 글자 수만큼 뺀다.
     async deleteLedgerBackup(restaurant_id, since = 0) {
       const res = await DB.batch([
+        DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup WHERE restaurant_id=? AND updated_at>=?) - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg WHERE restaurant_id=? AND updated_at>=?)) WHERE name=?')
+          .bind(restaurant_id, since, restaurant_id, since, BACKUP_TOTAL_COUNTER),
         DB.prepare('DELETE FROM ledger_backup WHERE restaurant_id=? AND updated_at>=?').bind(restaurant_id, since),
         DB.prepare('DELETE FROM ledger_backup_seg WHERE restaurant_id=? AND updated_at>=?').bind(restaurant_id, since)
       ]);
-      return (res || []).some(x => x && x.meta && x.meta.changes > 0);
+      return (res || []).slice(1).some(x => x && x.meta && x.meta.changes > 0);
     },
     // ── 조각 백업(§4.13) ──
     // withChars(beta.60 S-10): 글자 수 할당량이 있는 가게만 length(blob) 합계를 센다(큰 가게에서 본문을 읽지 않게).
+    // 2026-12: 글자 수를 셀 때는 그 가게 머리의 길이(headChars)도 함께 돌려준다(가게당 상한 = 조각 합계 + 머리).
     async countLedgerSegs(restaurant_id, gen, seg_no, withChars) {
       const sql = withChars
-        ? 'SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN gen=? AND seg_no=? THEN 1 ELSE 0 END),0) e, COALESCE(SUM(length(blob)),0) ch, COALESCE(SUM(CASE WHEN gen=? AND seg_no=? THEN length(blob) ELSE 0 END),0) ech FROM ledger_backup_seg WHERE restaurant_id=?'
+        ? 'SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN gen=? AND seg_no=? THEN 1 ELSE 0 END),0) e, COALESCE(SUM(length(blob)),0) ch, COALESCE(SUM(CASE WHEN gen=? AND seg_no=? THEN length(blob) ELSE 0 END),0) ech, (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup WHERE restaurant_id=?) hch FROM ledger_backup_seg WHERE restaurant_id=?'
         : 'SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN gen=? AND seg_no=? THEN 1 ELSE 0 END),0) e FROM ledger_backup_seg WHERE restaurant_id=?';
-      const r = await (withChars ? DB.prepare(sql).bind(gen, seg_no, gen, seg_no, restaurant_id) : DB.prepare(sql).bind(gen, seg_no, restaurant_id)).first();
-      return { total: (r && r.c) || 0, exists: !!(r && r.e), chars: Number(r && r.ch) || 0, existingChars: Number(r && r.ech) || 0 };
+      const r = await (withChars ? DB.prepare(sql).bind(gen, seg_no, gen, seg_no, restaurant_id, restaurant_id) : DB.prepare(sql).bind(gen, seg_no, restaurant_id)).first();
+      return { total: (r && r.c) || 0, exists: !!(r && r.e), chars: Number(r && r.ch) || 0, existingChars: Number(r && r.ech) || 0, headChars: Number(r && r.hch) || 0 };
     },
-    async upsertLedgerSeg(x) {
-      await DB.prepare('INSERT INTO ledger_backup_seg (restaurant_id,gen,seg_no,blob,blob_hash,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(restaurant_id,gen,seg_no) DO UPDATE SET blob=excluded.blob, blob_hash=excluded.blob_hash, updated_at=excluded.updated_at')
-        .bind(x.restaurant_id, x.gen, x.seg_no, x.blob, x.blob_hash, x.updated_at).run();
+    // ── 서버 전체 백업 글자 수(2026-12) ── stats_counter의 한 행(backup_chars_total). 쓰고 지우는 배치가 그 안에서 실제로 바뀌는
+    //   양만큼 고친다(upsertLedgerSeg·upsertLedgerBackup·deleteLedgerBackup·deleteSegGens·일일 정리). 행이 없으면(배포 직후) 쓰기 전에
+    //   실제 합계로 한 번 만든다(ensureBackupTotal). 일일 정리 회차가 recomputeBackupTotal로 다시 맞춘다(안전망).
+    async ensureBackupTotal() {
+      const has = await DB.prepare('SELECT 1 c FROM stats_counter WHERE name=?').bind(BACKUP_TOTAL_COUNTER).first();
+      if (!has) await DB.prepare('INSERT OR IGNORE INTO stats_counter (name,count) VALUES (?, ' + BACKUP_TOTAL_SUM_SQL + ')').bind(BACKUP_TOTAL_COUNTER).run();
+    },
+    async recomputeBackupTotal() {
+      await DB.prepare('INSERT INTO stats_counter (name,count) VALUES (?, ' + BACKUP_TOTAL_SUM_SQL + ') ON CONFLICT(name) DO UPDATE SET count=excluded.count').bind(BACKUP_TOTAL_COUNTER).run();
+      const r = await DB.prepare('SELECT count FROM stats_counter WHERE name=?').bind(BACKUP_TOTAL_COUNTER).first();
+      return Number(r && r.count) || 0;
+    },
+    // 조각 1개 upsert + 같은 배치에서 합계 고치기(새 길이 - 같은 자리의 옛 길이). 늘어나는 쓰기는 고친 합계가 limit 이하일 때만 쓰고,
+    // 못 쓰면 같은 배치에서 되돌린다. 반환: true | 'storage_full'.
+    async upsertLedgerSeg(x, limit) {
+      const len = String(x.blob).length;
+      const d = '(? - COALESCE((SELECT length(blob) FROM ledger_backup_seg WHERE restaurant_id=? AND gen=? AND seg_no=?),0))';
+      const dA = [len, x.restaurant_id, x.gen, x.seg_no];
+      const ok = limit == null ? '1=1' : '(' + d + ' <= 0 OR (SELECT count FROM stats_counter WHERE name=?) <= ?)';
+      const okA = limit == null ? [] : [...dA, BACKUP_TOTAL_COUNTER, limit];
+      const res = await DB.batch([
+        DB.prepare('UPDATE stats_counter SET count=MAX(0, count + ' + d + ') WHERE name=?').bind(...dA, BACKUP_TOTAL_COUNTER),
+        DB.prepare('INSERT INTO ledger_backup_seg (restaurant_id,gen,seg_no,blob,blob_hash,updated_at) SELECT ?,?,?,?,?,? WHERE ' + ok +
+          ' ON CONFLICT(restaurant_id,gen,seg_no) DO UPDATE SET blob=excluded.blob, blob_hash=excluded.blob_hash, updated_at=excluded.updated_at')
+          .bind(x.restaurant_id, x.gen, x.seg_no, x.blob, x.blob_hash, x.updated_at, ...okA),
+        // 썼으면 같은 자리 길이 = 새 길이라 d=0(되돌릴 것 없음), 못 썼으면 d가 그대로라 첫 문장을 되돌린다.
+        DB.prepare('UPDATE stats_counter SET count=MAX(0, count - ' + d + ') WHERE name=? AND ' + d + ' > 0').bind(...dA, BACKUP_TOTAL_COUNTER, ...dA)
+      ]);
+      return res && res[1] && res[1].meta && res[1].meta.changes > 0 ? true : 'storage_full';
     },
     async getLedgerSegs(restaurant_id, gen, seg_nos) {
       if (!seg_nos.length) return [];
@@ -2419,17 +2895,23 @@ export function makeD1Store(DB) {
       return r.results || [];
     },
     // 한 가게의 세대별 최근 updated_at(고아 판정용 — 본문 없음).
+    // 2026-12: 세대별 글자 수(chars)도 함께(머리 상한·전체 합계 보정용).
     async segGenStats(restaurant_id) {
-      const r = await DB.prepare('SELECT gen, MAX(updated_at) AS mx FROM ledger_backup_seg WHERE restaurant_id=? GROUP BY gen')
+      const r = await DB.prepare('SELECT gen, MAX(updated_at) AS mx, COALESCE(SUM(length(blob)),0) AS ch FROM ledger_backup_seg WHERE restaurant_id=? GROUP BY gen')
         .bind(restaurant_id).all();
-      return (r.results || []).map(x => ({ gen: x.gen, mx: Number(x.mx) }));
+      return (r.results || []).map(x => ({ gen: x.gen, mx: Number(x.mx), chars: Number(x.ch) || 0 }));
     },
     // 고른 세대의 조각 중 cutoff보다 오래된 행만 지운다(바인딩: restaurant_id·cutoff 2개 + gen 최대 97개 = 99).
+    // 2026-12: 청크마다 [합계에서 지울 행 글자 수 빼기, 지우기]를 한 배치로(같은 조건 — 같은 행). 첫 문장 바인딩 = 2 + 97 + 이름 1 = 100.
     async deleteSegGens(restaurant_id, gens, cutoff) {
       for (const part of chunkIds(gens, CLEANUP_CHUNK - 2)) {
         const ph = part.map(() => '?').join(',');
-        await DB.prepare('DELETE FROM ledger_backup_seg WHERE restaurant_id=? AND updated_at<? AND gen IN (' + ph + ')')
-          .bind(restaurant_id, cutoff, ...part).run();
+        const where = 'restaurant_id=? AND updated_at<? AND gen IN (' + ph + ')';
+        await DB.batch([
+          DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg WHERE ' + where + ')) WHERE name=?')
+            .bind(restaurant_id, cutoff, ...part, BACKUP_TOTAL_COUNTER),
+          DB.prepare('DELETE FROM ledger_backup_seg WHERE ' + where).bind(restaurant_id, cutoff, ...part)
+        ]);
       }
     },
     // ── 기관 OTP ──
@@ -2503,10 +2985,50 @@ export function makeD1Store(DB) {
         .bind(agency_domain, institution, department, institution, department, agency_domain).all();
       return (r.results || []).map(x => ({ restaurant_id: x.restaurant_id, fingerprint: x.fingerprint, checked_at: x.checked_at }));
     },
+    // ── 사람 단위 지문 확인 기록(2026-12, agency_keycheck_person) ──
+    // 쓰기는 이 표에만(키 = 기관·부서·가게·확인한 사람의 이메일 해시). 예전 두 표는 읽기만 하며 언제나 '남의 기록'(mine 0)이다.
+    // 표가 없으면(마이그레이션 전 서버) 예전 도메인 표에 쓰고 예전 표만 읽는다 — 배포 순서가 어긋나도 확인 절차가 멈추지 않게.
+    async upsertKeycheckPerson(k) {
+      try {
+        await DB.prepare('INSERT INTO agency_keycheck_person (institution,department,restaurant_id,email_hash,agency_domain,fingerprint,key_hash,checked_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(institution,department,restaurant_id,email_hash) DO UPDATE SET agency_domain=excluded.agency_domain, fingerprint=excluded.fingerprint, key_hash=excluded.key_hash, checked_at=excluded.checked_at')
+          .bind(k.institution, k.department, k.restaurant_id, k.email_hash, k.agency_domain, k.fingerprint, k.key_hash != null ? k.key_hash : null, k.checked_at).run();
+      } catch (e) {
+        if (!isTableMissing(e, 'agency_keycheck_person')) throw e;
+        await this.upsertKeycheck(k);
+      }
+    },
+    // 후보 행(가게별로 여러 줄일 수 있다): {restaurant_id, fingerprint, key_hash, checked_at, mine, registered_at}. 고르기는 pickKeychecks.
+    async listKeycheckRows(institution, department, agency_domain, email_hash, restaurant_id) {
+      if (!agency_domain) return [];
+      const one = restaurant_id != null;
+      const legacy =
+        'SELECT d.restaurant_id, d.fingerprint, NULL AS key_hash, d.checked_at, 0 AS mine FROM agency_keycheck_dom d WHERE d.agency_domain=? AND d.institution=? AND d.department=?' + (one ? ' AND d.restaurant_id=?' : '') +
+        ' UNION ALL SELECT k.restaurant_id, k.fingerprint, NULL, k.checked_at, 0 FROM agency_keycheck k WHERE k.institution=? AND k.department=? AND k.agency_domain=?' + (one ? ' AND k.restaurant_id=?' : '') +
+        ' AND NOT EXISTS (SELECT 1 FROM agency_keycheck_dom d2 WHERE d2.agency_domain=k.agency_domain AND d2.institution=k.institution AND d2.department=k.department AND d2.restaurant_id=k.restaurant_id)';
+      const legacyArgs = one
+        ? [agency_domain, institution, department, restaurant_id, institution, department, agency_domain, restaurant_id]
+        : [agency_domain, institution, department, institution, department, agency_domain];
+      const wrap = (inner) => 'SELECT u.restaurant_id, u.fingerprint, u.key_hash, u.checked_at, u.mine, r.registered_at FROM (' + inner + ') u LEFT JOIN public_key_registry r ON r.restaurant_id=u.restaurant_id AND r.deregistered_at IS NULL';
+      const person = 'SELECT p.restaurant_id, p.fingerprint, p.key_hash, p.checked_at, CASE WHEN p.email_hash=? THEN 1 ELSE 0 END AS mine FROM agency_keycheck_person p WHERE p.agency_domain=? AND p.institution=? AND p.department=?' + (one ? ' AND p.restaurant_id=?' : '');
+      const personArgs = one ? [email_hash || '', agency_domain, institution, department, restaurant_id] : [email_hash || '', agency_domain, institution, department];
+      let r;
+      try { r = await DB.prepare(wrap(person + ' UNION ALL ' + legacy)).bind(...personArgs, ...legacyArgs).all(); }
+      catch (e) {
+        if (!isTableMissing(e, 'agency_keycheck_person')) throw e;
+        r = await DB.prepare(wrap(legacy)).bind(...legacyArgs).all();
+      }
+      return r.results || [];
+    },
+    async getKeycheckFor(institution, department, restaurant_id, agency_domain, email_hash) {
+      const rows = await this.listKeycheckRows(institution, department, agency_domain, email_hash, restaurant_id);
+      return pickKeychecks(rows)[0] || null;
+    },
     // ── 비식별 집계 통계(조직정보·공개ID·누적 카운터·피드백만 — 개인정보 없음) ──
-    async noteInstitution(name) { await DB.prepare('INSERT OR IGNORE INTO seen_institution (name) VALUES (?)').bind(name).run(); },
-    async noteDepartment(key) { await DB.prepare('INSERT OR IGNORE INTO seen_department (key) VALUES (?)').bind(key).run(); },
-    async noteRestaurant(restaurant_id) { await DB.prepare('INSERT OR IGNORE INTO seen_restaurant (restaurant_id) VALUES (?)').bind(restaurant_id).run(); },
+    // 2026-12: 마지막으로 본 시각(last_seen_at)을 함께 적는다 — 일일 정리 회차가 400일 넘게 보지 못한 행을 지운다.
+    //   컬럼이 없으면(마이그레이션 전) 예전 문장으로 적는다.
+    async noteInstitution(name) { await seenUpsert(DB, 'seen_institution', 'name', name); },
+    async noteDepartment(key) { await seenUpsert(DB, 'seen_department', 'key', key); },
+    async noteRestaurant(restaurant_id) { await seenUpsert(DB, 'seen_restaurant', 'restaurant_id', restaurant_id); },
     async incrCounter(name, by) {
       await DB.prepare('INSERT INTO stats_counter (name,count) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET count=count+?')
         .bind(name, by, by).run();
@@ -2604,8 +3126,8 @@ export function makeD1Store(DB) {
         // 4) 만료되지 않은 담당자 인증 토큰 수와 도메인 수(도메인 이름은 읽지 않는다)
         DB.prepare('SELECT COUNT(*) n, COUNT(DISTINCT email_domain) d FROM agency_token WHERE expires_at > ?').bind(p.now),
         // 5) 카운터: 누적 4종 + 인증 메일 일 카운터(지난 7일·이번 달)
-        DB.prepare('SELECT name, count FROM stats_counter WHERE name IN (?,?,?,?) OR (name >= ? AND name <= ?)')
-          .bind(p.counterNames[0], p.counterNames[1], p.counterNames[2], p.counterNames[3], p.otpFrom, p.otpTo),
+        DB.prepare('SELECT name, count FROM stats_counter WHERE name IN (?,?,?,?,?) OR (name >= ? AND name <= ?) OR (name >= ? AND name <= ?)')
+          .bind(p.counterNames[0], p.counterNames[1], p.counterNames[2], p.counterNames[3], p.counterNames[4], p.otpFrom, p.otpTo, p.originFrom, p.originTo),
         // 6) 표별 행 수와 기타 개수(한 행)
         DB.prepare(
           'SELECT (SELECT COUNT(*) FROM seen_restaurant) seen_restaurants, (SELECT COUNT(*) FROM seen_institution) seen_institutions,' +
@@ -2617,8 +3139,8 @@ export function makeD1Store(DB) {
           ' (SELECT COUNT(*) FROM feedback) feedback, (SELECT COUNT(*) FROM feedback WHERE created_at >= ?) feedback7,' +
           ' (SELECT COUNT(*) FROM admin_action_log WHERE created_at >= ?) admin_actions30, (SELECT COUNT(*) FROM admin_snapshot) snapshots'
         ).bind(p.since7, p.since30),
-        // 7) 백업 머리 행 수·글자 수
-        DB.prepare('SELECT COUNT(*) n, COALESCE(SUM(length(blob)),0) c FROM ledger_backup'),
+        // 7) 백업 머리 행 수·글자 수 + (2026-12) 보관 칸 글자 수(서버 전체 백업 합계에 들어간다)
+        DB.prepare('SELECT COUNT(*) n, COALESCE(SUM(length(blob)),0) c, (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive_seg) ac FROM ledger_backup'),
         // 8) 조각 행 수·글자 수 — 가게 × (장부 0~499 / 서명 500~999) × (지금 주인의 머리 세대인가)로 한 번 훑기.
         //    전체 합(storage)은 모든 행을, 가게별 크기(per_store)는 cur=1 행만 쓴다. 가게마다 문장을 늘리지 않는다.
         DB.prepare(
@@ -2652,7 +3174,8 @@ export function makeD1Store(DB) {
         registry: rows(0), summaries: rows(1),
         distinct30: { institutions: Number(d3.i) || 0, departments: Number(d3.d) || 0 },
         tokens: { active: Number(t4.n) || 0, domains: Number(t4.d) || 0 },
-        counters, counts: rows(5)[0] || {}, heads: { n: Number(h7.n) || 0, chars: Number(h7.c) || 0 }, segs, store_segs, db_bytes
+        counters, counts: rows(5)[0] || {}, heads: { n: Number(h7.n) || 0, chars: Number(h7.c) || 0 }, segs, store_segs, db_bytes,
+        archive_chars: Number(h7.ac) || 0
       };
     },
     // 가장 최근 스냅샷 한 건(kind를 주면 그 종류만). 없으면 null. 표가 없으면 'no such table'로 던진다(호출부가 503/건너뜀으로 바꾼다).
@@ -2696,9 +3219,10 @@ export function makeD1Store(DB) {
     // ── TTL 정리(개인정보 최소화 목적). cron에서 호출. ──
     // beta.55(E-10): 단계마다 try/catch — 예전에는 한 단계가 던지면 그 뒤 단계(휴지통 비우기 등)가
     // 그날 통째로 건너뛰어졌다. 실패한 단계 이름·메시지만 errors에 담아 돌려준다(개인정보 없음).
-    // 질의 수(무료 플랜 상한 호출당 50, batch는 1로 셈): 고정 13회(대상 조회 3·인증 정리 4·consent·feedback·인수 전 2·고아·보관 칸)
+    // 질의 수(무료 플랜 상한 호출당 50, batch는 1로 셈): 고정 19회(대상 조회 3·인증 정리 4·consent·feedback·인수 전 2·고아·보관 칸
+    //   + 2026-12: 하루짜리 카운터 2·백업 합계 2·seen 1·사람별 확인 기록 1)
     //   + ⌈미수령 만료 대상/99⌉ + ⌈처리 완료 30일 경과/99⌉ + ⌈휴지통 30일 경과/99⌉ — 세 묶음 합계 약 3,600건(37청크)을 넘는 날에만 50을 넘는다.
-    async cleanupTTL(now) {
+    async cleanupTTL(now, opts = {}) { // opts.skipRecompute: 하니스 전용 — 삭제 단계가 합계를 스스로 맞추는지 재계산 없이 본다
       const errors = [];
       const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(name + ': ' + ((e && e.message) || 'error')); } };
       let expiredCount = 0, ids = [], deregCount = 0, orphanSegments = 0, archivesPurged = 0;
@@ -2745,28 +3269,41 @@ export function makeD1Store(DB) {
         const stale = (col) => 'EXISTS (SELECT 1 FROM public_key_registry r WHERE r.restaurant_id=' + col + ' AND r.deregistered_at IS NOT NULL AND r.deregistered_at < ?)';
         for (const part of chunkIds(deregIds, CLEANUP_CHUNK)) {
           const ph = part.map(() => '?').join(',');
+          // 2026-12: 같은 배치에서 지워질 행의 글자 수를 먼저 전체 합계에서 뺀다(같은 조건 — 같은 행). 바인딩: 99 + 1 + 이름 1 → 머리·조각 따로.
+          const minus = (tbl) => DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ' + tbl + ' WHERE restaurant_id IN (' + ph + ') AND ' + stale(tbl + '.restaurant_id') + ')) WHERE name=?')
+            .bind(...part, deregCutoff, BACKUP_TOTAL_COUNTER);
           const res = await DB.batch([
+            minus('ledger_backup'), minus('ledger_backup_seg'),
             DB.prepare('DELETE FROM ledger_backup WHERE restaurant_id IN (' + ph + ') AND ' + stale('ledger_backup.restaurant_id')).bind(...part, deregCutoff),
             DB.prepare('DELETE FROM ledger_backup_seg WHERE restaurant_id IN (' + ph + ') AND ' + stale('ledger_backup_seg.restaurant_id')).bind(...part, deregCutoff),
             DB.prepare('DELETE FROM public_key_registry WHERE restaurant_id IN (' + ph + ') AND deregistered_at IS NOT NULL AND deregistered_at < ?').bind(...part, deregCutoff)
           ]);
-          deregCount += Number(res && res[2] && res[2].meta && res[2].meta.changes) || 0;
+          deregCount += Number(res && res[4] && res[4].meta && res[4].meta.changes) || 0;
         }
       });
       // 6) 다른 열쇠 인수(beta.55 E-2) 후 30일 지난 '인수 전 옛 백업'(머리·조각) 삭제. 인수 때 바로 지우지 않고
       //    새 주인에게서 숨겨 둔 것을 여기서 정리한다(새 주인이 그 사이 새 백업을 올렸으면 이미 대체됐다).
       await step('purge_pre_takeover', async () => {
         const tkCutoff = now - DEREGISTER_GRACE_MS;
-        await DB.prepare('DELETE FROM ledger_backup WHERE EXISTS (SELECT 1 FROM public_key_registry r WHERE r.restaurant_id=ledger_backup.restaurant_id AND r.taken_over_at IS NOT NULL AND r.taken_over_at < ? AND ledger_backup.updated_at < r.taken_over_at)').bind(tkCutoff).run();
-        await DB.prepare('DELETE FROM ledger_backup_seg WHERE EXISTS (SELECT 1 FROM public_key_registry r WHERE r.restaurant_id=ledger_backup_seg.restaurant_id AND r.taken_over_at IS NOT NULL AND r.taken_over_at < ? AND ledger_backup_seg.updated_at < r.taken_over_at)').bind(tkCutoff).run();
+        const pre = (tbl) => 'EXISTS (SELECT 1 FROM public_key_registry r WHERE r.restaurant_id=' + tbl + '.restaurant_id AND r.taken_over_at IS NOT NULL AND r.taken_over_at < ? AND ' + tbl + '.updated_at < r.taken_over_at)';
+        const minus = (tbl) => DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ' + tbl + ' WHERE ' + pre(tbl) + ')) WHERE name=?').bind(tkCutoff, BACKUP_TOTAL_COUNTER);
+        await DB.batch([ // 2026-12: 합계 빼기와 삭제를 한 배치로(같은 조건)
+          minus('ledger_backup'), minus('ledger_backup_seg'),
+          DB.prepare('DELETE FROM ledger_backup WHERE ' + pre('ledger_backup')).bind(tkCutoff),
+          DB.prepare('DELETE FROM ledger_backup_seg WHERE ' + pre('ledger_backup_seg')).bind(tkCutoff)
+        ]);
       });
       // 7) 고아 조각(머리가 끝내 오지 않은 세대) 정리 — 규칙은 pickOrphanGens(keepTop) 주석. 14일 넘게 손대지 않은
       //    세대만, 한 번에 ORPHAN_GEN_LIMIT 세대까지. 문장 하나(바인딩 3개)라 바인딩 상한과 무관하고, 세대 고르기·삭제가
       //    한 문장 안에서 일어나 그 사이에 올라온 조각을 지우는 일이 없다. 머리(ledger_backup)는 읽기만 한다.
       await step('purge_orphan_segments', async () => {
         const cutoff = now - ORPHAN_SEG_AGE_MS;
-        const res = await DB.prepare(ORPHAN_SEG_SQL).bind(cutoff, cutoff, ORPHAN_GEN_LIMIT).run();
-        orphanSegments = Number(res && res.meta && res.meta.changes) || 0;
+        const res = await DB.batch([ // 2026-12: 합계 빼기와 삭제를 한 배치로(같은 조건 — 같은 트랜잭션이라 같은 세대)
+          DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg WHERE ' + ORPHAN_SEG_WHERE + ')) WHERE name=?')
+            .bind(cutoff, cutoff, ORPHAN_GEN_LIMIT, BACKUP_TOTAL_COUNTER),
+          DB.prepare(ORPHAN_SEG_SQL).bind(cutoff, cutoff, ORPHAN_GEN_LIMIT)
+        ]);
+        orphanSegments = Number(res && res[1] && res[1].meta && res[1].meta.changes) || 0;
       });
       // 8) 인수 전 옛 백업 보관 칸(beta.60 S-5): 옛 주인의 **해제 시각부터 30일**이 지난 보관(머리·조각·보관 칸 토큰)을 지운다.
       //    보관 칸의 해제 시각은 바뀌지 않으므로 같은 하위 조회를 세 문장이 다시 써도 같은 집합이다.
@@ -2774,18 +3311,48 @@ export function makeD1Store(DB) {
         const cutoff = now - DEREGISTER_GRACE_MS;
         const sub = 'SELECT archive_id FROM ledger_backup_archive WHERE deregistered_at < ?';
         const res = await DB.batch([
+          // 2026-12: 지울 보관 칸(머리·조각)의 글자 수를 같은 배치에서 먼저 뺀다
+          DB.prepare('UPDATE stats_counter SET count=MAX(0, count - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive_seg WHERE archive_id IN (' + sub + '))' +
+            ' - (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_archive WHERE deregistered_at < ?)) WHERE name=?').bind(cutoff, cutoff, BACKUP_TOTAL_COUNTER),
           DB.prepare('DELETE FROM ledger_backup_archive_seg WHERE archive_id IN (' + sub + ')').bind(cutoff),
           DB.prepare('DELETE FROM archive_challenge WHERE archive_id IN (' + sub + ')').bind(cutoff),
           DB.prepare('DELETE FROM ledger_backup_archive WHERE deregistered_at < ?').bind(cutoff)
         ]);
-        archivesPurged = Number(res && res[2] && res[2].meta && res[2].meta.changes) || 0;
+        archivesPurged = Number(res && res[3] && res[3].meta && res[3].meta.changes) || 0;
       });
-      return { deletedSummaries: ids.length, expiredSummaries: expiredCount, purgedDeregistered: deregCount, orphanSegments, archivesPurged, errors };
+      // 9) (2026-12) 하루만 쓰는 남용 방지 카운터(토큰별 제출 수·주소별 인증 메일 수) — 오늘(UTC) 것만 남기고 지운다.
+      await step('daily_scratch_counters', async () => {
+        const today = utcDay(now);
+        for (const pre of DAILY_SCRATCH_PREFIXES)
+          await DB.prepare('DELETE FROM stats_counter WHERE substr(name,1,?)=? AND name<?').bind(pre.length, pre, pre + today).run();
+      });
+      // 10) (2026-12) 서버 전체 백업 글자 수를 실제 값으로 다시 맞춘다(쓰기 때 더하고 뺀 값의 어긋남 — 정리 삭제분 포함).
+      let backupTotal = null;
+      if (!opts.skipRecompute) await step('backup_total', async () => { backupTotal = await this.recomputeBackupTotal(); });
+      // 11) (2026-12) seen_* 표: 마지막으로 본 날부터 400일 지난 행 삭제. 컬럼이 생기기 전에 있던 행(NULL)은 오늘 본 것으로 적어 둔다
+      //     (그날부터 400일). 컬럼이 아직 없으면(마이그레이션 전) 조용히 건너뛴다.
+      await step('seen_retention', async () => {
+        const cut = now - SEEN_RETENTION_MS;
+        try {
+          await DB.batch(['seen_institution', 'seen_department', 'seen_restaurant'].flatMap(tb => [
+            DB.prepare('UPDATE ' + tb + ' SET last_seen_at=? WHERE last_seen_at IS NULL').bind(now),
+            DB.prepare('DELETE FROM ' + tb + ' WHERE last_seen_at IS NOT NULL AND last_seen_at<?').bind(cut)
+          ]));
+        } catch (e) { if (!isColumnMissing(e)) throw e; }
+      });
+      // 12) (2026-12) 사람별 지문 확인 기록: 확인한 날부터 400일 지난 줄 삭제(그 담당자는 다시 한 번 확인한다). 표가 없으면 건너뛴다.
+      await step('keycheck_person_retention', async () => {
+        try { await DB.prepare('DELETE FROM agency_keycheck_person WHERE checked_at<?').bind(now - KEYCHECK_RETENTION_MS).run(); }
+        catch (e) { if (!isTableMissing(e, 'agency_keycheck_person')) throw e; }
+      });
+      return { deletedSummaries: ids.length, expiredSummaries: expiredCount, purgedDeregistered: deregCount, orphanSegments, archivesPurged, backupTotal, errors };
     }
   };
 }
 
 export { cronJobFor, maybeWeeklySnapshot, buildAdminSnapshot, nextDailyRunAfter };
+// 하니스 단위 검사용(보완 V1) — 동작은 handle()과 같은 함수다.
+export { hasPersonalContact, orgDomainOf, strictRsaPublicKey };
 // Cloudflare 진입점
 export default {
   async fetch(request, env) {
@@ -2833,6 +3400,8 @@ export function makeMemoryStore() {
   const archives = new Map(), archiveSegs = new Map(), archiveChallenges = [];
   // 비식별 집계 통계(하니스용 — D1과 동등 구조): 조직정보·공개ID 집합, 누적 카운터, 피드백.
   const seenInstitutions = new Set(), seenDepartments = new Set(), seenRestaurants = new Set();
+  const seenAt = new Map(); // (2026-12) seen_*.last_seen_at과 동등: 'inst'|'dept'|'rest' + '\u0000' + 값 → 시각
+  const keychecksPerson = new Map(); // (2026-12) agency_keycheck_person과 동등: 기관\u0000부서\u0000가게\u0000이메일해시 → 행
   const counters = new Map(), feedbacks = [];
   const adminActions = []; // admin_action_log와 동등(id·action·restaurant_id·reason_code·memo·created_at — IP·이메일 없음)
   const snapshots = new Map(); // admin_snapshot과 동등: taken_at → {taken_at, kind, data}
@@ -2854,18 +3423,21 @@ export function makeMemoryStore() {
     if (n > D1_MAX_BINDS) throw new Error('D1 바인딩 상한 초과(' + what + '): ' + n + ' > ' + D1_MAX_BINDS);
   };
   // 한 가게의 세대별 최근 updated_at(D1 segGenStats와 동등).
+  // 서버 전체 백업 글자 수 행(D1과 동등): 행이 없으면 고치지 않고, 늘리는 쓰기는 행이 있고 상한 안일 때만.
+  const btAdd = (d) => { if (d && counters.has(BACKUP_TOTAL_COUNTER)) counters.set(BACKUP_TOTAL_COUNTER, Math.max(0, counters.get(BACKUP_TOTAL_COUNTER) + d)); };
+  const btCanAdd = (d, limit) => d <= 0 || limit == null || (counters.has(BACKUP_TOTAL_COUNTER) && counters.get(BACKUP_TOTAL_COUNTER) + d <= limit);
   const segStatsOf = (restaurant_id) => {
     const m = new Map();
     for (const x of ledgerSegs.values()) {
       if (x.restaurant_id !== restaurant_id) continue;
       const s = m.get(x.gen);
-      if (!s) m.set(x.gen, { gen: x.gen, mx: x.updated_at });
-      else if (x.updated_at > s.mx) s.mx = x.updated_at;
+      if (!s) m.set(x.gen, { gen: x.gen, mx: x.updated_at, chars: String(x.blob).length });
+      else { if (x.updated_at > s.mx) s.mx = x.updated_at; s.chars += String(x.blob).length; }
     }
     return [...m.values()];
   };
   return {
-    _dump: () => ({ keys, summaries, blobs, consents, challenges, ledgerBackups, ledgerSegs, agencyOtps, agencyTokens, keychecks, keychecksDom, archives, archiveSegs, archiveChallenges, seenInstitutions, seenDepartments, seenRestaurants, counters, feedbacks, adminActions, snapshots, maxBindsSeen }),
+    _dump: () => ({ keys, summaries, blobs, consents, challenges, ledgerBackups, ledgerSegs, agencyOtps, agencyTokens, keychecks, keychecksDom, keychecksPerson, archives, archiveSegs, archiveChallenges, seenInstitutions, seenDepartments, seenRestaurants, seenAt, counters, feedbacks, adminActions, snapshots, maxBindsSeen }),
     _dropSnapshotTable(v = true) { snapshotTableMissing = !!v; },
     _failNextBlobDelete(v = true) { failNextBlobDelete = !!v; },
     _failCounterOps(v = true) { failCounterOps = !!v; },
@@ -3016,7 +3588,7 @@ export function makeMemoryStore() {
       if (s.dedupe_key != null && summaries.some(x => x.restaurant_id === s.restaurant_id && x.dedupe_key === s.dedupe_key))
         throw new Error('UNIQUE constraint failed: deposit_summary.dedupe_key');
       if (failNextBlobInsert) { failNextBlobInsert = false; throw new Error('D1_ERROR: encrypted_blob insert failed(주입된 고장)'); }
-      summaries.push({ ...s, dedupe_key: s.dedupe_key != null ? s.dedupe_key : null, agency_domain: s.agency_domain != null ? s.agency_domain : null });
+      summaries.push({ ...s, dedupe_key: s.dedupe_key != null ? s.dedupe_key : null, agency_domain: s.agency_domain != null ? s.agency_domain : null, sender_key: s.sender_key != null ? s.sender_key : null });
       blobs.push({ ...b });
       if (c) consents.push({ ...c });
     },
@@ -3056,6 +3628,17 @@ export function makeMemoryStore() {
       const cutoff = Date.now() - PENDING_TTL_MS;
       return summaries.filter(s => s.restaurant_id === restaurant_id && s.status === 'PENDING' && s.created_at > cutoff
         && blobs.some(b => b.summary_id === s.id)).length;
+    },
+    async inboxCountByDomain(restaurant_id, domain) {
+      const cutoff = Date.now() - PENDING_TTL_MS;
+      const inOrg = (d) => d != null && (d === domain || (d.length > domain.length && d.endsWith('.' + domain)));
+      return summaries.filter(s => s.restaurant_id === restaurant_id && s.status === 'PENDING' && s.created_at > cutoff
+        && (domain ? inOrg(s.agency_domain) : s.agency_domain == null) && blobs.some(b => b.summary_id === s.id)).length;
+    },
+    async inboxCountBySender(restaurant_id, sender_key) {
+      const cutoff = Date.now() - PENDING_TTL_MS;
+      return summaries.filter(s => s.restaurant_id === restaurant_id && s.status === 'PENDING' && s.created_at > cutoff
+        && s.sender_key === sender_key && blobs.some(b => b.summary_id === s.id)).length;
     },
     // 상태 전이 가드: PENDING인 건만 전이 가능. 처리 성공 여부(boolean)를 반환.
     async setStatus(id, status) {
@@ -3114,28 +3697,34 @@ export function makeMemoryStore() {
     // ── 암호화 원장 백업 ──
     // D1 배치와 동등: gen이 있으면 머리 저장과 함께 다른 세대 조각 삭제(§4.13).
     // beta.60(S-9): D1과 동등 — 유예(HEAD_SEG_GRACE_MS) 동안 쓰이지 않은 다른 세대만 지우고, seg_count가 오면 조각이 모두 있을 때만.
-    async upsertLedgerBackup(b) {
+    // 2026-12: 합계 행은 쓰는 그 순간 실제로 바뀌는 양으로 고친다(검사·쓰기 사이에 await가 없어 D1 배치와 같은 원자성).
+    async upsertLedgerBackup(b, limit) {
       const g = b.gen ? String(b.gen) : null;
       if (g && b.seg_count != null) {
         const n = Number(b.seg_count);
         let have = 0;
         for (const x of ledgerSegs.values()) if (x.restaurant_id === b.restaurant_id && x.gen === g && x.seg_no >= 0 && x.seg_no < n) have++;
-        if (have !== n) return false;
+        if (have !== n) return 'segments_missing';
       }
+      const cut = b.updated_at - HEAD_SEG_GRACE_MS;
+      const stale = g ? new Set(segStatsOf(b.restaurant_id).filter(st => st.gen !== g && st.mx < cut).map(st => st.gen)) : new Set();
+      let dropped = 0;
+      for (const x of ledgerSegs.values()) if (x.restaurant_id === b.restaurant_id && stale.has(x.gen)) dropped += String(x.blob).length;
+      const old = ledgerBackups.get(b.restaurant_id);
+      const d = String(b.blob).length - (old ? String(old.blob).length : 0) - dropped;
+      if (!btCanAdd(d, limit)) return 'storage_full';
+      btAdd(d);
       ledgerBackups.set(b.restaurant_id, { restaurant_id: b.restaurant_id, blob: b.blob, blob_hash: b.blob_hash, updated_at: b.updated_at, gen: g });
-      if (g) {
-        const cut = b.updated_at - HEAD_SEG_GRACE_MS;
-        const stale = new Set(segStatsOf(b.restaurant_id).filter(st => st.gen !== g && st.mx < cut).map(st => st.gen));
-        for (const [k, x] of ledgerSegs) if (x.restaurant_id === b.restaurant_id && stale.has(x.gen)) ledgerSegs.delete(k);
-      }
+      for (const [k, x] of ledgerSegs) if (x.restaurant_id === b.restaurant_id && stale.has(x.gen)) ledgerSegs.delete(k);
       return true;
     },
     async getLedgerBackup(restaurant_id) { return ledgerBackups.get(restaurant_id) || null; },
     async deleteLedgerBackup(restaurant_id, since = 0) {
-      let removed = false;
+      let removed = false, freed = 0;
       const h = ledgerBackups.get(restaurant_id);
-      if (h && h.updated_at >= since) { ledgerBackups.delete(restaurant_id); removed = true; }
-      for (const [k, x] of ledgerSegs) if (x.restaurant_id === restaurant_id && x.updated_at >= since) { ledgerSegs.delete(k); removed = true; }
+      if (h && h.updated_at >= since) { freed += String(h.blob).length; ledgerBackups.delete(restaurant_id); removed = true; }
+      for (const [k, x] of ledgerSegs) if (x.restaurant_id === restaurant_id && x.updated_at >= since) { freed += String(x.blob).length; ledgerSegs.delete(k); removed = true; }
+      btAdd(-freed);
       return removed;
     },
     // ── 조각 백업(§4.13) — D1과 동등 ──
@@ -3145,9 +3734,29 @@ export function makeMemoryStore() {
         total++; if (withChars) chars += x.blob.length;
         if (x.gen === gen && x.seg_no === seg_no) { exists = true; if (withChars) existingChars = x.blob.length; }
       }
-      return { total, exists, chars, existingChars };
+      const h = ledgerBackups.get(restaurant_id);
+      return { total, exists, chars, existingChars, headChars: withChars && h ? String(h.blob).length : 0 };
     },
-    async upsertLedgerSeg(x) { ledgerSegs.set(x.restaurant_id + '\u0000' + x.gen + '\u0000' + x.seg_no, { ...x }); },
+    // ── 서버 전체 백업 글자 수(2026-12) — D1과 동등 ──
+    _realBackupTotal() {
+      let c = 0;
+      for (const h of ledgerBackups.values()) c += String(h.blob).length;
+      for (const x of ledgerSegs.values()) c += String(x.blob).length;
+      for (const a of archives.values()) if (a.blob != null) c += String(a.blob).length;
+      for (const x of archiveSegs.values()) c += String(x.blob).length;
+      return c;
+    },
+    async ensureBackupTotal() { if (!counters.has(BACKUP_TOTAL_COUNTER)) counters.set(BACKUP_TOTAL_COUNTER, this._realBackupTotal()); },
+    async recomputeBackupTotal() { const v = this._realBackupTotal(); counters.set(BACKUP_TOTAL_COUNTER, v); return v; },
+    async upsertLedgerSeg(x, limit) {
+      const k = x.restaurant_id + '\u0000' + x.gen + '\u0000' + x.seg_no;
+      const old = ledgerSegs.get(k);
+      const d = String(x.blob).length - (old ? String(old.blob).length : 0);
+      if (!btCanAdd(d, limit)) return 'storage_full';
+      btAdd(d);
+      ledgerSegs.set(k, { ...x });
+      return true;
+    },
     async getLedgerSegs(restaurant_id, gen, seg_nos) {
       return seg_nos.map(n => ledgerSegs.get(restaurant_id + '\u0000' + gen + '\u0000' + n)).filter(Boolean)
         .map(x => ({ seg_no: x.seg_no, blob: x.blob, blob_hash: x.blob_hash, updated_at: x.updated_at }));
@@ -3161,7 +3770,7 @@ export function makeMemoryStore() {
     async deleteSegGens(restaurant_id, gens, cutoff) {
       for (const part of chunkIds(gens, CLEANUP_CHUNK - 2)) {
         noteBinds(part.length + 2, 'DELETE ledger_backup_seg gen IN');
-        for (const [k, x] of ledgerSegs) if (x.restaurant_id === restaurant_id && x.updated_at < cutoff && part.includes(x.gen)) ledgerSegs.delete(k);
+        for (const [k, x] of ledgerSegs) if (x.restaurant_id === restaurant_id && x.updated_at < cutoff && part.includes(x.gen)) { btAdd(-String(x.blob).length); ledgerSegs.delete(k); }
       }
     },
     // ── 기관 OTP ── (키·저장값 모두 이메일의 SHA-256 해시 — D1과 동일하게 평문 미저장)
@@ -3213,10 +3822,33 @@ export function makeMemoryStore() {
         .sort((a, b) => b.checked_at - a.checked_at)
         .map(k => ({ restaurant_id: k.restaurant_id, fingerprint: k.fingerprint, checked_at: k.checked_at }));
     },
+    // ── 사람 단위 지문 확인 기록(2026-12) — D1과 동등 ──
+    async upsertKeycheckPerson(k) {
+      keychecksPerson.set(k.institution + '\u0000' + k.department + '\u0000' + k.restaurant_id + '\u0000' + k.email_hash,
+        { institution: k.institution, department: k.department, restaurant_id: k.restaurant_id, email_hash: k.email_hash, agency_domain: k.agency_domain,
+          fingerprint: k.fingerprint, key_hash: k.key_hash != null ? k.key_hash : null, checked_at: k.checked_at });
+    },
+    async listKeycheckRows(institution, department, agency_domain, email_hash, restaurant_id) {
+      if (!agency_domain) return [];
+      const one = restaurant_id != null;
+      const regAt = (rid) => { const r = keys.get(rid); return r && r.deregistered_at == null ? r.registered_at : null; };
+      const out = [];
+      for (const p of keychecksPerson.values())
+        if (p.agency_domain === agency_domain && p.institution === institution && p.department === department && (!one || p.restaurant_id === restaurant_id))
+          out.push({ restaurant_id: p.restaurant_id, fingerprint: p.fingerprint, key_hash: p.key_hash, checked_at: p.checked_at, mine: p.email_hash === (email_hash || '') ? 1 : 0, registered_at: regAt(p.restaurant_id) });
+      const dom = [...keychecksDom.values()].filter(k => k.agency_domain === agency_domain && k.institution === institution && k.department === department && (!one || k.restaurant_id === restaurant_id));
+      const shadow = new Set(dom.map(k => k.restaurant_id));
+      const v1 = [...keychecks.values()].filter(k => k.institution === institution && k.department === department && k.agency_domain === agency_domain && !shadow.has(k.restaurant_id) && (!one || k.restaurant_id === restaurant_id));
+      for (const k of dom.concat(v1)) out.push({ restaurant_id: k.restaurant_id, fingerprint: k.fingerprint, key_hash: null, checked_at: k.checked_at, mine: 0, registered_at: regAt(k.restaurant_id) });
+      return out;
+    },
+    async getKeycheckFor(institution, department, restaurant_id, agency_domain, email_hash) {
+      return pickKeychecks(await this.listKeycheckRows(institution, department, agency_domain, email_hash, restaurant_id))[0] || null;
+    },
     // ── 비식별 집계 통계(조직정보·공개ID·누적 카운터·피드백만 — 개인정보 없음) ──
-    async noteInstitution(name) { seenInstitutions.add(name); },
-    async noteDepartment(key) { seenDepartments.add(key); },
-    async noteRestaurant(restaurant_id) { seenRestaurants.add(restaurant_id); },
+    async noteInstitution(name) { seenInstitutions.add(name); seenAt.set('inst\u0000' + name, Date.now()); },
+    async noteDepartment(key) { seenDepartments.add(key); seenAt.set('dept\u0000' + key, Date.now()); },
+    async noteRestaurant(restaurant_id) { seenRestaurants.add(restaurant_id); seenAt.set('rest\u0000' + restaurant_id, Date.now()); },
     async incrCounter(name, by) { counters.set(name, (counters.get(name) || 0) + by); },
     async getCounter(name) { if (failCounterOps) throw new Error('D1_ERROR: stats_counter(주입된 고장)'); return counters.get(name) || 0; },
     // beta.60(S-11): D1의 조건부 upsert와 동등(검사·증가 사이 await 없음 = 원자적).
@@ -3290,7 +3922,7 @@ export function makeMemoryStore() {
       const s30 = realSums.filter(s => s.created_at >= p.since30);
       const liveTokens = [...agencyTokens.values()].filter(t => t.expires_at > p.now);
       const cn = {};
-      for (const [name, v] of counters) if (p.counterNames.includes(name) || (name >= p.otpFrom && name <= p.otpTo)) cn[name] = v;
+      for (const [name, v] of counters) if (p.counterNames.includes(name) || (name >= p.otpFrom && name <= p.otpTo) || (name >= p.originFrom && name <= p.originTo)) cn[name] = v;
       const segs = { ledger: { n: 0, chars: 0 }, sig: { n: 0, chars: 0 } };
       const store_segs = {}; // D1 문장 8의 cur=1과 같다: 지금 주인의 머리 세대 조각만
       for (const x of ledgerSegs.values()) {
@@ -3316,7 +3948,9 @@ export function makeMemoryStore() {
           feedback: feedbacks.length, feedback7: feedbacks.filter(f => f.created_at != null && f.created_at >= p.since7).length,
           admin_actions30: adminActions.filter(a => a.created_at >= p.since30).length, snapshots: snapshots.size
         },
-        heads, segs, store_segs, db_bytes: null
+        heads, segs, store_segs, db_bytes: null,
+        archive_chars: [...archives.values()].reduce((a, x) => a + (x.blob != null ? String(x.blob).length : 0), 0)
+          + [...archiveSegs.values()].reduce((a, x) => a + String(x.blob).length, 0)
       };
     },
     async snapshotLatest(kind) {
@@ -3358,7 +3992,7 @@ export function makeMemoryStore() {
       }
       return toExpire.length;
     },
-    async cleanupTTL(now) {
+    async cleanupTTL(now, opts = {}) { // opts.skipRecompute: 하니스 전용 — 삭제 단계가 합계를 스스로 맞추는지 재계산 없이 본다
       const errors = [];
       const step = async (name, fn) => {
         try {
@@ -3413,8 +4047,9 @@ export function makeMemoryStore() {
           part.forEach(id => {
             const k = keys.get(id);
             if (!k || k.deregistered_at == null || !(k.deregistered_at < deregCutoff)) return;
+            const h0 = ledgerBackups.get(id); if (h0) btAdd(-String(h0.blob).length);
             ledgerBackups.delete(id);
-            for (const [key, x] of ledgerSegs) if (x.restaurant_id === id) ledgerSegs.delete(key);
+            for (const [key, x] of ledgerSegs) if (x.restaurant_id === id) { btAdd(-String(x.blob).length); ledgerSegs.delete(key); }
             keys.delete(id);
             deregCount++;
           });
@@ -3426,8 +4061,8 @@ export function makeMemoryStore() {
         for (const k of keys.values()) {
           if (k.taken_over_at == null || !(k.taken_over_at < tkCutoff)) continue;
           const h = ledgerBackups.get(k.restaurant_id);
-          if (h && h.updated_at < k.taken_over_at) ledgerBackups.delete(k.restaurant_id);
-          for (const [key, x] of ledgerSegs) if (x.restaurant_id === k.restaurant_id && x.updated_at < k.taken_over_at) ledgerSegs.delete(key);
+          if (h && h.updated_at < k.taken_over_at) { btAdd(-String(h.blob).length); ledgerBackups.delete(k.restaurant_id); }
+          for (const [key, x] of ledgerSegs) if (x.restaurant_id === k.restaurant_id && x.updated_at < k.taken_over_at) { btAdd(-String(x.blob).length); ledgerSegs.delete(key); }
         }
       });
       // 7) 고아 조각 정리 — D1의 ORPHAN_SEG_SQL과 같은 규칙(pickOrphanGens, keepTop)·같은 상한(ORPHAN_GEN_LIMIT, 오래된 세대부터).
@@ -3445,20 +4080,41 @@ export function makeMemoryStore() {
         picked.sort((a, b) => a.mx - b.mx);
         const chosen = new Set(picked.slice(0, ORPHAN_GEN_LIMIT).map(p => p.rid + '\u0000' + p.gen));
         for (const [k, x] of ledgerSegs)
-          if (x.updated_at < cutoff && chosen.has(x.restaurant_id + '\u0000' + x.gen)) { ledgerSegs.delete(k); orphanSegments++; }
+          if (x.updated_at < cutoff && chosen.has(x.restaurant_id + '\u0000' + x.gen)) { btAdd(-String(x.blob).length); ledgerSegs.delete(k); orphanSegments++; }
       });
       // 8) 보관 칸(beta.60 S-5): 옛 주인의 해제 시각부터 30일이 지난 보관 삭제 — D1과 동등.
       await step('purge_archive', async () => {
         const cutoff = now - DEREGISTER_GRACE_MS;
         for (const [id, a] of archives) {
           if (!(a.deregistered_at < cutoff)) continue;
-          for (const [k, x] of archiveSegs) if (x.archive_id === id) archiveSegs.delete(k);
+          for (const [k, x] of archiveSegs) if (x.archive_id === id) { btAdd(-String(x.blob).length); archiveSegs.delete(k); }
+          if (a.blob != null) btAdd(-String(a.blob).length);
           for (let i = archiveChallenges.length - 1; i >= 0; i--) if (archiveChallenges[i].archive_id === id) archiveChallenges.splice(i, 1);
           archives.delete(id);
           archivesPurged++;
         }
       });
-      return { deletedSummaries: toDelete.length, expiredSummaries: expiredCount, purgedDeregistered: deregCount, orphanSegments, archivesPurged, errors };
+      // 9)~12) (2026-12) D1과 같은 단계.
+      await step('daily_scratch_counters', async () => {
+        const today = utcDay(now);
+        for (const name of [...counters.keys()])
+          for (const pre of DAILY_SCRATCH_PREFIXES) if (name.startsWith(pre) && name < pre + today) counters.delete(name);
+      });
+      let backupTotal = null;
+      if (!opts.skipRecompute) await step('backup_total', async () => { backupTotal = await this.recomputeBackupTotal(); });
+      await step('seen_retention', async () => {
+        const cut = now - SEEN_RETENTION_MS;
+        const sets = { inst: seenInstitutions, dept: seenDepartments, rest: seenRestaurants };
+        for (const [kind, set] of Object.entries(sets)) for (const v of [...set]) {
+          const k = kind + '\u0000' + v;
+          if (!seenAt.has(k)) seenAt.set(k, now);
+          else if (seenAt.get(k) < cut) { set.delete(v); seenAt.delete(k); }
+        }
+      });
+      await step('keycheck_person_retention', async () => {
+        for (const [k, p] of keychecksPerson) if (p.checked_at < now - KEYCHECK_RETENTION_MS) keychecksPerson.delete(k);
+      });
+      return { deletedSummaries: toDelete.length, expiredSummaries: expiredCount, purgedDeregistered: deregCount, orphanSegments, archivesPurged, backupTotal, errors };
     }
   };
 }

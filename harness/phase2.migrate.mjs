@@ -15,6 +15,9 @@
 //        ⓐ 11c 적용 **전**: 새 worker.js가 대시보드 길만 503 dashboard_not_ready, 다른 API·일일 정리는 그대로, cron은 조용히 건너뜀
 //        ⓑ 11c를 파일에서 읽어 한 문장씩 → 재실행 무오류 → 새 schema.sql ⊆ DB → 대시보드 200·cron이 weekly 생성
 //
+// 2026-12 보안 수정(migrations-2026-12.sql 5문)을 더하며 [다]를 붙였다: 지금 라이브(live-beta65) 스키마 위에서 12 적용 전·한 문장씩·적용 뒤.
+//   [가]·[나]도 마지막에 12를 이어 실행한다(새 schema.sql과 비교하려면 필요).
+//
 // 실행: node harness/phase2.migrate.mjs          (기준 태그를 바꾸려면 MIGRATE_BASE_REF=live-beta63 · MIGRATE_PREV_REF=… 등)
 // 네트워크·wrangler·라이브 서버 호출 없음(공공데이터는 '장애' 목, Resend는 fetch 스텁).
 import fs from 'node:fs';
@@ -26,6 +29,8 @@ const BASE_REF = process.env.MIGRATE_PREV_REF || 'live-beta59';          // [가
 const LIVE_REF = process.env.MIGRATE_BASE_REF || 'live-beta62';          // [나] 지금 라이브(11c 적용 전)
 const MIG_FILE = new URL('../server/migrations-2026-11b.sql', import.meta.url);
 const MIG_FILE_C = new URL('../server/migrations-2026-11c.sql', import.meta.url);
+const MIG_FILE_12 = new URL('../server/migrations-2026-12.sql', import.meta.url);
+const LIVE65_REF = process.env.MIGRATE_LIVE_REF || 'live-beta65';      // [다] 지금 라이브(2026-12 보안 수정 전)
 // 마이그레이션 파일 → 실행 문장 배열(주석 줄 제외, ';'로 나눔 — 운영의 `--command` 한 문장씩과 같은 단위)
 const stmtsOf = (file) => fs.readFileSync(file, 'utf8').split('\n')
   .filter(l => l.trim() && !l.trim().startsWith('--')).join('\n')
@@ -128,6 +133,10 @@ ok(!rerunErr, '문 2~7 재실행은 오류 없음(IF NOT EXISTS)' + (rerunErr ? 
 let migCErr = null;
 for (const s of stmtsOf(MIG_FILE_C)) { try { db.exec(s); } catch (e) { migCErr = e.message; } }
 ok(!migCErr, '[가] 이어서 migrations-2026-11c.sql 실행 — 오류 없음' + (migCErr ? ' (' + migCErr + ')' : ''));
+// 이어서 2026-12(보안 수정) — 새 schema.sql에 닿으려면 필요하다(문장별 검증은 [다]).
+let mig12Err = null;
+for (const s of stmtsOf(MIG_FILE_12)) { try { db.exec(s); } catch (e) { mig12Err = e.message; } }
+ok(!mig12Err, '[가] 이어서 migrations-2026-12.sql 실행 — 오류 없음' + (mig12Err ? ' (' + mig12Err + ')' : ''));
 // 이후는 예외(컬럼·표 없음 등)도 실패 1건으로 세고 결과를 찍는다.
 try {
 ok(db.prepare('SELECT pk FROM auth_challenge WHERE restaurant_id=?').get(A).pk === null
@@ -151,7 +160,7 @@ ok(missing.length === 0, '마이그레이션된 라이브 DB ⊇ 새 schema.sql(
 // ── ⑤ 새 worker.js로 호출 ──
 const store = makeD1Store(makeD1(db));
 const env = { ALLOW_ORIGIN: '*', REQUIRE_AGENCY_AUTH: '1', AUTH_MODE: 'dev', searchRestaurants: async () => { throw new Error('공공API 장애(목)'); } };
-const call = (method, path, body, headers, e = env) => handle(new Request('http://x' + path, {
+const call = (method, path, body, headers, e = env) => handle(new Request('http://localhost' + path, {
   method, headers: { 'content-type': 'application/json', ...(headers || {}) }, body: body !== undefined ? JSON.stringify(body) : undefined
 }), e, store);
 const jsonOf = async (r) => { try { return await r.json(); } catch (_) { return {}; } };
@@ -223,7 +232,9 @@ ok(r.status === 200 && (jb.keychecks || []).length === 1 && jb.keychecks[0].fing
 r = await call('POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: B, fingerprint: '0000-0000' }, AGH);
 const fpB = (await jsonOf(r)).current;
 r = await call('POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: B, fingerprint: fpB }, AGH);
-ok(r.status === 200 && db.prepare('SELECT COUNT(*) c FROM agency_keycheck_dom WHERE restaurant_id=?').get(B).c === 1, 'beta.60: 새 지문 확인은 agency_keycheck_dom(문 7)에 기록');
+ok(r.status === 200 && db.prepare('SELECT COUNT(*) c FROM agency_keycheck_person WHERE restaurant_id=?').get(B).c === 1
+  && db.prepare('SELECT COUNT(*) c FROM agency_keycheck_dom WHERE restaurant_id=?').get(B).c === 0,
+  '새 지문 확인은 agency_keycheck_person(2026-12 문 1)에 기록 — 예전 표(11b 문 7 agency_keycheck_dom)는 더 쓰지 않음');
 
 // beta.60 새 호출: seg_count 머리, 다른 열쇠 인수 → 보관 칸(문 2~6), 보관 칸 읽기
 for (const n of [0, 1]) await call('POST', '/api/ledger-backup/seg', { restaurant_id: B, auth_token: await tok(B, kB), gen: 'gNEWB000001', seg_no: n, blob: 'U'.repeat(1000), blob_hash: 'u' + n });
@@ -300,7 +311,7 @@ if (liveSchema != null) {
   const store2 = makeD1Store(D1b);
   const ADM2 = { 'X-Admin-Token': 'mig-admin' };
   const env2 = { ALLOW_ORIGIN: '*', REQUIRE_AGENCY_AUTH: '1', AUTH_MODE: 'dev', ADMIN_TOKEN: 'mig-admin', OTP_DAILY_BUDGET: '80', searchRestaurants: async () => { throw new Error('공공API 장애(목)'); } };
-  const call2 = (method, path, body, headers) => handle(new Request('http://x' + path, {
+  const call2 = (method, path, body, headers) => handle(new Request('http://localhost' + path, {
     method, headers: { 'content-type': 'application/json', ...(headers || {}) }, body: body !== undefined ? JSON.stringify(body) : undefined
   }), env2, store2);
   const tok2 = async (rid, kp) => {
@@ -352,6 +363,10 @@ if (liveSchema != null) {
   ok(!cErr && tables2().includes('admin_snapshot'), '[나] 11c 적용 + 재실행 오류 없음(IF NOT EXISTS)' + (cErr ? ' (' + cErr + ')' : ''));
   ok(db2.prepare('SELECT COUNT(*) c FROM public_key_registry').get().c === 2 && db2.prepare('SELECT COUNT(*) c FROM ledger_backup_seg').get().c === 2
     && db2.prepare("SELECT COUNT(*) c FROM deposit_summary WHERE status='PENDING'").get().c === 1, '[나] 11c는 기존 행을 고치거나 지우지 않음');
+  // 이어서 2026-12 — 새 schema.sql과 비교하려면 필요하다(문장별 검증·적용 전 동작은 [다]).
+  let c12Err = null;
+  for (const st of stmtsOf(MIG_FILE_12)) { try { db2.exec(st); } catch (e) { c12Err = e.message; } }
+  ok(!c12Err, '[나] 이어서 migrations-2026-12.sql 실행 — 오류 없음' + (c12Err ? ' (' + c12Err + ')' : ''));
   const ref2 = new sqlite.DatabaseSync(':memory:');
   ref2.exec(fs.readFileSync(NEW_SCHEMA, 'utf8'));
   const missing2 = [];
@@ -361,7 +376,7 @@ if (liveSchema != null) {
     for (const c of colsOf(ref2, t)) if (!have.includes(c)) missing2.push(t + '.' + c);
   }
   for (const ix of objs(ref2, 'index')) if (!objs(db2, 'index').includes(ix)) missing2.push('인덱스 ' + ix);
-  ok(missing2.length === 0, '[나] ' + LIVE_REF + ' + 11c ⊇ 새 schema.sql(표·컬럼·인덱스)' + (missing2.length ? ' — 빠짐: ' + missing2.join(', ') : ''));
+  ok(missing2.length === 0, '[나] ' + LIVE_REF + ' + 11c + 12 ⊇ 새 schema.sql(표·컬럼·인덱스)' + (missing2.length ? ' — 빠짐: ' + missing2.join(', ') : ''));
   r = await call2('GET', '/api/admin/dashboard', undefined, ADM2);
   jb = await jsonOf(r);
   const sn = jb.snapshot || {};
@@ -385,5 +400,162 @@ if (liveSchema != null) {
 }
 } catch (e) { ok(false, '[나] 예외로 중단됨: ' + ((e && e.message) || e)); }
 
-console.log(`\n결과: ${pass} 통과, ${fail} 실패 ([가] ${BASE_REF} + 11b + 11c · [나] ${LIVE_REF} + 11c)`);
+// ══════════════════════════════════════════════════════════════════════════
+// [다] 지금 라이브(LIVE65_REF — 2026-12 보안 수정 전 서버 스키마) + migrations-2026-12.sql(한 문장씩)
+//   ⓐ 12 적용 **전**: 새 worker.js가 죽지 않는다 — 확인 기록은 예전 표로 물러나 쓰고 읽으며(mine:false), seen_*는 예전 문장으로,
+//      일일 정리는 error 로그 없이(새 단계는 표·컬럼이 없으면 건너뜀). 옛 앱식 호출·새 필드(registered)·새 검사(식별번호 형식)가 그대로.
+//   ⓑ 12를 파일에서 읽어 한 문장씩 → 재실행(ALTER는 duplicate column, 나머지는 무오류) → 기존 행 그대로 → 새 schema.sql ⊆ DB
+//   ⓒ 적용 뒤: 확인 기록이 사람 단위 표에(mine:true), 예전 기록은 남의 것(mine:false), 일일 정리가 seen_*의 빈 시각을 채운다.
+// ══════════════════════════════════════════════════════════════════════════
+try {
+let r, jb;
+const jsonOf = async (x) => { try { return await x.json(); } catch (_) { return {}; } };
+const objs = (d, type) => d.prepare("SELECT name FROM sqlite_master WHERE type=? AND name NOT LIKE 'sqlite_%'").all(type).map(x => x.name);
+let s65 = null;
+try { s65 = execFileSync('git', ['show', LIVE65_REF + ':server/schema.sql'], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
+catch (e) { ok(false, '[다] git show ' + LIVE65_REF + ':server/schema.sql 실패 — 태그가 없으면 `git fetch --tags` 또는 MIGRATE_LIVE_REF'); }
+if (s65 != null) {
+  const d3 = new sqlite.DatabaseSync(':memory:');
+  d3.exec(s65);
+  const tables3 = () => objs(d3, 'table');
+  ok(tables3().includes('admin_snapshot') && !tables3().includes('agency_keycheck_person') && !colsOf(d3, 'seen_department').includes('last_seen_at'),
+    '[다] 기준(' + LIVE65_REF + ') 스키마 적재 — admin_snapshot 있음, agency_keycheck_person·seen_*.last_seen_at 없음(12 적용 전)');
+  const now3 = Date.now();
+  const M1 = '3040000-101-2099-92001', M2 = '3040000-101-2099-92002', M3 = '3040000-104-2099-92003';
+  const kM1 = await genKey(), kM2 = await genKey(), kM3 = await genKey();
+  const pkM1 = await spkiOf(kM1), pkM2 = await spkiOf(kM2), pkM3 = await spkiOf(kM3);
+  const fpOf = async (spki) => { const h = Buffer.from(await subtle.digest('SHA-256', unb64(spki))).toString('hex').slice(0, 8).toUpperCase(); return h.slice(0, 4) + '-' + h.slice(4); };
+  const fpM1 = await fpOf(pkM1), fpM2 = await fpOf(pkM2);
+  const reg3 = d3.prepare('INSERT INTO public_key_registry (restaurant_id,restaurant_name,public_key,registered_at,district,verified) VALUES (?,?,?,?,?,1)');
+  reg3.run(M1, '다라식당', pkM1, now3 - 40 * DAY, '서울특별시 광진구');
+  reg3.run(M2, '다라분식', pkM2, now3 - 30 * DAY, '서울특별시 광진구');
+  d3.prepare('INSERT INTO ledger_backup (restaurant_id,blob,blob_hash,updated_at,gen) VALUES (?,?,?,?,?)').run(M1, 'H'.repeat(300), 'h', now3 - 2 * DAY, 'gM1LIVE0001');
+  for (const n of [0, 1]) d3.prepare('INSERT INTO ledger_backup_seg (restaurant_id,gen,seg_no,blob,blob_hash,updated_at) VALUES (?,?,?,?,?,?)').run(M1, 'gM1LIVE0001', n, 'S'.repeat(1000), 'h' + n, now3 - 2 * DAY);
+  d3.prepare("INSERT INTO deposit_summary (id,institution,department,restaurant_id,restaurant_name,year_month,total_amount,member_count,batch_hash,dedupe_key,status,created_at,agency_domain) VALUES ('m3-sum1','광진구청','재무과',?,'다라식당','2026-12',90000,3,'bh','sid:m3-1','PENDING',?,'gwangjin.go.kr')").run(M1, now3 - 3600e3);
+  d3.prepare("INSERT INTO encrypted_blob (id,summary_id,restaurant_id,ciphertext,created_at) VALUES ('m3-blob1','m3-sum1',?,?,?)").run(M1, JSON.stringify({ encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' }), now3 - 3600e3);
+  const TOK_A = 'MIG12-TOKEN-A', TOK_B = 'MIG12-TOKEN-B', EH_A = 'a'.repeat(64), EH_B = 'b'.repeat(64);
+  d3.prepare('INSERT INTO agency_token (token_hash,email,email_domain,expires_at) VALUES (?,?,?,?)').run(await sha(TOK_A), EH_A, 'gwangjin.go.kr', now3 + 30 * DAY);
+  d3.prepare('INSERT INTO agency_token (token_hash,email,email_domain,expires_at) VALUES (?,?,?,?)').run(await sha(TOK_B), EH_B, 'gwangjin.go.kr', now3 + 30 * DAY);
+  d3.prepare('INSERT INTO agency_keycheck_dom (agency_domain,institution,department,restaurant_id,fingerprint,checked_at) VALUES (?,?,?,?,?,?)').run('gwangjin.go.kr', '광진구청', '재무과', M1, fpM1, now3 - 10 * DAY);
+  d3.prepare("INSERT INTO seen_institution (name) VALUES ('광진구청')").run();
+  d3.prepare('INSERT INTO seen_department (key) VALUES (?)').run('광진구청\u0001재무과'); // 서버의 키 규칙(기관 + U+0001 + 부서)
+  d3.prepare('INSERT INTO seen_restaurant (restaurant_id) VALUES (?)').run(M1);
+  d3.prepare("INSERT INTO stats_counter (name,count) VALUES ('sends',7)").run();
+  const counts3 = () => ['public_key_registry', 'ledger_backup', 'ledger_backup_seg', 'deposit_summary', 'encrypted_blob', 'agency_token', 'agency_keycheck_dom', 'seen_institution', 'seen_department', 'seen_restaurant']
+    .map(tb => tb + '=' + d3.prepare('SELECT COUNT(*) c FROM ' + tb).get().c).join(',');
+  const D13 = makeD1(d3);
+  const store3 = makeD1Store(D13);
+  const env3 = { ALLOW_ORIGIN: '*', REQUIRE_AGENCY_AUTH: '1', AUTH_MODE: 'dev', searchRestaurants: async () => { throw new Error('공공API 장애(목)'); } };
+  const call3 = (method, path, body, headers) => handle(new Request('http://localhost' + path, {
+    method, headers: { 'content-type': 'application/json', ...(headers || {}) }, body: body !== undefined ? JSON.stringify(body) : undefined
+  }), env3, store3);
+  const tok3 = async (rid, kp) => {
+    const rr = await call3('POST', '/api/challenge', { restaurant_id: rid });
+    if (rr.status !== 200) return 'no-token-' + rr.status;
+    const { challenge_ct } = await rr.json();
+    return decU.decode(await subtle.decrypt({ name: 'RSA-OAEP' }, kp.privateKey, unb64(challenge_ct)));
+  };
+  const KCQ = '/api/agency/keychecks?institution=' + encodeURIComponent('광진구청') + '&department=' + encodeURIComponent('재무과');
+  const HA = { 'X-Agency-Token': TOK_A }, HB = { 'X-Agency-Token': TOK_B };
+  const runDaily3 = async () => {
+    const logO = console.log, errO = console.error, errs = [];
+    console.log = () => {}; console.error = (...a) => errs.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    try {
+      const waits = [];
+      await worker.scheduled({ scheduledTime: Date.parse('2026-12-16T18:17:00Z'), cron: '17 * * * *' }, { DB: D13, OTP_DAILY_BUDGET: '80' }, { waitUntil: (p) => waits.push(p) });
+      await Promise.all(waits);
+    } finally { console.log = logO; console.error = errO; }
+    return errs;
+  };
+  const before3 = counts3();
+
+  // ⓐ 12 적용 전 — 새 worker.js
+  r = await call3('GET', KCQ, undefined, HA);
+  jb = await jsonOf(r);
+  const kA0 = (jb.keychecks || []).find(x => x.restaurant_id === M1);
+  ok(r.status === 200 && kA0 && kA0.fingerprint === fpM1 && kA0.mine === false && kA0.key_hash === null && kA0.registered_at === now3 - 40 * DAY,
+    '[다] 12 전: 확인 기록 조회 200 — 예전 표의 기록이 그대로 보이고 mine:false·key_hash null·registered_at 실림');
+  r = await call3('POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: M2, fingerprint: fpM2 }, HA);
+  ok(r.status === 200 && d3.prepare('SELECT COUNT(*) c FROM agency_keycheck_dom WHERE restaurant_id=?').get(M2).c === 1,
+    '[다] 12 전: 확인 기록 쓰기 200 — 사람 단위 표가 없으면 예전 도메인 표로 물러나 쓴다(확인 절차가 멈추지 않음)');
+  r = await call3('POST', '/api/submit', { summary: { institution: '광진구청', department: '세무과', restaurant_id: M1, restaurant_name: '다라식당', year_month: '2026-12', total_amount: 10000, member_count: 1, batch_hash: 'bh2', submission_id: 'm3-sub-0002' }, blob: { restaurant_id: M1, ciphertext: { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' } }, consent: { institution: '광진구청', department: '세무과', year_month: '2026-12' } }, HA);
+  ok(r.status === 200 && !!d3.prepare('SELECT 1 c FROM seen_department WHERE key=?').get('광진구청\u0001세무과'),
+    '[다] 12 전: 명단 제출 200 — seen_*는 예전 문장으로 기록(last_seen_at 컬럼 없음)');
+  r = await call3('GET', '/api/inbox-count?restaurant_id=' + M1);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.count === 2 && jb.registered === true, '[다] 12 전: inbox-count {count:2, registered:true}(새 필드)');
+  r = await call3('POST', '/api/ledger-backup/seg', { restaurant_id: M1, auth_token: await tok3(M1, kM1), gen: 'gM1NEW00001', seg_no: 0, blob: 'N'.repeat(500), blob_hash: 'n0' });
+  const rH = await call3('POST', '/api/ledger-backup', { restaurant_id: M1, auth_token: await tok3(M1, kM1), blob: 'H2'.repeat(100), blob_hash: 'h2', gen: 'gM1NEW00001', seg_count: 1 });
+  const realSum = d3.prepare('SELECT (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup) + (SELECT COALESCE(SUM(length(blob)),0) FROM ledger_backup_seg) c').get().c;
+  const ctr = d3.prepare("SELECT count FROM stats_counter WHERE name='backup_chars_total'").get();
+  ok(r.status === 200 && rH.status === 200 && ctr && ctr.count >= realSum,
+    '[다] 12 전: 조각·머리 올리기 200 + 전체 백업 합계 행이 실제 합계로 만들어짐(' + (ctr && ctr.count) + ' ≥ ' + realSum + ')');
+  r = await call3('POST', '/api/register-key', { restaurant_id: M3, restaurant_name: '다라카페', public_key: pkM3, district: '서울특별시 광진구' });
+  const rBad = await call3('POST', '/api/register-key', { restaurant_id: M3 + ' ', restaurant_name: '다라카페', public_key: pkM3 });
+  ok(r.status === 200 && rBad.status === 400 && (await jsonOf(rBad)).error === 'invalid_restaurant_id',
+    '[다] 12 전: 카페 번호(가운데 104) 등록 200(공공 API 장애 → 판정 불가), 뒤 공백 붙은 번호 400 invalid_restaurant_id');
+  let errs3 = await runDaily3();
+  ok(errs3.length === 0, '[다] 12 전: 일일 정리가 error 로그 없이(새 단계는 표·컬럼이 없으면 건너뜀)' + (errs3.length ? ' — ' + errs3.join(' | ') : ''));
+
+  // ⓑ 12를 파일에서 읽어 한 문장씩
+  const st12 = stmtsOf(MIG_FILE_12);
+  ok(st12.length === 6 && /^CREATE TABLE IF NOT EXISTS agency_keycheck_person\b/.test(st12[0]) && st12.slice(2, 5).every(s => /^ALTER TABLE seen_\w+ ADD COLUMN last_seen_at INTEGER$/.test(s))
+    && st12[5] === 'ALTER TABLE deposit_summary ADD COLUMN sender_key TEXT',
+    '[다] migrations-2026-12.sql 실행 문장 6개(표 1·인덱스 1·ALTER 3 + 보완 V1의 deposit_summary.sender_key)');
+  const mid3 = counts3();
+  let e12 = null;
+  for (const [i, s] of st12.entries()) { try { d3.exec(s); } catch (e) { e12 = '문 ' + (i + 1) + ': ' + e.message; break; } }
+  ok(!e12, '[다] ' + LIVE65_REF + ' + 기존 행 위에 6문을 순서대로 한 문장씩 — 오류 없음' + (e12 ? ' (' + e12 + ')' : ''));
+  const re12 = st12.map(s => { try { d3.exec(s); return 'ok'; } catch (e) { return /duplicate column/i.test(e.message) ? 'dup' : 'ERR ' + e.message; } });
+  ok(re12.join(',') === 'ok,ok,dup,dup,dup,dup', '[다] 재실행: 문 1·2 무오류(IF NOT EXISTS), 문 3~6 duplicate column(이미 적용 — 정상) — ' + re12.join(','));
+  ok(counts3() === mid3, '[다] 12는 기존 행을 고치거나 지우지 않음 — ' + counts3());
+  const ref3 = new sqlite.DatabaseSync(':memory:');
+  ref3.exec(fs.readFileSync(NEW_SCHEMA, 'utf8'));
+  const missing3 = [];
+  for (const tb of objs(ref3, 'table')) {
+    if (!objs(d3, 'table').includes(tb)) { missing3.push('표 ' + tb); continue; }
+    const have = colsOf(d3, tb);
+    for (const c of colsOf(ref3, tb)) if (!have.includes(c)) missing3.push(tb + '.' + c);
+  }
+  for (const ix of objs(ref3, 'index')) if (!objs(d3, 'index').includes(ix)) missing3.push('인덱스 ' + ix);
+  ok(missing3.length === 0, '[다] ' + LIVE65_REF + ' + 12 ⊇ 새 schema.sql(표·컬럼·인덱스)' + (missing3.length ? ' — 빠짐: ' + missing3.join(', ') : ''));
+  ok(!!d3.prepare('SELECT email_hash, key_hash FROM agency_keycheck_person LIMIT 0').all() && !!d3.prepare('SELECT last_seen_at FROM seen_department LIMIT 0').all()
+    && !!d3.prepare('SELECT sender_key FROM deposit_summary LIMIT 0').all(),
+    '[다] 배포 직전 확인 문장(agency_keycheck_person·seen_department.last_seen_at·deposit_summary.sender_key LIMIT 0)이 통과');
+  // 보완(V1): 12 뒤 제출은 sender_key를 남기고, 12 전에 들어온 행은 NULL 그대로(행을 고치지 않음)
+  r = await call3('POST', '/api/submit', { summary: { institution: '광진구청', department: '총무과', restaurant_id: M1, restaurant_name: '다라식당', year_month: '2026-12', total_amount: 10000, member_count: 1, batch_hash: 'bh3', submission_id: 'm3-sub-0003' }, blob: { restaurant_id: M1, ciphertext: { encKey: 'QQ==', iv: 'QQ==', ct: 'QQ==' } } }, HA);
+  const sk = d3.prepare("SELECT sender_key FROM deposit_summary WHERE dedupe_key='sid:m3-sub-0003'").get();
+  const skOld = d3.prepare("SELECT sender_key FROM deposit_summary WHERE dedupe_key='sid:m3-sub-0002'").get();
+  ok(r.status === 200 && sk && /^[0-9a-f]{32}$/.test(sk.sender_key || '') && skOld && skOld.sender_key === null,
+    '[다] 12 뒤 제출은 보낸 사람 키(32자 해시)를 남기고, 12 전 행은 NULL 그대로');
+
+  // ⓒ 적용 뒤
+  r = await call3('POST', '/api/agency/keycheck', { institution: '광진구청', department: '재무과', restaurant_id: M1, fingerprint: fpM1 }, HA);
+  jb = await jsonOf(r);
+  ok(r.status === 200 && jb.mine === true && /^[0-9a-f]{64}$/.test(jb.key_hash || '') && d3.prepare('SELECT COUNT(*) c FROM agency_keycheck_person WHERE restaurant_id=? AND email_hash=?').get(M1, EH_A).c === 1,
+    '[다] 12 뒤: 확인 기록 쓰기는 사람 단위 표에(mine:true, key_hash 64자)');
+  r = await call3('GET', KCQ, undefined, HA);
+  jb = await jsonOf(r);
+  const a1 = (jb.keychecks || []).find(x => x.restaurant_id === M1), a2 = (jb.keychecks || []).find(x => x.restaurant_id === M2);
+  ok(r.status === 200 && a1 && a1.mine === true && a1.key_hash === jb.keychecks.find(x => x.restaurant_id === M1).key_hash && a2 && a2.mine === false,
+    '[다] 12 뒤: A의 조회 — 다라식당은 내 기록(mine:true), 12 전에 예전 표로 쓴 다라분식은 남의 기록(mine:false)');
+  r = await call3('GET', KCQ, undefined, HB);
+  jb = await jsonOf(r);
+  const b1 = (jb.keychecks || []).find(x => x.restaurant_id === M1);
+  ok(r.status === 200 && b1 && b1.mine === false && b1.key_hash != null, '[다] 12 뒤: 같은 도메인의 B에게 A의 기록은 남의 기록(mine:false)');
+  const oldStatus = [];
+  oldStatus.push((await call3('GET', '/api/inbox?restaurant_id=' + M1 + '&auth_token=' + encodeURIComponent(await tok3(M1, kM1)))).status);
+  oldStatus.push((await call3('POST', '/api/approve', { summary_id: 'm3-sum1', status: 'APPROVED', restaurant_id: M1, auth_token: await tok3(M1, kM1) })).status);
+  oldStatus.push((await call3('POST', '/api/ledger-backup/get', { restaurant_id: M1, auth_token: await tok3(M1, kM1) })).status);
+  oldStatus.push((await call3('POST', '/api/register-key', { restaurant_id: M2, restaurant_name: '다라분식', public_key: pkM2, district: '서울특별시 광진구' })).status);
+  ok(oldStatus.every(x => x === 200), '[다] 12 뒤: 옛 앱식 호출(수신함·승인·백업 get·같은 열쇠 재등록) 200 — ' + oldStatus.join(','));
+  errs3 = await runDaily3();
+  const seenNull = ['seen_institution', 'seen_department', 'seen_restaurant'].map(tb => d3.prepare('SELECT COUNT(*) c FROM ' + tb + ' WHERE last_seen_at IS NULL').get().c);
+  ok(errs3.length === 0 && seenNull.every(n => n === 0) && d3.prepare('SELECT COUNT(*) c FROM seen_department').get().c >= 2,
+    '[다] 12 뒤: 일일 정리 error 0, seen_*의 빈 시각을 그날로 채움(행은 지우지 않음)' + (errs3.length ? ' — ' + errs3.join(' | ') : ''));
+  void before3;
+}
+} catch (e) { ok(false, '[다] 예외로 중단됨: ' + ((e && e.stack) || e)); }
+
+console.log(`\n결과: ${pass} 통과, ${fail} 실패 ([가] ${BASE_REF} + 11b + 11c + 12 · [나] ${LIVE_REF} + 11c + 12 · [다] ${LIVE65_REF} + 12)`);
 process.exit(fail ? 1 : 0);

@@ -1,0 +1,20 @@
+# ⚠️⚠️ 서비스 종료판 — 이 설정으로 배포하면 **라이브 중계 서버가 즉시 종료판으로 바뀐다**(모든 API가 410 service_ended).
+#      서버 기능을 끝내기로 결정하고 런북(docs/handover/07-deploy-runbook.md §14)의 순서를 밟을 때만 쓴다.
+#      파일 이름이 wrangler.toml이 아니어서 이 폴더에서 그냥 `wrangler deploy`를 해도 이 파일은 쓰이지 않는다(오배포 방지).
+#      쓸 때는 설정 파일을 반드시 밝힌다:  cd server/ended && npx wrangler deploy -c wrangler.ended.toml
+#      평소에는 server/wrangler.toml(운영판)만 배포한다.
+#
+# 이름은 운영판과 같다(같은 workers.dev 주소를 그대로 이어받아야 이미 설치된 앱이 410을 받는다 — 주소가 바뀌면 앱은 '와이파이 문제'로만 본다).
+# D1·secret 바인딩이 없다(종료판은 아무것도 읽거나 쓰지 않는다). 운영판의 D1·secret은 지우지 않고 계정에 남겨 둔다(PROTOCOL §10).
+name = "prepaid-relay"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+[vars]
+# 종료일(한국 날짜 'YYYY-MM-DD'). 앱·담당자 웹의 SERVER_END.end와 같은 값으로 채운 뒤 배포한다.
+# 비어 있거나 날짜 꼴이 아니면 본문에서 ended_at을 빼고 {"error":"service_ended"}만 준다(날짜를 지어내지 않는다).
+ENDED_AT = ""
+
+# 정리 cron을 끈다(종료판에는 scheduled 처리기가 없다). 빈 목록을 명시해야 운영판의 cron이 남지 않는다.
+[triggers]
+crons = []
