@@ -121,8 +121,8 @@ await block('T1', async () => {
     const m = {}; const p = await mkPage(m, { init: 'old', ls: { bapjangbu_terms_agreed: String(Date.now() - 30 * DAY), 'agency-unit-price': '8000' } });
     const title = await text(p, '#termsTitle');
     const gate = await text(p, '#modalRoot .modal');
-    const changedLink = await p.$$eval('#modalRoot a', as => as.map(a => a.getAttribute('href')).filter(h => /#changes$/.test(h)));
-    ok(title === '이용약관이 바뀌었어요' && new RegExp('판 ' + TV).test(gate) && changedLink.length === 1, 'T1-11 예전 동의는 한 번 다시 묻는다(제목·판·바뀐 점 링크) ' + JSON.stringify({ title, changedLink }));
+    const changedLink = await p.$$eval('#modalRoot a', as => as.map(a => a.getAttribute('href')).filter(h => /changes/.test(h || '')));
+    ok(title === '이용약관이 바뀌었어요' && new RegExp('판 ' + TV).test(gate) && changedLink.length === 0, 'T1-11 예전 동의는 한 번 다시 묻는다(제목·판 — 바뀐 점 링크는 없다, 2026-12-17) ' + JSON.stringify({ title, changedLink }));
     const authedBefore = await p.evaluate(() => window.__S.authed);
     await p.check('#termsAgree'); await p.click('#termsOk'); await p.waitForTimeout(300);
     const st = await p.evaluate(() => ({ authed: window.__S.authed, tok: localStorage.getItem('agency-token'), unit: localStorage.getItem('agency-unit-price'), dept: localStorage.getItem('agency-department'), v: localStorage.getItem('bapjangbu_terms_agreed') }));

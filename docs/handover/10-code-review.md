@@ -13,7 +13,7 @@
 | R5 | `CLAUDE.md`의 옛 "미적용" 항목 3개가 이미 해소됨 | `CLAUDE.md` | 중 | 나중 |
 | R6 | `twa/twa-manifest.json`이 옛 주소를 가리킴 | `twa/` | 중 | 나중 |
 | R7 | `package.json` `license: ISC` vs `LICENSE` All rights reserved | `package.json` | 중 | 지금 |
-| R8 | 링크되지 않는 방침·약관 md 미러 2개 | `docs/PRIVACY_POLICY.md`, `docs/TERMS.md` | 중 | 나중 |
+| R8 | 링크되지 않는 약관 md 미러(방침 미러는 2026-12-18 삭제) | `docs/TERMS.md` | 중 | 나중 |
 | R9 | IndexedDB 마이그레이션 경로 부재(`VER` 상승이 no-op) | `index.html` `openDb()` | 중 | 나중 |
 | R10 | `hash()`의 djb2 폴백이 무음으로 비암호화 강등 | `index.html` `hash()` | 중 | 나중 |
 | R11 | `APP_VERSION` ↔ `sw.js CACHE_NAME` 수동 동기화 | `index.html`, `sw.js` | 중 | 나중 |
@@ -78,7 +78,7 @@
 - **권장**: `package.json`을 `"license": "SEE LICENSE IN LICENSE"` 또는 `"UNLICENSED"`로 정정. **법적 성격이 걸린 항목이라 우선순위가 높다.**
 
 ### R8 — 링크되지 않는 방침·약관 md 미러 · 중 · **나중**
-확정본은 `docs/privacy.html`·`docs/terms.html`이고 **모든 서피스가 HTML만 링크**한다. `docs/PRIVACY_POLICY.md`·`docs/TERMS.md`는 같은 내용의 미러이지만 어디서도 링크되지 않는다.
+확정본은 `docs/privacy.html`·`docs/terms.html`이고 **모든 서피스가 HTML만 링크**한다. `docs/TERMS.md`는 예전 약관의 미러이고 어디서도 링크되지 않는다(`docs/PRIVACY_POLICY.md`는 2026-12-18 삭제).
 - **위험**: 방침 개정 시 HTML만 고치면 md가 조용히 낡는다. 리포는 public이므로 **낡은 md가 검색·인용될 수 있다.**
 - **권장**: 삭제하거나, 파일 상단에 "정본 아님 — `privacy.html` 참조" 배너를 넣는다.
 

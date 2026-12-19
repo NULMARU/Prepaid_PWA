@@ -74,6 +74,9 @@ async function unlockRaw(page) {
 function boxChecks(txt, label) {
   ok(['①', '②', '③', '④'].every(c => txt.includes(c)) && !txt.includes('⑤'), `${label} 핵심 요약 ①~④ 네 줄`);
   ok(txt.includes(F.STAGE.serverMayStopNote), `${label} 요약 ③ = SERVER_MAY_STOP_NOTE("${F.STAGE.serverMayStopNote.slice(0, 24)}…")`);
+  // 2026-12-17(사용자 결정): ④의 둘째 문장은 "손해를 책임지지 않아요"라고 하지 않고, 법률 용어 없이 '백업'이라는 행동으로 잇는다.
+  ok(txt.includes('장부 기록은 세무·법적 증빙을 보증하지 않아요.') && txt.includes('무료로 드리는 도구라, 백업을 하지 않아 잃은 장부는 운영자가 되찾아 드리거나 물어 드릴 수 없어요.'), `${label} 요약 ④ = 증빙 비보증 + "백업을 하지 않아 잃은 장부는 … 물어 드릴 수 없어요"`);
+  ok(!/중대한 과실|고의/.test(txt) && !txt.includes('손해를 책임지지 않아요'), `${label} 요약에 법률 용어(고의·중대한 과실)와 "손해를 책임지지 않아요"가 없다`);
   ok(txt.includes(T.agreeChk), `${label} 체크 문구 "${T.agreeChk}"`);
   ok(txt.includes(T.viewTerms), `${label} [이용약관 보기] 링크`, { v1: false });
   ok(/개인정보 처리는\s*\[?개인정보처리방침\]?에서 확인해 주세요/.test(txt) && !/개인정보처리방침[^.]{0,20}동의합니다/.test(txt), `${label} 방침은 "확인" 문장이고 '동의'를 받지 않는다`);
@@ -89,7 +92,14 @@ await R.scenario('box', async () => {
   await d.page.click('[data-a="setup-to-contact"]'); await d.page.waitForSelector('#setupTermsChk');
   const txt = (await d.page.locator('.setup').innerText()).replace(/\s+/g, ' ');
   boxChecks(txt, '3/3');
+  // 2026-12-17(사용자 지시): 처음 설정 내내 이름과 꼬리표가 함께 보인다(단계 표시 줄) — 예전에는 환영 화면을 지나면 홈에 가서야 보였다.
+  const stepTxt = (await d.page.locator('.setup-step').first().innerText()).replace(/\s+/g, ' ');
+  ok(stepTxt.includes('밥장부') && stepTxt.includes(F.STAGE.brandTag) && stepTxt.includes('3 / 3') && await d.page.locator('.setup-step .brand-tag').count() === 1, `3/3 단계 줄에 이름과 꼬리표 — "${stepTxt}"`);
   await d.page.check('#setupTermsChk'); await d.page.click('[data-a="setup-complete"]');
+  await d.page.waitForSelector('[data-a="pin-key"]');
+  const pinLook = await d.page.evaluate(() => ({ ta: getComputedStyle(document.querySelector('.pin-key')).touchAction, brand: (document.querySelector('.pin-brand') || {}).textContent || '', sig: (() => { const c = document.createElement('canvas'); c.className = 'signature'; document.body.appendChild(c); const v = getComputedStyle(c).touchAction; c.remove(); return v; })() }));
+  ok(pinLook.ta === 'manipulation' && pinLook.sig === 'none', `숫자 판은 빠르게 눌러도 확대되지 않는다(touch-action: manipulation), 서명판은 그대로 none — ${JSON.stringify(pinLook)}`);
+  ok(pinLook.brand.includes('밥장부') && pinLook.brand.includes(F.STAGE.brandTag), `비밀번호 설정 화면에 이름과 꼬리표 — "${pinLook.brand}"`);
   await F.typePin4(d.page); await F.typePin4(d.page); await F.awaitUnlocked(d.page); await F.sleep(800);
   const m = (await F.readDb(d.page)).meta;
   ok(m.termsAgreedVer === F.TERMS_VER && typeof m.termsAgreedAt === 'number', `설정 완료 때 termsAgreedVer:${F.TERMS_VER}·termsAgreedAt를 함께 저장 — ${JSON.stringify(m.termsAgreedVer)}`);
@@ -125,7 +135,7 @@ await R.scenario('later', async () => {
     const w = (await termsWin(page).innerText()).replace(/\s+/g, ' ');
     ok(w.includes(T.titleChanged), `§6 제목 "${T.titleChanged}"(동의 이력 있음)`);
     ok(w.includes(T.bodyReg), '§6 본문(등록 가게) 문장');
-    ok(w.includes(T.detail), `§6 [${T.detail}] 링크`);
+    ok(!w.includes(T.detail) && !/바뀐 점 보기/.test(w), `§6 [${T.detail}] 링크는 없다(2026-12-17 — 약관 쪽의 바뀐 점 표를 없앴다)`);
     boxChecks(w, '다시 동의 창');
     ok((await termsWin(page).locator('[data-a="terms-later"]').count()) === 1 && /나중에 할게요/.test(await termsWin(page).locator('[data-a="terms-later"]').innerText()), '§6 [나중에 할게요](terms-later) — 막는 창이 아니다');
     const ag = termsWin(page).locator('[data-a="terms-agree"]');

@@ -105,7 +105,12 @@ async function enableViaUi(page, rand) {
 
 // ══ OFF: 켜지 않은 가게 = 수정 전 앱과 같은 화면 ══
 // 같은 출처·같은 장부를 수정 전 앱(/old/)과 새 앱(/)이 그린 #app을 비교한다(손님 요청 화면·상세·홈·설정).
+// 약관 판이 다른 수정 전 앱은 새 판에 동의한 장부를 열면 '이용약관이 바뀌었어요' 창부터 띄운다(화면 비교가 창에 막힌다, 2026-12-19 판 2026-12b).
+//   이 비교가 보는 것은 임시 저장이 꺼진 화면이므로, 각 앱에게 그 앱의 약관 판에 동의한 장부를 준다.
+const OLD_TV = (readFileSync(OLD_HTML, 'utf8').match(/const TERMS_VER='([^']*)'/) || [])[1] || F.TERMS_VER;
 async function snapScreens(page, b, { feature } = {}) {
+  await page.goto(b + '?e2e=1', { waitUntil: 'load' });
+  await F.putMeta(page, { termsAgreedVer: b === baseOld ? OLD_TV : F.TERMS_VER });
   await page.goto(b + '?e2e=1', { waitUntil: 'load' });
   if (feature !== undefined) { await page.waitForFunction(() => !!(window.__prepaidTestHooks && window.__prepaidTestHooks.hold) || !!window.__prepaidTestHooks, null, { timeout: 8000 }); if (await H(page, () => !!window.__prepaidTestHooks.hold)) await setHold(page, feature); }
   await F.unlock(page); await sleep(1500);

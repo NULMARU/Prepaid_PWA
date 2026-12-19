@@ -268,7 +268,7 @@ td{overflow-wrap:anywhere}
 <div>이 웹에는 결제·정산 기능이 없고, <b>운영자는 자금을 받거나 보관하지 않습니다.</b> 결제는 기관과 음식점이 <b>앱 밖에서 직접(제로페이, 카드 등)</b> 진행합니다. 명단은 브라우저에서 암호화되어 해당 음식점만 열람할 수 있고, 서버는 내용을 볼 수 없습니다. 전화번호는 수집하지 않습니다. 선입금의 발행·차감·잔액 관리의 주체와 책임은 각 음식점에 있습니다.</div>
 <div class="src">음식점 검색: 행정안전부 LOCALDATA 공공데이터 활용</div>
 <div class="src">관련 문서: <a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a> · <a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관</a></div>
-<div class="src">본 서비스는 무상 제공되며, 운영자는 이용자 간 거래·정산 분쟁 및 서비스 오류로 인한 손해에 책임지지 않습니다. 자세한 내용은 이용약관을 확인해 주세요.</div>
+<div class="src">운영자는 서비스를 무료로 운영하며 고의나 중대한 잘못이 없는 한 서비스 이용 중 생긴 문제를 책임지지 않습니다. 자세한 내용은 이용약관을 확인해 주세요.</div>
 <div class="src" id="footCopy">© 2026 밥장부(선입금대장) · 밥장부 운영자. All rights reserved.</div>
 </footer>
 
@@ -321,7 +321,7 @@ function log(m){const el=$('log');$('logWrap').classList.remove('hide');el.textC
 // TERMS_VER: 이 화면이 동의를 받는 이용약관의 판. 판이 바뀌면 모든 담당자에게 한 번 다시 묻는다(아래 hasAgreedTerms).
 // SERVER_END: 서버 기능을 끝낼 때만 채운다(한국 날짜 'YYYY-MM-DD'). notice = 예고를 시작하는 날, end = 끝나는 날(그날 0시부터 종료).
 // SERVER_MAY_STOP_NOTE는 앱 화면의 문장이라 이 화면에는 그대로 쓰지 않는다(담당자용 문장은 바닥글·동의 창에 따로 둔다) — 값 일치 검사용.
-const TERMS_VER='2026-12';
+const TERMS_VER='2026-12b';
 const SERVER_END={notice:'',end:''};
 const SERVICE_STAGE='시범 운영 중';
 const SERVICE_OPERATOR_LINE='개인이 무료로 운영하는 서비스예요.';
@@ -2761,7 +2761,7 @@ function showTermsGate(){
   const changed=agreedOlderTerms();
   $('modalRoot').innerHTML=`<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="termsTitle" style="max-height:calc(100vh - 32px);overflow-y:auto">
   <h2 id="termsTitle" style="font-size:18px">${changed?'이용약관이 바뀌었어요':'이용약관 동의'}</h2>
-  ${changed?`<p class="terms-changed">약관이 바뀌어 한 번 더 동의를 받아요(판 ${esc(TERMS_VER)}). 동의해야 명단을 보낼 수 있어요. <a href="${TERMS_URL}#changes" target="_blank" rel="noopener">바뀐 점 보기</a></p>`:''}
+  ${changed?`<p class="terms-changed">약관이 바뀌어 한 번 더 동의를 받아요(판 ${esc(TERMS_VER)}). 동의해야 명단을 보낼 수 있어요.</p>`:''}
   <p class="terms-changed" style="font-weight:700">밥장부를 쓰기 전에 꼭 알아 두세요</p>
   <ul class="terms-sum" id="termsSummary">${TERMS_SUMMARY.map((x,i)=>`<li>${'①②③'[i]} <b>${esc(x[0])}</b> ${esc(x[1])}</li>`).join('')}</ul>
   <label class="terms-check"><input type="checkbox" id="termsAgree"> <span><b>${esc(TERMS_CHECK_LABEL)}</b></span></label>

@@ -6328,15 +6328,17 @@ async function runV1I1(browser, url, cors) {
     const i1Html = process.env.E2E_I1_HTML || path.join(root, '.claude/snapshots/2026-12-12-I1-H-Cidx-done/files/index.html');
     if (!fs.existsSync(i1Html)) { console.log(`   (E2 건너뜀 — I1 사본 없음: ${i1Html})`); return; }
     const i1Srv = await startServer(i1Html);
-    const VOLATILE = ['pubKey', 'privKeyWrapped', 'deviceSecret', 'keyCreatedAt', 'pinHash', 'chainTip'];
+    const VOLATILE = ['pubKey', 'privKeyWrapped', 'deviceSecret', 'keyCreatedAt', 'pinHash', 'chainTip', 'termsAgreedVer'];
+    // 약관 판이 다른 I1 사본은 새 판에 동의한 장부를 열면 약관 창부터 띄운다 — 각 앱에게 그 앱의 판에 동의한 장부를 준다(2026-12-19, 판 2026-12b).
+    const tvOf = f => (fs.readFileSync(f, 'utf8').match(/const TERMS_VER='([^']*)'/) || [])[1] || TERMS_VER;
     const normV = v => (typeof v === 'number' && v > 1e12) ? 'T' : Array.isArray(v) ? v.map(normV) : (v && typeof v === 'object') ? Object.fromEntries(Object.keys(v).sort().map(k => [k, normV(v[k])])) : (typeof v === 'string' && /^[0-9a-f]{40,}$/.test(v)) ? 'H' : v;
     const AUTO = ['GET /api/inbox-count', 'GET /api/registered'];
     const REAL = { __inboxAttnMinMs: 15000, __inboxIntentMinMs: 60000, __inboxPassiveDueOverride: false };   // 앱의 실제 값 그대로(undefined는 초기화 스크립트 인자에서 빠져 손잡이가 남는다)
-    const runPhases = async u => {
+    const runPhases = async (u, tv = TERMS_VER) => {
       const D = await newDev(u, mockNormal, REAL); const P = {};
       const step = async (name, fn) => { const i0 = nApi(D); await fn(); P[name] = D.api.slice(i0).map(x => `${x.m} ${x.p}${x.q}${x.bk ? ' {' + x.bk + '}' : ''}`).sort(); };
       try {
-        await seedReg(D, u);
+        await seedReg(D, u, { termsAgreedVer: tv });
         await step('boot', async () => { await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(3000); });
         await step('unlock', async () => { await unlock(D.page); await D.page.waitForTimeout(2500); });
         await step('settings', async () => { await goSettings(D.page); await D.page.waitForTimeout(2000); });
@@ -6349,7 +6351,7 @@ async function runV1I1(browser, url, cors) {
       } finally { await D.ctx.close().catch(() => {}); }
     };
     try {
-      const base = await runPhases(i1Srv.url), cur = await runPhases(url);
+      const base = await runPhases(i1Srv.url, tvOf(i1Html)), cur = await runPhases(url);
       const strip = a => a.filter(x => !AUTO.some(k => x.startsWith(k)));
       const cnt = (a, k) => a.filter(x => x.startsWith(k)).length;
       const diffP = Object.keys(base.P).filter(k => JSON.stringify(strip(base.P[k])) !== JSON.stringify(strip(cur.P[k])));

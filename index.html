@@ -27,7 +27,8 @@
 <title>밥장부</title>
 <style>
 :root{--bg:#f0f2f5;--card:#fff;--line:#e1e5ea;--text:#1b2838;--muted:#5f6d7e;--primary:#1a5276;--primary-soft:#e6f0f8;--primary-dark:#12405f;--primary-glow:rgba(26,82,118,.12);--danger:#c0392b;--danger-soft:#fef0ee;--warn:#c05621;--warn-soft:#fef6ee;--success:#0e7a46;--success-soft:#edf8f2;--surface-warm:#fff7ea;--balance-grad:linear-gradient(135deg,#174579,#1e6e94);--accent-bar:linear-gradient(180deg,var(--primary),#2874a6);--shadow:0 1px 4px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.03);--shadow-md:0 4px 12px rgba(15,23,42,.08);--shadow-lg:0 12px 32px rgba(15,23,42,.12);--radius:14px}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;padding:0;overscroll-behavior:none;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}body{min-height:100vh}button,input,select{font:inherit}button{border:none;cursor:pointer;border-radius:12px;min-height:52px;transition:transform .1s,opacity .12s}button:active{transform:scale(.97);opacity:.82}input,select{width:100%;min-height:52px;padding:13px 16px;border:1.5px solid var(--line);border-radius:12px;background:#fff;transition:border-color .2s,box-shadow .2s}input:focus,select:focus{border-color:var(--primary);box-shadow:0 0 0 4px var(--primary-glow);outline:none}
+/* touch-action:manipulation — 아이폰은 숫자 판을 빠르게 누르면 '두 번 눌러 확대'로 읽어 화면이 커졌다(안드로이드 크롬은 안 그런다). 두 손가락 확대·스크롤은 그대로 된다. 서명판(.signature)은 자기 규칙(none)이 이긴다. */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}html,body{margin:0;padding:0;overscroll-behavior:none;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}body{min-height:100vh}button,input,select{font:inherit}button{border:none;cursor:pointer;border-radius:12px;min-height:52px;transition:transform .1s,opacity .12s}button:active{transform:scale(.97);opacity:.82}input,select{width:100%;min-height:52px;padding:13px 16px;border:1.5px solid var(--line);border-radius:12px;background:#fff;transition:border-color .2s,box-shadow .2s}input:focus,select:focus{border-color:var(--primary);box-shadow:0 0 0 4px var(--primary-glow);outline:none}
 
 /* ─── 레이아웃 ─── */
 .app{max-width:900px;margin:0 auto;padding:16px 16px 90px}
@@ -37,6 +38,7 @@
 /* BL: 서비스 이름 바로 뒤의 작은 꼬리표 '(베타)' — 이름보다 작게, 13px 밑으로는 줄이지 않는다. 머리글의 그라데이션 글자(text-fill transparent)를 물려받지 않게 색을 직접 준다. */
 .brand-tag{display:inline-block;margin-left:5px;font-size:15px;font-weight:700;letter-spacing:0;color:var(--muted);-webkit-text-fill-color:var(--muted);background:none;white-space:nowrap;vertical-align:baseline}
 .cust-shop .brand-tag{font-size:13px}
+.setup-step .brand-tag{font-size:12px;margin-left:3px;color:inherit;-webkit-text-fill-color:currentColor;opacity:.8}.pin-brand{font-size:13px;font-weight:700;color:var(--muted);margin-bottom:2px}.pin-brand .brand-tag{font-size:12px;margin-left:3px}
 div.info-name{font-size:15px;font-weight:700;color:var(--text)}.info-name .brand-tag{font-size:13px}
 .sub{margin-top:3px;color:var(--muted);font-size:12px;letter-spacing:.2px}
 .tool{display:flex;gap:6px;flex-wrap:wrap}
@@ -830,7 +832,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 if((()=>{try{return window.top!==window.self}catch(e){return true}})()){try{const a=document.getElementById('app');if(a)a.innerHTML='<p class="framed-note" style="margin:24px 16px;font-size:16px;line-height:1.6;color:#1b2838">밥장부는 다른 화면 안에서는 열리지 않아요. 브라우저 주소창에 <b>app.bapjangbu.com</b>을 직접 입력해 열어 주세요.</p>'}catch(e){}return}
 // beta.60b(이름): 화면에 보이는 대표 이름은 BRAND('밥장부'). APP('선입금대장')은 백업 파일 **안에** 적히는 값(appName)이라 그대로 둔다 —
 //   파일 형식 불변(예전 파일·새 파일 모두 같은 값). 복원·되찾기는 appName을 검사하지 않는다(값을 지나 보낼 뿐). 화면 문구에 APP를 쓰지 말 것.
-const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.66',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
+const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.67',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
 // 네이버 지도 검색 딥링크(참고·안내용) — 상호+주소 앞 3토큰(시도·시군구·도로명)으로 검색을 좁힌다.
 // 스킴·호스트 고정 + encodeURIComponent 값 인코딩이라 상호에 어떤 문자가 와도 링크 주입이 안 된다.
 // ⚠️ 이 링크는 편의 기능이다 — 가게 실존·소유 확인은 관리번호 대조·열쇠 지문이 담당한다.
@@ -1685,7 +1687,7 @@ function relayRegistered(){return !!str(state.data.meta.restaurantId)}
 //   relayActive()   — 등록 가게의 배경 호출(새 명단 확인·서버 백업·통보·관할 치유). relayCanTalk() + 가게 번호 있음.
 // 화면은 serverState() 하나를 읽는다(I2~I4가 쓴다). 마지막 방벽은 relayFetch 입구(relayEnded()면 네트워크 없이 service_ended).
 // 고정 문구·값은 harness/service-stage.json과 글자까지 같아야 한다(정적 검사).
-const TERMS_VER='2026-12';// 약관 판(잠정 — 시험판을 배포하는 달에 맞춘다). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
+const TERMS_VER='2026-12b';// 약관 판(2026-12b = 2026-12-19 시행: 책임 조항을 제5조 한 문장으로). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
 const SERVICE_STAGE='시범 운영 중';// I2(앱 정보·장부 지키기)·I3(동의 상자)가 쓴다
 const SERVICE_OPERATOR_LINE='개인이 무료로 운영하는 서비스예요.';// I2(앱 정보)가 쓴다
 const SERVER_MAY_STOP_NOTE='암호화된 서버 기능(명단 받기·서버 백업)은 사정에 따라 멈출 수 있어요. 그래도 장부는 이 기기에 그대로 남아요 — 백업 파일을 꼭 남겨 두세요.';// I2(장부 지키기)·I3(동의 상자 요약 ③)가 쓴다
@@ -1696,6 +1698,8 @@ const OPERATOR_NAME='밥장부 운영자';// I2(앱 정보 © 줄)가 쓴다
 const BRAND_STAGE='(베타)';
 function brandStage(){try{if(E2E_HOOKS&&typeof window.__brandStage==='string')return window.__brandStage}catch(e){}return BRAND_STAGE}
 function brandTagHtml(){const s=brandStage();return s?`<span class="brand-tag">${esc(s)}</span>`:''}
+// 처음 설정의 단계 표시 줄과 비밀번호 설정 화면에 붙이는 이름(사용자 지시 2026-12-17: 처음 설정 내내 이름과 꼬리표가 함께 보이게 — 예전에는 환영 화면을 지나면 홈에 가서야 보였다).
+function setupBrandHtml(){return BRAND+brandTagHtml()}
 function brandTitle(){const s=brandStage();return s?BRAND+' '+s:BRAND}
 function syncDocTitle(){try{const t=brandTitle();if(document.title!==t)document.title=t}catch(e){}}
 const MODE_QUESTION='암호화된 서버 백업을 쓰고, 공공기관에서 온라인으로 명단을 받으시나요?';// I3(가게 확인 화면의 방식 질문)가 쓴다
@@ -1741,9 +1745,8 @@ const TERMS_TITLE_CHANGED='이용약관이 바뀌었어요',TERMS_TITLE_FIRST='�
 const TERMS_BODY_REG='바뀐 약관에 동의해야 암호화된 서버 기능(명단 받기·서버 백업)을 계속 쓸 수 있어요. 동의하기 전에도 이 기기의 장부는 그대로 쓸 수 있어요.';
 const TERMS_BODY_OTHER='바뀐 약관을 확인하고 동의해 주세요. 동의하기 전에도 장부는 그대로 쓸 수 있어요.';
 // 바뀐 점 한 줄(A1 §5.5의 세 줄을 한 문장으로 — 시행 날짜는 적지 않는다: 시험판 배포일이 곧 시행일이고 판마다 바뀐다).
-const TERMS_CHANGE_LINE='바뀐 점: 서버 기능을 멈추거나 끝낼 때의 절차(30일 전 알림), 장부·백업에 관한 책임, 유료 기능·광고를 넣을 때의 절차(미리 알리고 다시 동의).';
-// [바뀐 점 자세히] — 시행 뒤 terms.html 머리의 '바뀌는 점 요약' 표. 앵커(id="changes")는 문서 쪽(D 구역)이 단다 — 없어도 문서 맨 위(요약 표가 첫 상자)로 간다.
-const TERMS_CHANGES_URL=TERMS_URL+'#changes';
+const TERMS_CHANGE_LINE='바뀐 점: 책임에 관한 조항을 제5조의 한 문장으로 줄였어요. 그 밖의 내용은 그대로예요.';
+// 2026-12-17(사용자 지시): 약관 쪽의 '바뀐 점 요약' 표를 없앴다 — [바뀐 점 자세히] 링크도 함께 뺐다. 바뀐 점은 위 한 줄, 전문은 동의 상자의 [이용약관 보기].
 const TERMS_LATER_TOAST='알겠어요. 동의하기 전까지 명단 받기·서버 백업은 멈춰 있어요 — 홈 위쪽 표시를 누르면 다시 볼 수 있어요.';
 // 저절로 뜰 때인가. 손님 인계(사장님 확인 → 사용 등록·증표)로 잠금을 푼 직후에는 state.termsHold가 서 있다(사용 등록 창이 열리기 전의 틈에 끼어들지 않게).
 function termsAutoDue(){const m=state.data.meta;return !!(m.setupComplete&&!state.pinLocked&&!state.setupGuide&&!state.modal&&!state.choiceDialog&&!state.passDialog&&!state.textDialog&&!state.busy&&!state.termsHold&&!termsCurrent()&&str(m.termsLaterVer)!==TERMS_VER)}
@@ -1755,7 +1758,7 @@ let termsAnswerBusy=false;
 async function termsLater(){if(termsAnswerBusy)return;termsAnswerBusy=true;try{state.data.meta.termsLaterVer=TERMS_VER;try{await repo.apply({meta:{termsLaterVer:TERMS_VER}})}catch(e){console.error('terms later save',e)}
 state.modal=null;render();if(termsRegBody())toast(TERMS_LATER_TOAST,6000)}finally{termsAnswerBusy=false}}
 function termsModalHtml(){const m=state.data.meta,changed=!!m.termsAgreedAt,chk=!!(state.modal&&state.modal.chk);
-return `<div class="modal-back"><div class="modal terms-modal"><h2 tabindex="-1" data-modal-focus>${changed?TERMS_TITLE_CHANGED:TERMS_TITLE_FIRST}</h2><p class="help terms-modal-body">${esc(termsRegBody()?TERMS_BODY_REG:TERMS_BODY_OTHER)}</p>${changed?`<p class="terms-change">${esc(TERMS_CHANGE_LINE)} <a href="${esc(TERMS_CHANGES_URL)}" target="_blank" rel="noopener">바뀐 점 자세히</a></p>`:''}${termsAgreeBlockHtml('terms-toggle','termsChk',chk)}<div class="modal-actions terms-actions"><button class="btn" data-a="terms-later">나중에 할게요</button><button class="btn-primary" id="termsAgreeBtn" data-a="terms-agree">동의하고 계속</button></div></div></div>`}
+return `<div class="modal-back"><div class="modal terms-modal"><h2 tabindex="-1" data-modal-focus>${changed?TERMS_TITLE_CHANGED:TERMS_TITLE_FIRST}</h2><p class="help terms-modal-body">${esc(termsRegBody()?TERMS_BODY_REG:TERMS_BODY_OTHER)}</p>${changed?`<p class="terms-change">${esc(TERMS_CHANGE_LINE)}</p>`:''}${termsAgreeBlockHtml('terms-toggle','termsChk',chk)}<div class="modal-actions terms-actions"><button class="btn" data-a="terms-later">나중에 할게요</button><button class="btn-primary" id="termsAgreeBtn" data-a="terms-agree">동의하고 계속</button></div></div></div>`}
 // ── 1.0(I2 화면): 서버 기능 상태를 말하는 문장은 이 함수 하나에서 만든다 — 홈 칩·[자동 등록] 카드 요약·장부 지키기가 같은 말을 한다(설계 원칙 ③).
 //   pill = 홈 칩 글자, cls = 칩 색, act = 칩을 누르면 할 일(없으면 글자 칩), card = [자동 등록] 카드 접힌 요약.
 function serverStateText(st){st=st||serverState();const m=state.data.meta,name=esc(m.relayStoreName||m.restaurantId||'');const blk=storeBlocked();
@@ -3980,7 +3983,7 @@ const backToCust=step==='unlock'?`<div class="cust-foot"><button data-a="pin-to-
 // beta.60: 백업 암호로 들어온 새 비밀번호 정하기는 그만둘 수 있다 — 그만두면 예전 비밀번호가 그대로다(아무것도 저장하지 않았다).
 :isReset?`<div class="cust-foot"><button data-a="pin-newpin-cancel">그만두기</button></div>`:'';
 // beta.55(C2): 태블릿 가로에서는 두 칸 — 왼쪽(제목·손님 요청·[처음으로]), 오른쪽(점·숫자판). 세로 화면에서는 묶음이 display:contents라 그대로다.
-return `<div class="pin-screen pin-main"><div class="pin-col pin-col-a"><div class="pin-icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><div class="pin-title">${titles[step]}</div><div class="pin-sub">${subs[step]}</div>${reqBlock}</div><div class="pin-col pin-col-b"><div class="pin-dots">${dots}</div><div class="pin-pad">${keys}<button class="pin-key fn" data-a="pin-key" data-key="back"${dis}>←</button><button class="pin-key" data-a="pin-key" data-key="0"${dis}>0</button><button class="pin-key fn" data-a="pin-key" data-key="clear"${dis}>C</button></div><div class="pin-msg">${esc(state.pinMsg)}</div>${delayBox}${forgotBtn}</div>${backToCust}</div>`}
+return `<div class="pin-screen pin-main"><div class="pin-col pin-col-a"><div class="pin-icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>${step!=='unlock'&&!isReset?`<div class="pin-brand">${setupBrandHtml()}</div>`:''}<div class="pin-title">${titles[step]}</div><div class="pin-sub">${subs[step]}</div>${reqBlock}</div><div class="pin-col pin-col-b"><div class="pin-dots">${dots}</div><div class="pin-pad">${keys}<button class="pin-key fn" data-a="pin-key" data-key="back"${dis}>←</button><button class="pin-key" data-a="pin-key" data-key="0"${dis}>0</button><button class="pin-key fn" data-a="pin-key" data-key="clear"${dis}>C</button></div><div class="pin-msg">${esc(state.pinMsg)}</div>${delayBox}${forgotBtn}</div>${backToCust}</div>`}
 // 인계 요청 TTL 만료 시점의 1회성 재렌더. 재렌더가 handoffEmp를 다시 태우면 요청이 폐기되고
 //   화면이 평범한 [비밀번호 입력]으로 내려앉는다(그 다음 렌더에서 ho=null → stopHandoffTtl로 자동 종료).
 function stopHandoffTtl(){if(handoffTtlTimer){clearTimeout(handoffTtlTimer);handoffTtlTimer=null}}
@@ -4813,7 +4816,7 @@ function setupAbsorbStore(){if(!state.setupSelected)return false;
 const telEl=qs('setupStoreTel');if(telEl){const t=str(telEl.value);state.setupSelected.tel=t;if(state.setupPickedStore)state.setupPickedStore.tel=t}
 state.data.meta.shopName=state.setupSelected.name;state.data.meta.shopAddr=state.setupSelected.addr;state.data.meta.shopTel=state.setupSelected.tel;state.setupDepts=[].concat(COMMON_DEPTS);if(!state.setupStoreQ)state.setupStoreQ=str(state.setupSelected.name);return true}
 function setupStep1Html(){
-const head='<div class="setup-head"><div class="setup-step">1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소·전화가 한 번에 채워져요.</p></div>';
+const head='<div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소·전화가 한 번에 채워져요.</p></div>';
 const sel=state.setupSelected;
 // (C) 이미 고른 상태 — 검색 폼은 접고 확인과 방식 고르기만 보여준다(폰 한 화면 안에 두 갈래 버튼까지 들어오도록).
 //   1.0(I3, §3.1): 고른 가게가 더는 저절로 등록되지 않는다 — 여기서 사장님이 방식을 고른다(질문 하나 + 두 갈래, 진한 버튼 없음).
@@ -4823,7 +4826,7 @@ const picked=!!(state.setupPickedStore&&str(state.setupPickedStore.id));
 const ended=relayEnded();
 const taken=!ended&&picked&&setupStoreTaken(state.setupPickedStore.id);
 // beta.63: 이미 등록된 가게면 머리글이 "자동으로 등록돼요"라고 말하지 않고, 전화 칸도 접는다 — 폰 한 화면에 버튼까지 들어오게.
-const headUse=taken?'<div class="setup-head"><div class="setup-step">1 / 3</div><h1>우리 가게 찾기</h1><p>고른 가게는 <b>다른 기기에서 이미 등록</b>돼 있어요.</p></div>':head;
+const headUse=taken?'<div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>고른 가게는 <b>다른 기기에서 이미 등록</b>돼 있어요.</p></div>':head;
 return '<div class="setup">'+headUse
 +'<div class="card setup-selected"><div class="meta">선택한 우리 가게</div><div style="font-size:19px;font-weight:800;margin:2px 0 4px">'+esc(sel.name)+'</div><div style="font-size:13px;color:var(--muted);line-height:1.5">'+esc(sel.addr||'(주소 없음)')+'</div></div>'
 +(taken?'':setupTelHtml(sel))
@@ -4861,17 +4864,17 @@ return '<div class="setup">'+head
 +'<div class="card"><div class="form"><div class="field"><label for="setupStoreName">가게 이름</label><input id="setupStoreName" placeholder="예: 정식김밥" value="'+esc(state.setupStoreQ||'')+'"></div><div class="field"><label for="setupStoreRegion">지역 (구·군과 동)</label><input id="setupStoreRegion" placeholder="예: 광진구 구의동" value="'+esc(state.setupStoreRegion||'')+'"></div><div class="meta" style="line-height:1.5">지역 칸에 구·군을 적으면 바로 찾아요. 동 이름까지 적으면 우리 동네 가게가 앞에 나와요.</div><button class="btn-primary" data-a="setup-store-search">'+(state.setupStoreSearching?'검색 중…':'가게 찾기')+'</button></div>'+storeBusyHtml('setup')+manualHtml+(list?(errCode?list:'<div style="margin-top:12px">'+list+'</div>'):'')+'<div id="setupRestoreSlot">'+(errCode?'':setupRestoreSlotInner())+'</div>'+((errCode==='offline'||errCode==='ended')?'':dongScanBlockHtml('setup',state.setupStoreRegion,state.setupStoreSearched,(state.setupStoreResults||[]).length))+searchHelp+'</div></div>'}
 function setupStep2Html(){
 const tags=state.setupDepts.map(function(d,i){return '<span class="dept-tag">'+esc(d)+'<button data-a="setup-remove-dept" data-idx="'+i+'">×</button></span>'}).join('');
-return '<div class="setup"><div class="setup-head"><div class="setup-step">2 / 3</div><h1>공공기관 부서 목록 설정</h1><p>공공기관을 선택해 필요한 과를 복수 선택하세요<br>나중에 설정에서 변경할 수 있어요</p></div><div class="card">'+agencyPickerHtml('setup')+'</div><div class="card"><div style="line-height:2.2;margin-bottom:12px">'+(tags||'<span style="color:var(--muted)">부서가 없습니다</span>')+'</div><div style="display:flex;gap:8px"><input id="setupNewDept" placeholder="부서명 입력" style="min-height:44px"><button class="btn-secondary" data-a="setup-add-dept" style="min-height:44px;min-width:60px;flex-shrink:0">추가</button></div></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" data-a="setup-back" style="flex:1">이전</button><button class="btn-primary" data-a="setup-to-contact" style="flex:1">다음</button></div></div>'}
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 2 / 3</div><h1>공공기관 부서 목록 설정</h1><p>공공기관을 선택해 필요한 과를 복수 선택하세요<br>나중에 설정에서 변경할 수 있어요</p></div><div class="card">'+agencyPickerHtml('setup')+'</div><div class="card"><div style="line-height:2.2;margin-bottom:12px">'+(tags||'<span style="color:var(--muted)">부서가 없습니다</span>')+'</div><div style="display:flex;gap:8px"><input id="setupNewDept" placeholder="부서명 입력" style="min-height:44px"><button class="btn-secondary" data-a="setup-add-dept" style="min-height:44px;min-width:60px;flex-shrink:0">추가</button></div></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" data-a="setup-back" style="flex:1">이전</button><button class="btn-primary" data-a="setup-to-contact" style="flex:1">다음</button></div></div>'}
 
 // 연락처(선택·권장) — 공공기관 담당자(서무)가 명단 파일을 보낼 곳. 반드시 건너뛰기 허용(스펙 §수정3-2)
 function setupStep3Html(){
 if(state.setupMode==='local')return setupLocalFinalHtml();
 const agreed=!!state.setupTermsAgreed;const dis='';// beta.55(C4): 버튼은 늘 살아 있다 — 동의 전에 누르면 체크 칸 옆에 이유가 뜬다
-return '<div class="setup"><div class="setup-head"><div class="setup-step">3 / 3</div><h1>연락처 (선택·권장)</h1><p>공공기관 담당자(서무)가 명단 파일을 보낼 곳이에요.<br>지금 몰라도 돼요 — 나중에 설정에서 등록할 수 있어요.</p></div><div class="card"><div class="form">'+(KAKAO_LINK_ENABLED?'<div class="field"><label for="setupContactKakao">카카오톡 오픈채팅 링크</label><input id="setupContactKakao" type="url" placeholder="https://open.kakao.com/o/..." value="'+esc(state.data.meta.contactKakaoLink||'')+'"></div><div class="meta" style="font-size:11px;margin-top:-6px">카카오톡 &gt; 오픈채팅 만들기에서 링크를 복사해 붙여넣으세요. 전화번호가 드러나지 않아요.</div>':'<div class="meta contact-lead" style="line-height:1.6">접수 이메일을 등록해 두면, 담당자 화면에 [이메일로 보내기] 버튼이 생겨요.</div>')+'<div class="field"><label for="setupContactEmail">접수 이메일</label><input id="setupContactEmail" type="email" placeholder="예: office@restaurant.com" value="'+esc(state.data.meta.contactEmail||'')+'"></div><div class="meta contact-email-hint" style="font-size:11px;margin-top:-6px">가게용 이메일을 넣어 주세요. 담당자 화면에 보여요.</div></div></div>'+termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed)+'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn" id="setupSkipBtn" data-a="setup-contact-skip"'+dis+'>나중에 하기</button><button class="btn-primary" id="setupCompleteBtn" data-a="setup-complete"'+dis+'>완료</button></div></div>'}
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 3 / 3</div><h1>연락처 (선택·권장)</h1><p>공공기관 담당자(서무)가 명단 파일을 보낼 곳이에요.<br>지금 몰라도 돼요 — 나중에 설정에서 등록할 수 있어요.</p></div><div class="card"><div class="form">'+(KAKAO_LINK_ENABLED?'<div class="field"><label for="setupContactKakao">카카오톡 오픈채팅 링크</label><input id="setupContactKakao" type="url" placeholder="https://open.kakao.com/o/..." value="'+esc(state.data.meta.contactKakaoLink||'')+'"></div><div class="meta" style="font-size:11px;margin-top:-6px">카카오톡 &gt; 오픈채팅 만들기에서 링크를 복사해 붙여넣으세요. 전화번호가 드러나지 않아요.</div>':'<div class="meta contact-lead" style="line-height:1.6">접수 이메일을 등록해 두면, 담당자 화면에 [이메일로 보내기] 버튼이 생겨요.</div>')+'<div class="field"><label for="setupContactEmail">접수 이메일</label><input id="setupContactEmail" type="email" placeholder="예: office@restaurant.com" value="'+esc(state.data.meta.contactEmail||'')+'"></div><div class="meta contact-email-hint" style="font-size:11px;margin-top:-6px">가게용 이메일을 넣어 주세요. 담당자 화면에 보여요.</div></div></div>'+termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed)+'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn" id="setupSkipBtn" data-a="setup-contact-skip"'+dis+'>나중에 하기</button><button class="btn-primary" id="setupCompleteBtn" data-a="setup-complete"'+dis+'>완료</button></div></div>'}
 // 1.0(I3, §3.2): '등록 없이' 마지막 화면 — 숫자 없는 "마지막 단계", 연락처 칸 없음, 동의 상자는 3/3과 같은 함수(같은 체크 칸·같은 이유 줄).
 //   쓰지 않는 문장: "인터넷을 전혀 쓰지 않아요"·"서버와 아무 연락도 하지 않아요"·"운영자는 우리 가게가 쓰는지 몰라요"(가게 찾기·앱 파일 받기는 오간다).
 function setupLocalFinalHtml(){const agreed=!!state.setupTermsAgreed;
-return '<div class="setup"><div class="setup-head"><div class="setup-step">마지막 단계</div><h1>약관 동의</h1></div>'
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 마지막 단계</div><h1>약관 동의</h1></div>'
 +'<div class="card"><p class="setup-local-lead">장부(직원 이름·금액·서명·전화번호)는 이 기기 밖으로 나가지 않아요. 운영자도 볼 수 없어요.</p></div>'
 +'<div class="card banner warn setup-local-warn">그래서 이 기기가 고장 나거나 없어지면 장부도 함께 사라져요. 직원을 등록한 뒤 [지금 백업하기]로 백업 파일을 카톡·메일로 보내 두세요.</div>'
 +termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed)
@@ -4886,8 +4889,10 @@ function termsAgreeBlockHtml(action,chkId,checked){
 //   체크는 "위 내용과 이용약관에 동의"만, 개인정보처리방침은 '동의'가 아니라 '확인' 한 줄(개인정보보호위원회 해석 — A1 §5.4).
 return '<div class="card terms-card" id="'+chkId+'Card" style="border-color:var(--primary);background:var(--primary-glow,#eef5fb)">'+termsSummaryHtml()+'<label class="terms-row"><input type="checkbox" id="'+chkId+'" data-a="'+action+'"'+(checked?' checked':'')+'><span class="terms-text"><b>[필수] 위 내용과 이용약관에 동의합니다</b></span></label><div class="terms-links"><a href="'+TERMS_URL+'" target="_blank" rel="noopener">이용약관 보기</a></div><div class="terms-privacy">개인정보 처리는 <a href="'+PRIVACY_URL+'" target="_blank" rel="noopener">개인정보처리방침</a>에서 확인해 주세요.</div><div class="terms-why" id="'+chkId+'Why" role="alert" aria-live="assertive"></div></div>'}
 // 동의 상자의 핵심 요약(A1 최종안 §5.1). 각 줄은 [굵은 앞 구절, 나머지]. ③은 SERVER_MAY_STOP_NOTE를 첫 문장에서 나눈 것이라 글자가 늘 같다.
+//   ④의 둘째 문장(사용자 결정 2026-12-17): 예전 "고의·중대한 과실이 없으면 손해를 책임지지 않아요"는 법률 용어였고 차갑게 읽혔다 —
+//   사장님의 행동(백업)으로 이어지는 말로. 약관의 책임 문장은 같은 날 제5조 ③ 한 줄로 줄였다(제10조 삭제).
 const TERMS_SUMMARY_TITLE='밥장부를 쓰기 전에 꼭 알아 두세요';
-const TERMS_SUMMARY_LINES=[['돈은 앱과 운영자를 거치지 않아요.','선금·환불·분쟁은 가게와 기관·손님 사이의 일이에요.'],['장부는 이 기기에 저장돼요.','운영자는 장부를 볼 수 없어요.'],(function(s){const k=s.indexOf('. ');return k>0?[s.slice(0,k+1),s.slice(k+2)]:['',s]})(SERVER_MAY_STOP_NOTE),['','장부 기록은 세무·법적 증빙을 보증하지 않아요. 운영자는 고의·중대한 과실이 없으면 손해를 책임지지 않아요.']];
+const TERMS_SUMMARY_LINES=[['돈은 앱과 운영자를 거치지 않아요.','선금·환불·분쟁은 가게와 기관·손님 사이의 일이에요.'],['장부는 이 기기에 저장돼요.','운영자는 장부를 볼 수 없어요.'],(function(s){const k=s.indexOf('. ');return k>0?[s.slice(0,k+1),s.slice(k+2)]:['',s]})(SERVER_MAY_STOP_NOTE),['','장부 기록은 세무·법적 증빙을 보증하지 않아요. 무료로 드리는 도구라, 백업을 하지 않아 잃은 장부는 운영자가 되찾아 드리거나 물어 드릴 수 없어요.']];
 function termsSummaryHtml(){return '<div class="terms-sum"><div class="terms-sum-title">'+esc(TERMS_SUMMARY_TITLE)+'</div><ul>'+TERMS_SUMMARY_LINES.map(function(l,i){return '<li><span class="terms-num">'+'①②③④'.charAt(i)+'</span><span>'+(l[0]?'<b>'+esc(l[0])+'</b> ':'')+esc(l[1])+'</span></li>'}).join('')+'</ul></div>'}
 // 동의 없이 버튼을 눌렀을 때 — 이유 한 줄 + 칸 강조 + 그 칸으로 스크롤(조각만 고친다).
 function showTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card');if(why)why.textContent='☝ 위 칸에 체크해 약관에 동의해 주세요. 동의해야 계속할 수 있어요.';if(card){card.classList.add('terms-need');try{card.scrollIntoView({block:'center',behavior:'smooth'})}catch(e){}}}
@@ -4902,11 +4907,11 @@ function guideManualStore(){const s=state.setupSelected;return !!(s&&s.type==='�
 function setupGuideHtml(){
 const on=relayRegistered(),sst=serverState();
 // 1.0(I2, §3.4): '이 기기에서만 쓰는 가게'(local)·서버 기능 종료(ended)의 완료 화면 — 할 일은 직원 등록 하나, 장부를 지키는 길은 백업 파일 하나.
-if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button></div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 일주일에 한 번.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">'+(guideManualStore()?GUIDE_MANUAL_REG_LINE:'나중에 공공기관 명단도 받으려면 설정 &gt; 자동 등록에서 우리 가게를 등록하면 돼요.')+'</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
+if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button></div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 일주일에 한 번.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">'+(guideManualStore()?GUIDE_MANUAL_REG_LINE:'나중에 공공기관 명단도 받으려면 설정 &gt; 자동 등록에서 우리 가게를 등록하면 돼요.')+'</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
 // 등록에 성공했으면 열쇠 백업이 가장 급한 일 — 열쇠가 없으면 명단 수신도 등록 해제도 못 한다(B3).
 // beta.55(A2): 열쇠는 따로 백업하지 않는다 — [지금 백업하기]의 암호 건 파일에 장부와 함께 들어간다.
 const keyBlock=(on&&!state.data.meta.myKeyBackedUpAt)?'<div class="card banner warn" style="max-width:420px;margin:0 auto 12px"><strong>⚠️ 지금 꼭 할 일: 장부 백업</strong><div class="meta" style="line-height:1.6">가게 열쇠와 장부를 <b>백업 암호</b>로 잠근 파일 하나로 보관해 두세요. 폰을 잃어버려도 새 폰에서 명단 받기·장부를 되찾을 수 있어요.</div><div style="text-align:center;margin-top:8px"><button class="btn-primary" data-a="backup-now" style="min-height:44px;padding:0 16px;font-size:14px">지금 백업하기</button></div></div>':'';
-return '<div class="setup"><div class="setup-head"><h1>완료</h1><p>'+(on?'자동 등록이 켜졌어요. 공공기관에서 보낸 명단을 앱에서 바로 받을 수 있어요.':'가게 등록을 마무리하세요. 등록해야 공공기관 담당자(서무)가 우리 가게를 찾을 수 있어요.')+'</p></div>'+keyBlock+'<div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button><button class="btn-secondary action-btn" data-a="guide-start-agency"><span class="action-icon">🏛</span><div><strong>'+(on?'공공기관에서 보낸 명단 받기':'우리 가게 등록 마무리하기')+'</strong><span>'+(on?'공공기관이 보낸 명단 신청을 확인해 장부에 올려요 (자동 등록)':'우리 가게를 등록해야 공공기관 명단을 받을 수 있어요')+'</span></div></button></div><div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>'}
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료</h1><p>'+(on?'자동 등록이 켜졌어요. 공공기관에서 보낸 명단을 앱에서 바로 받을 수 있어요.':'가게 등록을 마무리하세요. 등록해야 공공기관 담당자(서무)가 우리 가게를 찾을 수 있어요.')+'</p></div>'+keyBlock+'<div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button><button class="btn-secondary action-btn" data-a="guide-start-agency"><span class="action-icon">🏛</span><div><strong>'+(on?'공공기관에서 보낸 명단 받기':'우리 가게 등록 마무리하기')+'</strong><span>'+(on?'공공기관이 보낸 명단 신청을 확인해 장부에 올려요 (자동 등록)':'우리 가게를 등록해야 공공기관 명단을 받을 수 있어요')+'</span></div></button></div><div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>'}
 
 // 초기 설정 완료 처리 — 연락처는 선택이며, 채워졌으면 로컬(meta)에만 저장(스펙 §수정3-2). 서버 등록은 기관 등록 성공 시 relayRegister()에서 자동 처리.
 async function finishSetup(kakao,email,mode){
@@ -6850,7 +6855,7 @@ const termsLine=(state.data.meta.setupComplete&&!termsCurrent()&&serverState()!=
 const infoGroup=foldCard('info','앱 정보',`v${APP_VERSION}${stageTag} · 저장 위치: 이 기기 · 약관·개인정보처리방침`,`<div class="stack">${termsLine}<div class="meta info-stage" style="line-height:1.6">${esc(SERVICE_OPERATOR_LINE)} ${esc(SERVER_MAY_STOP_NOTE)}${SERVICE_STAGE?' 시범 운영 중이라 화면과 기능이 바뀔 수 있어요.':''}</div><div class="meta">저장 위치: 이 기기</div><div class="meta">마지막 백업: ${esc(state.data.meta.lastBackupAt?dt(state.data.meta.lastBackupAt):'없음')}</div><div class="meta">직원 수: ${d.active.length}명 (숨김 포함 ${d.employees.length}명)</div><div class="meta">거래 수: ${state.data.transactions.length}건</div><div class="meta info-name">앱 이름: ${BRAND}${brandTagHtml()}</div><div class="meta">앱 버전: v${APP_VERSION}</div>
 <div class="meta" style="line-height:1.6">이 앱에는 결제·정산 기능이 없고, 운영자는 자금을 받거나 보관하지 않습니다. 선금 결제(제로페이, 카드 등)는 기관과 음식점이 앱 밖에서 직접 진행하며, 이 앱은 장부 기록 도구입니다. 선금 기록은 등록된 해당 음식점 1곳에서만 사용됩니다. 장부 데이터는 이 기기에 저장되며, 클라우드 백업은 암호화되어 서버도 내용을 볼 수 없습니다. 선입금의 발행·차감·잔액 관리의 주체와 책임은 각 음식점에 있습니다.</div>
 <div class="meta">데이터 출처: 음식점 검색 — 행정안전부 LOCALDATA 공공데이터</div>
-<div class="meta" style="margin-top:8px">본 서비스는 무상으로 제공되며, 백업하지 않은 데이터의 복구와 서비스 중단·오류로 인한 손해를 보장하지 않습니다. 자세한 내용은 이용약관을 확인해 주세요.</div>
+<div class="meta" style="margin-top:8px">운영자는 서비스를 무료로 운영하며 고의나 중대한 잘못이 없는 한 서비스 이용 중 생긴 문제를 책임지지 않습니다. 자세한 내용은 이용약관을 확인해 주세요.</div>
 <div class="meta" style="font-size:15px">관련 문서: <a href="${esc(PRIVACY_URL)}" target="_blank" rel="noopener">개인정보처리방침</a> · <a href="${esc(TERMS_URL)}" target="_blank" rel="noopener">이용약관</a></div>
 <div class="meta" style="margin-top:8px;font-size:12px;color:#98a2b3;text-align:center">© 2026 밥장부(선입금대장) · ${esc(OPERATOR_NAME)}. All rights reserved.</div></div>`,'font-size:15px');
 // beta.30 배치: 등록(자동/수동) → 직원 목록 → 부서 목록 → 장부 지키기(beta.55: 카드 하나) → 가게 기본설정(가게 정보·연락처·비밀번호·위험 작업) → 앱 정보.

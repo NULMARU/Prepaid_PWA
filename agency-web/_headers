@@ -9,7 +9,7 @@
 #    화면에 on*= 속성·javascript: 주소는 없다(이벤트는 addEventListener로만).
 # style-src는 'unsafe-inline'을 남긴다 — style="…" 속성이 약 180곳(만든 HTML 포함)이라 큰 재작성 없이는 뺄 수 없다.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-aU8z2CcGQ+gYYdKAffKLturg6Jh0rIAK+ZfDQY9hgKw=' 'sha256-ZHKhuF2MGaYk7vVscCnU8kWv+a2nzFpBq30ksR1b5VM='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' https://prepaid-relay.sulsul-plus.workers.dev https://app.bapjangbu.com; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-aU8z2CcGQ+gYYdKAffKLturg6Jh0rIAK+ZfDQY9hgKw=' 'sha256-NvuKRnjyKL8uJnbA53BJmcTkN2JKpvmrI4t3Mz7X9sc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' https://prepaid-relay.sulsul-plus.workers.dev https://app.bapjangbu.com; frame-ancestors 'none'; upgrade-insecure-requests
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

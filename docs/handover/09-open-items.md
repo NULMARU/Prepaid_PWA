@@ -24,7 +24,7 @@
 - Resend·의견함·공개 게시는 예전에도 사용자가 보류했던 항목이다. A1(수동 등록·`register-key`)과 같은 문서를 고치므로 **한 번에** 처리한다.
 - **재개 조건**: 필드테스트 종료 후, 파일럿 확대 전. 보관 기한이 "무기한"인 ④⑥은 문구만이 아니라 정리 주기(cron)도 함께 정할 것.
 
-### A2 🟡 `docs/PRIVACY_POLICY.md` / `docs/TERMS.md` 미러 처리
+### A2 🟡 `docs/TERMS.md` 미러 처리 (`docs/PRIVACY_POLICY.md`는 2026-12-18 삭제)
 - 확정본은 `docs/privacy.html`·`docs/terms.html`이며 **모든 서피스가 HTML만 링크**한다. md 미러는 **어디서도 링크되지 않지만 리포에는 남아 있다** → 갱신 시 어긋날 수 있는 이중 원본.
 - 상세와 권고는 [10-code-review.md](10-code-review.md) 참조.
 
