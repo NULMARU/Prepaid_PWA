@@ -58,7 +58,10 @@ async function scenario(tag, offline) {
   // ── 처음 설정: [직접 입력할게요] ──
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   if (offline) await ctx.setOffline(true);
-  await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
+  await page.click('[data-a="setup-welcome-start"]');
+  // MF-1(방식 먼저 고르기): [공공기관 명단 받기] → 1/3. 직접 입력한 가게 + [다음]은 등록 대기로 끝난다(예전 [우리 가게 등록하고 쓰기]와 같은 길).
+  await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName'); if (await page.locator('[data-a="setup-mode-reg"]').count()) await page.click('[data-a="setup-mode-reg"]');
+  await page.waitForSelector('#setupStoreName');
   await page.click('[data-a="setup-manual-toggle"]');
   await page.fill('#setupManualName', '수동장부식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 123-45');
   await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
@@ -100,26 +103,28 @@ async function scenario(tag, offline) {
   // ── beta.58 → 1.0(I2): "등록 없이 이 기기에서만 쓸게요" → 배너가 다시 뜨지 않고, 상태는 '이 기기에서만 쓰는 가게'(local) ──
   ok((await page.locator(BANNER).count()) === 1, `${tag}: 앱을 다시 열면 배너가 또 떠 있다(예전 동작 — ✕는 이번 실행에서만 숨김)`);
   const never = page.locator(`${BANNER} [data-a="store-register-never"]`);
-  ok((await never.count()) === 1 && (await never.innerText()).includes('등록 없이 이 기기에서만 쓸게요'), `${tag}: 배너 안에 "등록 없이 이 기기에서만 쓸게요 (이 안내 그만 보기)"가 있다`);
+  ok((await never.count()) === 1 && (await never.innerText()).trim() === '이 기기에서만 쓸게요 (이 안내 그만 보기)', `${tag}: 배너 안에 "이 기기에서만 쓸게요 (이 안내 그만 보기)"가 있다(MF-4 — "등록 없이"라는 말을 뺐다)`);
   if (await never.count()) await never.click();
   await page.waitForTimeout(500);
   const m1 = await meta(['storeRegisterPending', 'restaurantId']);
   ok((await page.locator(BANNER).count()) === 0 && (await page.locator('.modal').count()) === 0 && m1.storeRegisterPending === false && !m1.restaurantId,
     `${tag}: 누르면 배너만 사라진다(가게 찾기 창이 열리지 않음, 등록 상태 그대로) — ${JSON.stringify(m1)}`);
   t = await appText();
-  ok(t.includes('이 기기에서만 쓰는 가게') && t.includes('설정 > 자동 등록에서 등록할 수 있어요'), `${tag}: 칩은 "이 기기에서만 쓰는 가게"로 바뀌고, 어디서 등록하는지 알려 준다`);
+  ok(t.includes('이 기기에서만 쓰는 가게') && t.includes('설정 맨 위 [방식 바꾸기]로 바꿀 수 있어요'), `${tag}: 칩은 "이 기기에서만 쓰는 가게"로 바뀌고, 어디서 바꾸는지 알려 준다(MF-4 — 설정 맨 위 [방식 바꾸기])`);
   await page.reload(); await unlock(); await page.waitForTimeout(1500);
   ok((await page.locator(BANNER).count()) === 0 && (await appText()).includes('이 기기에서만 쓰는 가게'), `${tag}: 앱을 다시 열어도 배너가 뜨지 않는다(칩 "이 기기에서만 쓰는 가게"는 그대로)`);
   await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head');
   const auto = page.locator('.fold-head[data-card="enroll-auto"]'); if ((await auto.getAttribute('aria-expanded')) === 'false') await auto.click();
   await page.waitForTimeout(300);
-  ok((await page.locator('[data-a="relay-find-store"]').count()) === 1 && (await appText()).includes('우리 가게 등록하고 쓰기'), `${tag}: 설정 > 자동 등록에 [우리 가게 등록하고 쓰기]가 있다(마음이 바뀌면 언제든 등록 — 1.0 local 카드)`);
+  ok((await page.locator('.settings-card [data-a="relay-find-store"]').count()) === 1 && (await appText()).includes('공공기관 명단 받기로 바꾸기') && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, `${tag}: 설정 맨 위 [방식 바꾸기]와 자동 등록 카드의 [공공기관 명단 받기로 바꾸기]가 있다(마음이 바뀌면 언제든 등록 — MF-4)`);
   ok(api.length === 0, `${tag}: 여기까지도 서버 호출 0회 — ${api.join(', ') || '없음'}`);
 
   // ── 등록을 시도했다가 실패하면 배너가 돌아온다(사장님이 등록할 뜻을 보였으므로) ──
   if (!offline) {
     apiMode = 'store-found'; expectErrors = true;
-    await page.locator('[data-a="relay-find-store"]').click(); await page.waitForSelector('#storeName');
+    // MF-4: local → [방식 바꾸기] → 앱 안 창 [가게 찾기] → 지금의 가게 찾기 창(relay-find-store)
+    await page.locator('.mode-row [data-a="mode-switch"]').click(); await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="go"]');
+    await page.click('.choice-modal [data-a="choice-pick"][data-val="go"]'); await page.waitForSelector('#storeName');
     // 1.0(I2, §3.7): local → 등록은 가게 이름·지역 칸을 미리 채운다 — 이 시나리오는 지역 칸을 비워 예전 이름 검색 길을 본다.
     await page.fill('#storeRegion', ''); await page.fill('#storeName', '수동장부식당'); await page.click('[data-a="relay-search-stores"]');
     // 지역 칸이 비면 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버 호출 없음) — 그 글씨 버튼이 예전 이름 검색이다.

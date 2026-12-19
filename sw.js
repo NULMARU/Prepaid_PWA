@@ -1,4 +1,4 @@
-const CACHE_NAME = 'prepaid-ledger-v1.0.0-beta.67';
+const CACHE_NAME = 'prepaid-ledger-v1.0.0-beta.68';
 const ASSETS = [
   './',
   './index.html',

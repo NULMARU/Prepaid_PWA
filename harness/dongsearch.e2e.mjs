@@ -100,7 +100,7 @@ async function newPage(ctx, calls, respond, opts = {}) {
   await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 8000 });
   if (!opts.stayOnWelcome && await page.locator('[data-a="setup-welcome-start"]').count()) {
     await page.locator('[data-a="setup-welcome-start"]').click();
-    await page.waitForSelector('#setupStoreName', { timeout: 8000 });
+    await __modeReg(page);
   }
   return { page, errors };
 }
@@ -489,7 +489,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(!/대신 적어 드려요|①|②|③|완전 무료|광고|백업 파일로 되찾기/.test(wt), 'K: 환영 화면에 부제·①②③·"완전 무료" 줄·되찾기 글씨가 없다');
   ok((await page.locator('.setup-welcome button').count()) === 1 && (await page.locator('.setup-welcome [data-a="setup-welcome-start"]').count()) === 1, 'K: 환영 화면의 조작은 [시작하기] 하나');
   await page.locator('[data-a="setup-welcome-start"]').click();
-  await page.waitForSelector('#setupStoreName');
+  await __modeReg(page);
   ok((await page.locator('[data-a="welcome-restore"]').count()) === 0, 'K: 1/3 검색 전에는 되찾기 글씨가 없다');
   await page.fill('#setupStoreName', '서울김밥');
   await searchNameOnly(page);
@@ -1220,3 +1220,6 @@ await browser.close();
 srv.close();
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);
+
+// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
+async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }

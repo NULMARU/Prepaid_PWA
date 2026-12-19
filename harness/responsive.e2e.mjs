@@ -174,6 +174,25 @@ async function checkOnboardingStep1(page, label) {
     check(wm.height >= 44, `${label} 환영 화면: [시작하기] 터치 타겟이 44px 미만 (${Math.round(wm.height)}px)`);
     await page.locator('[data-a="setup-welcome-start"]').click();
   }
+  // MF-1(방식 먼저 고르기, 2026-12-19): 환영 다음은 방식 고르기 — 두 버튼과 아래 한 줄이 스크롤 없이 첫 화면 안, 단계 숫자 없음, 가로 넘침 없음.
+  await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 8000 });
+  check((await page.locator('[data-a="setup-mode-reg"]').count()) === 1, `${label} 환영 다음 화면은 방식 고르기(MF-1)여야 한다`);
+  if (await page.locator('[data-a="setup-mode-reg"]').count()) {
+    await noHorizontalOverflow(page, '온보딩 방식 고르기', label);
+    const mm = await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const box = s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; };
+      return { vh: innerHeight, cw: document.documentElement.clientWidth, step: (document.querySelector('.setup-step') || {}).textContent || '', reg: box('[data-a="setup-mode-reg"]'), local: box('[data-a="setup-mode-local"]'), note: box('.mode-first .mode-note'), restore: box('.setup [data-a="welcome-restore"]') };
+    });
+    check(!/\d\s*\/\s*3/.test(mm.step), `${label} 방식 고르기: 단계 숫자(1/3)를 달지 않는다 — "${mm.step}"`);
+    for (const [k, nm] of [['reg', '[공공기관 명단 받기]'], ['local', '[이 기기에서만 쓰기]'], ['note', '"나중에 설정에서 바꿀 수 있어요."']]) {
+      const b = mm[k];
+      check(!!b && b.top >= 0 && b.bottom <= mm.vh + 1 && b.left >= -1 && b.right <= mm.cw + 1, `${label} 방식 고르기: ${nm}가 스크롤 없이 첫 화면 안 — ${JSON.stringify(b)} / vh ${mm.vh}`);
+    }
+    check(!!mm.reg && mm.reg.height >= 44 && !!mm.local && mm.local.height >= 44, `${label} 방식 고르기: 두 버튼 터치 타겟 44px 이상`);
+    check(!!mm.restore && mm.restore.height >= 40, `${label} 방식 고르기: 되찾기 글씨가 있고 누를 만하다`);
+    await page.locator('[data-a="setup-mode-reg"]').click();
+  }
   await page.waitForSelector('#setupStoreName', { timeout: 8000 });
   await noHorizontalOverflow(page, '온보딩 1/3(검색)', label);
   const measure = () => page.evaluate(() => {
@@ -2314,7 +2333,7 @@ async function runStoreStopProfile(browser, url, w, h) {
     await page.goto(url, { waitUntil: 'load' });
     await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 8000 });
     if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.locator('[data-a="setup-welcome-start"]').click();
-    await page.waitForSelector('#setupStoreName', { timeout: 8000 });
+    await __modeReg(page);
     await page.locator('#setupStoreName').fill('하네스김밥');
     await page.locator('#setupStoreRegion').fill('광진구 구의동');
     await page.locator('[data-a="setup-store-search"]').click();
@@ -2445,6 +2464,15 @@ async function runStateProfile(browser, url, w, h) {
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
       const headEl = page.locator('.fold-head[data-card="enroll-auto"]');
       await headEl.waitFor({ timeout: 8000 });
+      // MF-4(방식 먼저 고르기): 설정 맨 위 "쓰는 방식" 줄 — 화면 폭 안, 가로 넘침 없음, [방식 바꾸기] 44px 이상·글자 한 줄(종료면 버튼 없음), 「선금대장 등록」 머리보다 위
+      const mr = await page.evaluate(() => { window.scrollTo(0, 0); const r = document.querySelector('.card.mode-row'); if (!r) return null; const b = r.getBoundingClientRect(), btn = r.querySelector('[data-a="mode-switch"]'), bb = btn && btn.getBoundingClientRect(); const head = [...document.querySelectorAll('.section-title')].find(e => e.innerText.includes('선금대장 등록')); return { vw: document.documentElement.clientWidth, left: b.left, right: b.right, sw: r.scrollWidth, cw: r.clientWidth, btn: bb ? { h: bb.height, left: bb.left, right: bb.right, lines: btn.getClientRects().length, wrap: Math.round(bb.height) > 60 } : null, above: !!head && b.bottom <= head.getBoundingClientRect().top + 1, tag: !!r.querySelector('.mode-row-name .mode-tag') }; });
+      check(!!mr, `${tag}: 설정 맨 위 "쓰는 방식" 줄(.card.mode-row)이 있어야 한다`);
+      if (mr) {
+        check(mr.left >= -1 && mr.right <= mr.vw + 1 && mr.sw <= mr.cw + 1, `${tag}: "쓰는 방식" 줄이 화면 밖으로 나가거나 가로로 넘쳤다 (${Math.round(mr.left)}~${Math.round(mr.right)} / ${mr.vw})`);
+        check(mr.above && mr.tag, `${tag}: "쓰는 방식" 줄은 「선금대장 등록」 머리 위, 방식 이름에 꼬리표`);
+        if (st === 'ended') check(!mr.btn, `${tag}: 종료 상태의 "쓰는 방식" 줄에는 [방식 바꾸기]가 없다`);
+        else check(!!mr.btn && mr.btn.h >= 44 && !mr.btn.wrap && mr.btn.right <= mr.vw + 1, `${tag}: [방식 바꾸기]는 44px 이상·한 줄·화면 안 (${JSON.stringify(mr.btn)})`);
+      }
       if ((await headEl.getAttribute('aria-expanded')) === 'false') await headEl.click();
       await page.waitForTimeout(250);
       await headEl.scrollIntoViewIfNeeded();
@@ -2461,16 +2489,16 @@ async function runStateProfile(browser, url, w, h) {
   } finally { await context.close(); }
 }
 
-// ── 1.0(I3, §3.11·§9.3): 처음 설정의 방식 고르기 — 6폭에서 접히지 않는가 ──
-//   C-1 검색으로 고른 가게(전화번호가 채워져 와 칸이 보이는, 가장 긴 경우) · C-2 직접 입력(전화번호 칸은 글씨로 접힘) · C-3 다른 기기에 이미 등록된 가게 ·
-//   C-4 서버 기능 종료 · '등록 없이' 마지막 화면 · 등록 갈래 3/3 · '등록 없이' 완료 화면.
-//   계약: 스크롤·키보드 없이 첫 화면(scrollY 0)에서 두 갈래 버튼의 아래 끝이 화면 안, 가로 넘침 0, 누르는 곳 44px 이상, 굵은 이름은 한 줄,
-//   폰·세로 태블릿은 위아래로 쌓고 가로 1024 이상은 나란히, 확인 화면(C-1·C-2)에 진한 버튼 0, C-4는 진한 버튼 하나.
+// ── MF(방식 먼저 고르기, 2026-12-19 시험 구현) — 처음 설정의 갈래별 화면이 6폭에서 접히지 않는가 ──
+//   MF-1 방식 고르기는 checkOnboardingStep1에서 본다. 여기서는:
+//   '이 기기에서만 쓰기' 갈래 — 가게 이름(MF-3)·마지막 화면·완료 화면 / '공공기관 명단 받기' 갈래 — 확인 화면 C-1(전화 칸이 보이는 가장 긴 경우)·C-2(직접 입력)·C-3(이미 등록됨)·
+//   3/3 / 서버 기능 종료 — 곧장 가게 이름 화면(MF-1 건너뜀), 등록 갈래 도중 종료된 확인 화면 C-4(그대로).
+//   계약: 스크롤·키보드 없이 첫 화면(scrollY 0)에서 진한 버튼이 화면 안, 가로 넘침 0, 누르는 곳 44px 이상, 확인 화면(C-1·C-2)의 진한 버튼은 [다음] 하나.
 //   마지막 화면·3/3은 [완료] 줄이 늘 화면 아래에 붙어 있고(sticky), 맨 아래까지 내려도 동의 체크 칸을 가리지 않는다.
 async function runSetupModeProfile(browser, url, w, h) {
-  const tagBase = `방식 고르기 ${w}×${h}`;
+  const tagBase = `처음 설정 갈래 ${w}×${h}`;
   const errors = [];
-  async function fresh({ registered = [], ended = false } = {}) {
+  async function fresh({ registered = [], ended = false, mode = 'reg' } = {}) {
     const context = await browser.newContext({ viewport: { width: w, height: h }, isMobile: w <= 640, hasTouch: true, deviceScaleFactor: 2 });
     await context.route('**/api/**', route => {
       const p = new URL(route.request().url()).pathname;
@@ -2482,9 +2510,11 @@ async function runSetupModeProfile(browser, url, w, h) {
     page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', d => { if (d.type() !== 'confirm') errors.push('native dialog: ' + d.type()); d.accept().catch(() => {}); });   // 가게 고르기의 "우리 가게가 맞나요?"(confirm)는 예전부터 있다
     await page.goto(url, { waitUntil: 'load' });
-    await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 15000 });
+    await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName, #setupLocalName', { timeout: 15000 });
     if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.locator('[data-a="setup-welcome-start"]').click();
-    await page.waitForSelector('#setupStoreName');
+    await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName, #setupLocalName', { timeout: 15000 });
+    if (await page.locator('[data-a="setup-mode-reg"]').count()) await page.locator(mode === 'local' ? '[data-a="setup-mode-local"]' : '[data-a="setup-mode-reg"]').click();
+    await page.waitForSelector(mode === 'local' || ended ? '#setupLocalName' : '#setupStoreName', { timeout: 15000 });
     return { context, page };
   }
   async function pickSearch(page) {
@@ -2499,39 +2529,38 @@ async function runSetupModeProfile(browser, url, w, h) {
     await page.locator('#setupManualName').fill('하네스직접식당'); await page.locator('#setupManualAddr').fill('서울특별시 광진구 구의동 123-45');
     await page.locator('[data-a="setup-manual-save"]').click(); await page.waitForSelector('.setup-selected', { timeout: 8000 }); await page.waitForTimeout(250);
   }
-  const boxes = (page, sels) => page.evaluate(ss => { window.scrollTo(0, 0); const out = { vh: innerHeight, cw: document.documentElement.clientWidth, sy: scrollY }; for (const [k, s] of Object.entries(ss)) { const e = document.querySelector(s); if (!e) { out[k] = null; continue; } const r = e.getBoundingClientRect(); out[k] = { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; } out.prim = document.querySelectorAll('.setup .btn-primary').length; out.strongLines = [...document.querySelectorAll('.mode-choice .action-btn strong')].map(s => s.getClientRects().length); return out; }, sels);
+  const boxes = (page, sels) => page.evaluate(ss => { window.scrollTo(0, 0); const out = { vh: innerHeight, cw: document.documentElement.clientWidth, sy: scrollY }; for (const [k, s] of Object.entries(ss)) { const e = document.querySelector(s); if (!e) { out[k] = null; continue; } const r = e.getBoundingClientRect(); out[k] = { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width }; } out.prim = document.querySelectorAll('.setup .btn-primary').length; return out; }, sels);
   const inView = (m, r) => !!r && r.top >= -1 && r.bottom <= m.vh + 1 && r.left >= -1 && r.right <= m.cw + 1;
   const report = (tag, m, keys) => keys.forEach(([nm, k]) => {
     check(inView(m, m[k]), `${tag}: ${nm}이(가) 스크롤 없이 첫 화면 안에 없다 (${m[k] ? `${Math.round(m[k].top)}~${Math.round(m[k].bottom)} / vh ${m.vh}` : '없음'})`);
     check(!!m[k] && m[k].height >= 44, `${tag}: ${nm} 누르는 곳이 44px 미만 (${m[k] ? Math.round(m[k].height) : '?'}px)`);
   });
-  const MODE = { b1: '.mode-choice [data-a="setup-next"]', b2: '.mode-choice [data-a="setup-local"]', again: '.setup-again [data-a="setup-store-again"]' };
-  function modeChecks(tag, m) {
+  const NEXT = '.setup .btn-primary[data-a="setup-next"]', AGAIN = '.setup-again [data-a="setup-store-again"]';
+  function confirmChecks(tag, m) {
     check(m.sy === 0, `${tag}: 검사는 첫 화면(스크롤 0)에서`);
-    report(tag, m, [['[우리 가게 등록하고 쓰기]', 'b1'], ['[등록 없이 이 기기에서만 쓰기]', 'b2']]);
-    check(m.prim === 0, `${tag}: 확인 화면에 진한 버튼이 없다 (${m.prim}개)`);
-    check(m.strongLines.length === 2 && m.strongLines.every(n => n === 1), `${tag}: 두 갈래의 굵은 이름은 한 줄 (${JSON.stringify(m.strongLines)})`);
-    if (m.b1 && m.b2) {
-      if (w >= 1024) check(Math.abs(m.b1.top - m.b2.top) < 4 && m.b2.left >= m.b1.right - 1, `${tag}: 가로 1024 이상에서는 두 갈래가 나란히`);
-      else check(m.b2.top >= m.b1.bottom - 1, `${tag}: 폭 1024 미만에서는 두 갈래를 위아래로 쌓는다`);
-    }
+    report(tag, m, [['[다음]', 'next']]);
+    check(m.prim === 1, `${tag}: 확인 화면의 진한 버튼은 [다음] 하나 (${m.prim}개)`);
+    if (m.next && m.form) check(Math.abs(m.next.width - m.form.width) < 2, `${tag}: [다음]은 가로 전체 (${Math.round(m.next.width)} / ${Math.round(m.form.width)})`);
+  }
+  async function finalChecks(page, tag) {
+    await noHorizontalOverflow(page, `${tag} 마지막 화면`, w);
+    const m = await boxes(page, { done: '[data-a="setup-local-complete"]', back: '.setup-actions [data-a="setup-back2"]', chk: '#setupTermsChk' });
+    report(`${tag} 마지막 화면`, m, [['[완료]', 'done'], ['[이전]', 'back']]);
+    check((await page.locator('.setup .btn-primary').count()) === 1, `${tag} 마지막 화면: 진한 버튼은 [완료] 하나`);
+    const cover = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); const c = document.querySelector('#setupTermsChk'); const r = c.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { own: !!hit && (hit === c || !!hit.closest('.terms-row')), top: r.top, vh: innerHeight }; });
+    check(cover.own, `${tag} 마지막 화면: 맨 아래까지 내리면 동의 체크 칸이 [완료] 줄에 가리지 않는다 (${JSON.stringify(cover)})`);
   }
   const closers = [];
   try {
-    // C-1 — 전화번호가 채워져 온 가게(칸이 보이는 가장 긴 경우)
-    let { context, page } = await fresh(); closers.push(context);
-    await pickSearch(page);
-    check((await page.locator('#setupStoreTel').inputValue().catch(() => '')) === '02-111-2222', `${tagBase} C-1: 채워져 온 전화번호 칸은 그대로 보인다`);
-    await noHorizontalOverflow(page, `${tagBase} C-1`, w);
-    modeChecks(`${tagBase} C-1`, await boxes(page, MODE));
-    // '등록 없이' 마지막 화면
-    await page.locator(MODE.b2).click(); await page.waitForSelector('[data-a="setup-local-complete"]');
-    await noHorizontalOverflow(page, `${tagBase} 마지막 화면`, w);
-    let m = await boxes(page, { done: '[data-a="setup-local-complete"]', back: '.setup-actions [data-a="setup-back2"]', chk: '#setupTermsChk' });
-    report(`${tagBase} '등록 없이' 마지막 화면`, m, [['[완료]', 'done'], ['[이전]', 'back']]);
-    check((await page.locator('.setup .btn-primary').count()) === 1, `${tagBase} 마지막 화면: 진한 버튼은 [완료] 하나`);
-    const cover = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); const c = document.querySelector('#setupTermsChk'); const r = c.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { own: !!hit && (hit === c || !!hit.closest('.terms-row')), top: r.top, vh: innerHeight }; });
-    check(cover.own, `${tagBase} 마지막 화면: 맨 아래까지 내리면 동의 체크 칸이 [완료] 줄에 가리지 않는다 (${JSON.stringify(cover)})`);
+    // '이 기기에서만 쓰기' — 가게 이름 → 마지막 화면 → 완료 화면
+    let { context, page } = await fresh({ mode: 'local' }); closers.push(context);
+    await noHorizontalOverflow(page, `${tagBase} 가게 이름`, w);
+    let m = await boxes(page, { next: '[data-a="setup-local-name-next"]', back: '.setup [data-a="setup-mode-back"]', input: '#setupLocalName' });
+    report(`${tagBase} 가게 이름`, m, [['[다음]', 'next'], ['[이전]', 'back'], ['가게 이름 칸', 'input']]);
+    check(m.prim === 1, `${tagBase} 가게 이름: 진한 버튼은 [다음] 하나 (${m.prim}개)`);
+    await page.locator('#setupLocalName').fill('하네스로컬식당'); await page.locator('[data-a="setup-local-name-next"]').click();
+    await page.waitForSelector('[data-a="setup-local-complete"]');
+    await finalChecks(page, tagBase);
     await page.locator('#setupTermsChk').check();
     await page.locator('[data-a="setup-local-complete"]').click();
     await page.waitForSelector('[data-a="pin-key"]', { timeout: 8000 });
@@ -2542,13 +2571,25 @@ async function runSetupModeProfile(browser, url, w, h) {
     report(`${tagBase} 완료 화면(local)`, m, [['[한 명씩 등록]', 'add']]);
     check(inView(m, m.home), `${tagBase} 완료 화면(local): [나중에 할게요 (홈으로)]가 첫 화면 안`);
     await context.close();
-    // C-2 직접 입력 → 등록 갈래 3/3
+    // C-1 — 전화번호가 채워져 온 가게(칸이 보이는 가장 긴 경우)
+    ({ context, page } = await fresh()); closers.push(context);
+    await pickSearch(page);
+    check((await page.locator('#setupStoreTel').inputValue().catch(() => '')) === '02-111-2222', `${tagBase} C-1: 채워져 온 전화번호 칸은 그대로 보인다`);
+    await noHorizontalOverflow(page, `${tagBase} C-1`, w);
+    confirmChecks(`${tagBase} C-1`, await boxes(page, { next: NEXT, form: '.setup-confirm-next', again: AGAIN }));
+    await context.close();
+    // C-2 직접 입력 → 한 줄 + [다음] + 글씨 / [다음] → 3/3 / 글씨 → 마지막 화면
     ({ context, page } = await fresh()); closers.push(context);
     await pickManual(page);
     check((await page.locator('[data-a="setup-tel-open"]').count()) === 1 && (await page.locator('#setupStoreTel').count()) === 0, `${tagBase} C-2: 빈 전화번호 칸은 글씨 [가게 전화번호 적기 (선택)]로 접는다`);
     await noHorizontalOverflow(page, `${tagBase} C-2`, w);
-    modeChecks(`${tagBase} C-2`, await boxes(page, MODE));
-    await page.locator(MODE.b1).click(); await page.waitForSelector('[data-a="setup-to-contact"]', { timeout: 8000 });
+    m = await boxes(page, { next: NEXT, form: '.setup-confirm-next', local: '.setup-confirm-next [data-a="setup-local"]' });
+    confirmChecks(`${tagBase} C-2`, m);
+    check(!!m.local && m.local.height >= 40 && m.local.left >= -1 && m.local.right <= m.cw + 1, `${tagBase} C-2: 글씨 [이 기기에서만 쓰기로 시작할게요]는 화면 폭 안·누를 자리 40px 이상`);
+    await page.locator('.setup-confirm-next [data-a="setup-local"]').click(); await page.waitForSelector('[data-a="setup-local-complete"]');
+    await finalChecks(page, `${tagBase} C-2→`);
+    await page.locator('.setup-actions [data-a="setup-back2"]').click(); await page.waitForSelector(NEXT);
+    await page.locator(NEXT).click(); await page.waitForSelector('[data-a="setup-to-contact"]', { timeout: 8000 });
     await page.locator('[data-a="setup-to-contact"]').click(); await page.waitForSelector('#setupTermsChk');
     await noHorizontalOverflow(page, `${tagBase} 3/3`, w);
     m = await boxes(page, { done: '[data-a="setup-complete"]', skip: '[data-a="setup-contact-skip"]', back: '.setup-actions [data-a="setup-back2"]' });
@@ -2560,16 +2601,24 @@ async function runSetupModeProfile(browser, url, w, h) {
     await noHorizontalOverflow(page, `${tagBase} C-3`, w);
     m = await boxes(page, { again: '.setup [data-a="setup-store-again"]', restore: '.setup .btn-primary[data-a="welcome-restore"]', local: '.setup-welcome-restore [data-a="setup-local"]' });
     report(`${tagBase} C-3`, m, [['[다시 고르기]', 'again'], ['[백업 파일로 되찾기]', 'restore']]);
-    check(!!m.local && m.local.height >= 40 && m.local.left >= -1 && m.local.right <= m.cw + 1, `${tagBase} C-3: 글씨 [등록 없이 이 기기에서만 쓸게요 …]는 화면 폭 안·누를 자리 40px 이상(스크롤 아래여도 된다)`);
+    check(!!m.local && m.local.height >= 40 && m.local.left >= -1 && m.local.right <= m.cw + 1, `${tagBase} C-3: 글씨 [이 기기에서만 쓸게요 …]는 화면 폭 안·누를 자리 40px 이상(스크롤 아래여도 된다)`);
     check(m.prim === 1, `${tagBase} C-3: 진한 버튼은 [백업 파일로 되찾기] 하나 (${m.prim}개)`);
     await context.close();
-    // C-4 서버 기능 종료
+    // 서버 기능 종료 — MF-1을 건너뛰고 곧장 가게 이름 화면([이전] 없음)
     ({ context, page } = await fresh({ ended: true })); closers.push(context);
+    await noHorizontalOverflow(page, `${tagBase} 종료 가게 이름`, w);
+    m = await boxes(page, { next: '[data-a="setup-local-name-next"]', back: '.setup [data-a="setup-mode-back"]', line: '.setup-ended-line' });
+    report(`${tagBase} 종료 가게 이름`, m, [['[다음]', 'next']]);
+    check(!m.back && !!m.line, `${tagBase} 종료 가게 이름: 종료 한 줄이 있고 [이전]은 없다`);
+    await context.close();
+    // C-4 등록 갈래를 고른 뒤 서버 기능이 끝났을 때(확인 화면 그대로)
+    ({ context, page } = await fresh()); closers.push(context);
+    await page.evaluate(() => { const end = new Date(Date.now() - 86400000 + 9 * 3600000).toISOString().slice(0, 10); window.__serverEnd = { notice: '', end }; });
     await pickManual(page);
     await noHorizontalOverflow(page, `${tagBase} C-4`, w);
-    m = await boxes(page, { local: '.setup .btn-primary[data-a="setup-local"]', again: MODE.again });
+    m = await boxes(page, { local: '.setup .btn-primary[data-a="setup-local"]', again: AGAIN });
     report(`${tagBase} C-4`, m, [['[이 기기에서만 쓰기]', 'local'], ['[다른 가게 다시 고르기]', 'again']]);
-    check(m.prim === 1 && (await page.locator('.mode-choice').count()) === 0, `${tagBase} C-4: 방식 질문 없이 진한 버튼 하나`);
+    check(m.prim === 1 && (await page.locator('.setup [data-a="setup-next"]').count()) === 0, `${tagBase} C-4: [다음] 없이 진한 버튼 하나`);
     await context.close();
     check(errors.length === 0, `${tagBase}: 페이지 오류·기본 팝업(가게 고르기 확인 제외) 0 (${JSON.stringify(errors.slice(0, 2))})`);
   } finally { for (const c of closers) await c.close().catch(() => {}); }
@@ -2679,3 +2728,6 @@ async function main() {
 }
 
 main().catch(err => { console.error(err); process.exit(1); });
+
+// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
+async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }

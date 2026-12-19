@@ -263,7 +263,7 @@ async function drawSignature(page) {
 
     if (await page.locator('[data-a="setup-welcome-start"]').count()) {
       await page.locator('[data-a="setup-welcome-start"]').click();
-      await page.waitForSelector('#setupStoreName', { timeout: 8000 });
+      await __modeReg(page);
     }
     // 1/3 가게 검색 → 선택
     await page.locator('#setupStoreName').fill('업그레이드식당');
@@ -864,3 +864,6 @@ async function drawSignature(page) {
     process.exit(bad.length ? 1 : 0);
   }
 })();
+
+// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
+async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }

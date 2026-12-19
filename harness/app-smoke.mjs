@@ -55,7 +55,9 @@ try {
     await page.click('[data-a="setup-welcome-start"]');
     const moved = await page.waitForFunction(() => !document.querySelector('[data-a="setup-welcome-start"]')
       && (document.querySelector('#app .setup') || {}).innerText?.length > 20, null, { timeout: 10000 }).then(() => true, () => false);
-    ck(moved, '[시작하기] → 가게 설정 1단계로 넘어감');
+    ck(moved, '[시작하기] → 처음 설정 다음 화면으로 넘어감');
+    // MF-1(2026-12-19 시험 구현): 환영 다음은 쓰는 방식 고르기 — 두 갈래 버튼이 있다.
+    ck((await page.locator('[data-a="setup-mode-reg"]').count()) === 1 && (await page.locator('[data-a="setup-mode-local"]').count()) === 1, '다음 화면은 방식 고르기(공공기관 명단 받기 / 이 기기에서만 쓰기)');
   }
   await page.waitForTimeout(800); // 늦게 뜨는 비동기 오류(서비스워커 등록 등)까지 기다린다
   ck(errors.length === 0, `콘솔 오류·페이지 예외 0건${errors.length ? ' — ' + errors.join(' | ').slice(0, 600) : ''}`);

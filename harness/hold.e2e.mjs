@@ -126,7 +126,9 @@ async function snapScreens(page, b, { feature } = {}) {
 }
 // 앱 판 표기(설정 [앱 정보]의 'v1.0.0-beta.NN')는 판을 올릴 때마다 달라지므로 비교에서 뺀다 — 이 단언이 보는 것은 '임시 저장이 꺼진 화면이 수정 전과 같은가'다.
 // BL(베타 표시): 이름 뒤 꼬리표(<span class="brand-tag">…</span>)와 앱 정보의 '앱 이름' 줄도 판 표기처럼 비교에서 뺀다(수정 전 앱에는 없다 — 화면 구조 비교가 목적).
-const verless = h => String(h).replace(/v\d+\.\d+\.\d+(?:-beta\.\d+)?/g, 'v[판]').replace(/<span class="brand-tag">[^<]*<\/span>/g, '').replace(/<div class="meta info-name">[^<]*<\/div>/g, '');
+const verless = h => String(h).replace(/v\d+\.\d+\.\d+(?:-beta\.\d+)?/g, 'v[판]').replace(/<span class="brand-tag">[^<]*<\/span>/g, '').replace(/<div class="meta info-name">[^<]*<\/div>/g, '')
+  // MF-4(방식 먼저 고르기, 2026-12-19 시험 구현): 설정 맨 위 "쓰는 방식" 줄은 임시 저장과 무관하게 새로 생긴 카드다 — 비교에서 뗀다(그 밖은 바이트까지 같아야 한다).
+  .replace(/<div class="card mode-row">.*?<div class="mode-row-desc">[^<]*<\/div><\/div>(?:<button[^>]*data-a="mode-switch"[^>]*>[^<]*<\/button>)?<\/div>/g, '');
 const sameHtml = (a, b) => verless(a) === verless(b);
 const firstDiff = (a0, b0) => { const a = verless(a0), b = verless(b0); let i = 0; while (i < a.length && a[i] === b[i]) i++; return `@${i}: …${a.slice(Math.max(0, i - 60), i + 60)}… ≠ …${b.slice(Math.max(0, i - 60), i + 60)}…`; };
 await R.scenario('OFF', async () => {

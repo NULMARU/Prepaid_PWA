@@ -166,11 +166,36 @@ export async function searchNameOnly(page, kind = 'setup') {
   await page.waitForSelector(old, { timeout: 8000 });
   await page.click(old);
 }
+// MF-1(2026-12-19 방식 먼저 고르기): 환영 다음에 방식 고르기 화면이 있으면 [공공기관 명단 받기]를 눌러 1/3로 간다(없는 옛 앱은 그대로 1/3).
+export async function chooseRegMode(page) {
+  await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }).catch(() => {});
+  if (await page.locator('[data-a="setup-mode-reg"]').count()) { await page.click('[data-a="setup-mode-reg"]'); await page.waitForSelector('#setupStoreName', { timeout: 10000 }); }
+}
 export async function toStoreSearch(page, base) {
   await page.goto(base + "?e2e=1", { waitUntil: 'load' });
-  await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 15000 });
+  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
+  await chooseRegMode(page);
   await page.waitForSelector('#setupStoreName');
+}
+// MF-3: '이 기기에서만 쓰기' 갈래를 처음부터 끝까지 — 방식 고르기 → 가게 이름 → 마지막 화면(약관) → 비밀번호 두 번.
+//   옛 앱(방식 고르기 화면 없음)에서는 false를 돌려주고 1/3 화면에 남는다.
+export async function finishLocalByName(page, base, name) {
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
+  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-local"], #setupStoreName', { timeout: 15000 });
+  if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
+  await page.waitForSelector('[data-a="setup-mode-local"], #setupStoreName', { timeout: 15000 });
+  if (!(await page.locator('[data-a="setup-mode-local"]').count())) return false;
+  await page.click('[data-a="setup-mode-local"]');
+  await page.waitForSelector('#setupLocalName', { timeout: 8000 });
+  await page.fill('#setupLocalName', name);
+  await page.click('[data-a="setup-local-name-next"]');
+  await page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 8000 });
+  await page.check('#setupTermsChk');
+  await page.click('[data-a="setup-local-complete"]');
+  await typePin4(page); await typePin4(page);
+  await awaitUnlocked(page); await sleep(800);
+  return true;
 }
 // 검색으로 가게를 골라 확인 화면(C-1)까지. idx: 결과 몇 번째.
 export async function pickStoreBySearch(page, base, shop, idx = 0) {

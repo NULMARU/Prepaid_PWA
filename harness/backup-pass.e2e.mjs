@@ -77,7 +77,7 @@ async function newDevice() {
 async function setupDirect(d) {
   const { page, pin } = d;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
-  await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName');
+  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page);
   await page.click('[data-a="setup-manual-toggle"]');
   await page.fill('#setupManualName', '암호기억식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 123-45');
   await page.click('[data-a="setup-manual-save"]'); await page.click('[data-a="setup-next"]');
@@ -225,7 +225,7 @@ await setupDirect(A);
   const passFileText = A.files[5].text;
   const B = await newDevice(); const { page, meta, waitFile, pick, goGuard } = B;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
-  await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName'); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(passFileText, 'utf8') });
   await page.waitForSelector('#keyPass1', { timeout: 10000 });
@@ -280,7 +280,7 @@ let weakFileText = '';
 async function restoreOnFresh(fileText, pw) {
   const D = await newDevice(); const { page } = D;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
-  await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName'); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(fileText, 'utf8') });
   const first = await page.waitForSelector('#keyPass1, .choice-modal', { timeout: 10000 }).then(() => true, () => false);
@@ -318,3 +318,6 @@ await browser.close();
 srv.close();
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);
+
+// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
+async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }

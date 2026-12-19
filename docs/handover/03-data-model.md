@@ -227,7 +227,7 @@ employeeId | amount | afterBalance | prevHash | createdAt
 | `myKeyBackedUpAt` | (뜻 변경) **가게 열쇠가 든 암호 건 내 보관 백업**을 한 때(예전 「내 열쇠 백업」 시각도 그대로 인정). 비어 있고 등록됐으면 `keyBackupUrgent()` → "⚠ 가게 열쇠가 이 기기에만 있어요" |
 | `lastCloudBackupAt` · `autoCloudBackup` | 서버 백업 마지막 성공 시각 · 자동 백업 켜짐(`!== false`). 주기는 **월말 → 주 1회**(`cloudAutoDue()`) |
 | `chainTip` / `txCount` | 해시 체인 꼬리 앵커(§2) |
-| `storeRegisterPending` | (기존 키, 백업에 실림·`REG_META_KEYS`) **1.0 시험판에서 뜻이 셋으로 나뉜다**: `true` = 등록 대기(`pending`), **`false` = '등록 없이 이 기기에서만 쓰기'를 고름(`local`)**, `undefined` = 아직 정하지 않음. ⚠️ `false`는 **반드시 명시 저장**한다 — 부팅 마이그레이션(설정 완료 + 미등록 + `undefined` → `true`)이 빠진 값을 등록 대기로 되살린다. 백업 파일로 옮기면 `false`가 따라가 새 기기도 `local` |
+| `storeRegisterPending` | (기존 키, 백업에 실림·`REG_META_KEYS`) **1.0 시험판에서 뜻이 셋으로 나뉜다**: `true` = 등록 대기(`pending`), **`false` = '이 기기에서만 쓰기'를 고름(`local` — beta.67까지의 화면 이름은 '등록 없이 이 기기에서만 쓰기')**, `undefined` = 아직 정하지 않음. ⚠️ `false`는 **반드시 명시 저장**한다 — 부팅 마이그레이션(설정 완료 + 미등록 + `undefined` → `true`)이 빠진 값을 등록 대기로 되살린다. 백업 파일로 옮기면 `false`가 따라가 새 기기도 `local` |
 | `termsAgreedVer` | **1.0 시험판** 이 기기가 마지막으로 동의한 약관 판(`TERMS_VER`, 예 `'2026-12'`). 문자열 ≤ 20자, 아니면 버림. 값이 `TERMS_VER`와 다르면 `serverState()==='terms'` → 서버 기능만 멈춘다. `termsAgreedAt`과 **같은 `repo.apply`**로 저장. **기기 전용**(`META_DEVICE_KEYS`·backupCore 제외·PIN 분실 복구(forgotPin) 유지 목록) — 새 기기에서 되찾으면 없으므로 다시 동의 창이 한 번 뜬다(의도). 전체 초기화 때 지움 |
 | `termsLaterVer` | **1.0 시험판** 다시 동의 창에서 [나중에 할게요](또는 Esc·안드로이드 뒤로 가기)를 누른 약관 판. 이 값이 `TERMS_VER`와 같으면 창이 **저절로는** 다시 뜨지 않는다(판마다 한 번 — `termsAutoDue()`). 칩·카드·서버 버튼으로 여는 창(`openTermsWindow()`)은 이 값과 상관없다. 창이 떠 있는 채 자동 잠금으로 닫히면 저장하지 않는다(답이 없었으므로). 기기 전용·전체 초기화 때 지움 |
 | `serverEnded` | **1.0 시험판** 서버가 `410 {"error":"service_ended"}`(PROTOCOL §10)로 답해 세운 종료 표지 `{at:ms, on:'YYYY-MM-DD', checkedAt:ms}`. 모양이 틀리면 `normServerEnded`가 버린다. 서면 `relayFetch` 입구가 네트워크 없이 `service_ended`를 던진다. 앱 판 상수 `SERVER_END.end`가 지나지 않았으면 `checkedAt`에서 7일 뒤 `GET /api/registered?ids=__diag_alive`로 한 번 다시 묻고 200 배열이면 지운다(잘못 나간 410 한 번이 영구 종료가 되지 않게). 기기 전용. **전체 초기화 때 넘겨받는다**(`emptyAppData`가 이어받음 — 장부가 아니라 서버 사실) |
@@ -257,7 +257,7 @@ employeeId | amount | afterBalance | prevHash | createdAt
 | `gone` | 가게 번호가 있고 서버가 "등록 없음"이라고 답함(`/api/registered` 200 배열·`inbox-count`의 `registered:false`·백업 409 `deregistered`) | 서버 등록이 풀림 |
 | `on` | 가게 번호가 있고 위 셋이 아님 | 등록·동의됨 — 명단 받기·서버 백업이 돈다 |
 | `blocked` | 가게 번호 없음 + `storeRegisterBlocked` 표지 | 다른 기기에 등록된 가게라 등록이 막힘 |
-| `local` | 가게 번호 없음 + `storeRegisterPending === false` | 등록 없이 이 기기에서만 쓰기 |
+| `local` | 가게 번호 없음 + `storeRegisterPending === false` | 이 기기에서만 쓰기(설정 맨 위 "쓰는 방식" 줄의 이름 — `on`·`terms`·`gone`·`blocked`·`pending`은 '공공기관 명단 받기', `ended`는 '이 기기에서만 쓰기'. `modeRowText()`) |
 | `pending` | 그 밖 | 등록 대기 |
 
 - 같은 상태를 말하는 문구(홈 칩·설정 [자동 등록] 카드 요약)는 `serverStateText(st)`, 장부 지키기 상자·접힌 요약·홈 배너는 `guardStatus()` — 두 함수에서만 만든다.

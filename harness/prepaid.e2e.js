@@ -253,12 +253,14 @@ async function expandEmpRow(page, id) {
 //   [시작하기]를 한 번 누르면 다시 뜨지 않는다(meta.welcomeSeen). 설치 직후 화면을 여는 모든 흐름은
 //   이 한 장을 먼저 지나야 하므로 헬퍼로 뽑는다 — 여기서 "안 뜨는 경우"도 그대로 통과시킨다(재실행 경로).
 async function passWelcome(page) {
-  await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName, .cust-screen, [data-a="pin-key"]', { timeout: 8000 });
+  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName, .cust-screen, [data-a="pin-key"]', { timeout: 8000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) {
     await page.locator('[data-a="setup-welcome-start"]').click();
-    await page.waitForSelector('#setupStoreName', { timeout: 8000 });
+    await __modeReg(page);
     return true;
   }
+  // MF-1: 인사를 이미 지난 기기(전체 초기화 뒤 등)는 곧장 방식 고르기 — [공공기관 명단 받기]로 1/3에 간다.
+  if (await page.locator('[data-a="setup-mode-reg"]').count()) await __modeReg(page);
   return false;
 }
 
@@ -421,7 +423,7 @@ async function runSearchOnboarding(browser, url, cors) {
     //   (등록된 가게 쪽 계약은 harness/dongsearch.e2e.mjs 시나리오 K). 여기서는 환영 화면에 없음 + 직접 입력 화면에 있음을 고정한다.
     await assert(await count(page, '.setup-welcome button') === 1 && await count(page, '[data-a="welcome-restore"]') === 0, 'the welcome screen must offer exactly one control ([시작하기]) — the restore link moved to step 1/3');
     await page.locator('[data-a="setup-welcome-start"]').click();
-    await page.waitForSelector('#setupStoreName');
+    await __modeReg(page);
     await assert(await count(page, '[data-a="welcome-restore"]') === 0, 'step 1/3 must not show the restore link before any search');
     await page.locator('[data-a="setup-manual-toggle"]').click();
     await page.waitForSelector('#setupManualName');
@@ -437,7 +439,7 @@ async function runSearchOnboarding(browser, url, cors) {
     await assert(await count(page, '#setupStoreName') === 0 && (await page.locator('#installBox').innerText()).includes('먼저 홈 화면에 추가해 주세요'),
       'on a not-installed phone the install guidance must come first again on a relaunch while setup is unfinished');
     await page.locator('[data-a="setup-welcome-start"]').first().click();
-    await page.waitForSelector('#setupStoreName');
+    await __modeReg(page);
     await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'passing the install guidance must lead straight into 1/3 for the rest of this run');
     await assert((await page.locator('.setup-step').innerText()).includes('1 / 3'), 'store search must be step 1 of a 3-step onboarding');
     await assert(await count(page, '#setupManualName') === 0, 'the manual entry form must stay behind the escape hatch (search first)');
@@ -773,7 +775,7 @@ async function runWipeDeregister(browser, url, cors) {
     await assert(deregCalls.length === 2, `an online wipe should deregister exactly once (got ${deregCalls.length - 1})`);
     await assert(deregCalls[1].restaurant_id === 'rid-wipe-1' && deregCalls[1].auth_token === 'TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       'the wipe deregister must carry the restaurant id and the proven auth token');
-    await page.waitForSelector('#setupStoreName', { timeout: 8000 });
+    await page.waitForSelector('#setupStoreName, [data-a="setup-mode-reg"]', { timeout: 8000 });   // MF-1: 초기화 뒤 처음 설정은 방식 고르기부터
     meta = (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
     await assert(!meta.restaurantId && !meta.pinHash, 'a completed wipe must clear the registration and the PIN');
     await assert(dialogs.some(d => d.type === 'alert' && d.message.includes('초기화 완료')), 'the wipe should end with the completion alert');
@@ -3278,7 +3280,7 @@ async function runBeta55c(browser, url, cors) {
       const pubB0 = (await metaOf(B.page)).pubKey;
       const tmpB = path.join(os.tmpdir(), 'b55c-fresh-' + Date.now() + '.txt');
       await fsp.writeFile(tmpB, JSON.stringify(passFile1));
-      await B.page.locator('[data-a="setup-welcome-start"]').click(); await B.page.waitForSelector('#setupStoreName'); await B.page.locator('[data-a="setup-manual-toggle"]').click(); await B.page.waitForSelector('#setupManualName');
+      await B.page.locator('[data-a="setup-welcome-start"]').click(); await __modeReg(B.page); await B.page.locator('[data-a="setup-manual-toggle"]').click(); await B.page.waitForSelector('#setupManualName');
       const [chooserB] = await Promise.all([B.page.waitForEvent('filechooser', { timeout: 8000 }), B.page.locator('.setup [data-a="welcome-restore"]').click()]);
       await chooserB.setFiles(tmpB);
       await fsp.unlink(tmpB).catch(() => {});
@@ -3374,7 +3376,7 @@ async function runBeta55c(browser, url, cors) {
     try {
       await p.goto(url, { waitUntil: 'load' }); await p.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 }); await p.waitForTimeout(200);
       await fsp.writeFile(tmp, JSON.stringify(plainFx));
-      await p.locator('[data-a="setup-welcome-start"]').click(); await p.waitForSelector('#setupStoreName'); await p.locator('[data-a="setup-manual-toggle"]').click(); await p.waitForSelector('#setupManualName');
+      await p.locator('[data-a="setup-welcome-start"]').click(); await __modeReg(p); await p.locator('[data-a="setup-manual-toggle"]').click(); await p.waitForSelector('#setupManualName');
       const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.locator('[data-a="welcome-restore"]').click()]);
       await chooser.setFiles(tmp);
       await choiceTitle(p); await pick(p, 'go');
@@ -6578,8 +6580,10 @@ async function runV1I1(browser, url, cors) {
       await page.locator('details', { hasText: '위험 작업' }).locator('summary').click();
       await page.locator('[data-a="full-reset"]').click();
       if (await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="dereg"]', { timeout: 5000 }).then(() => true, () => false)) await page.locator('.choice-modal [data-a="choice-pick"][data-val="dereg"]').click();
-      await page.waitForSelector('#setupStoreName, [data-a="setup-welcome-start"]', { timeout: 20000 });
+      // MF(방식 먼저 고르기): 종료 표지는 초기화 뒤에도 남으므로(아래 단언) 처음 설정은 방식 고르기를 건너뛰고 곧장 가게 이름 화면이다.
+      await page.waitForSelector('#setupStoreName, [data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupLocalName', { timeout: 20000 });
       await page.waitForTimeout(500);
+      await check(await page.locator('[data-a="setup-mode-reg"]').count() === 0 && (await page.locator('#setupLocalName, [data-a="setup-welcome-start"]').count()) === 1, 'K/MF: an ended device after a full reset skips the mode choice (name screen, or the welcome first)');
       const m = await metaOf(page);
       await check(!m.restaurantId && !m.setupComplete && m.termsAgreedVer === undefined && m.termsLaterVer === undefined && m.backupNag === undefined,
         `K: a full reset clears termsAgreedVer · termsLaterVer · backupNag (got ${JSON.stringify(V1KEYS.map(k => [k, m[k]]))})`);
@@ -6800,7 +6804,7 @@ async function runSecAp(browser, url, cors) {
     await check(!!obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer === 'https://relay.example.invalid', `E: the plain backup file carries the server address written on the old device (got ${JSON.stringify(obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer)})`);
     const Y = await newDev(); const page = Y.page;
     await page.goto(url, { waitUntil: 'load' }); await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
-    await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupStoreName'); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+    await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
     await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(f.text, 'utf8') });
     for (let i = 0; i < 6; i++) {
@@ -9254,7 +9258,7 @@ async function main() {
     //   지나가면 예전처럼 1/3이다. 인사·설치 안내 말고 다른 화면(홈·잠금)으로 가지 않는다. 설치된 앱·PC는 곧장 1/3(install.e2e ⑥).
     await assert(await count(page, '.setup-welcome #installBox') === 1 && await count(page, '#setupStoreName') === 0, 'after lock-screen reset a not-installed phone must show the install guidance first');
     await page.locator('[data-a="setup-welcome-start"]').first().click();
-    await page.waitForSelector('#setupStoreName');
+    await __modeReg(page);
     await assert(await count(page, '#setupStoreName') === 1, 'app should return to setup (1/3 store search) after lock-screen reset');
     const wiped = await readDb(page);
     await assert(wiped.employees.length === 0 && wiped.transactions.length === 0, 'lock-screen reset should wipe local data');
@@ -12529,3 +12533,6 @@ main().catch(err => {
   console.error(err);
   process.exit(1);
 });
+
+// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
+async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }

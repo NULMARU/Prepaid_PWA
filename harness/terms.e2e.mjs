@@ -105,17 +105,19 @@ await R.scenario('box', async () => {
   ok(m.termsAgreedVer === F.TERMS_VER && typeof m.termsAgreedAt === 'number', `설정 완료 때 termsAgreedVer:${F.TERMS_VER}·termsAgreedAt를 함께 저장 — ${JSON.stringify(m.termsAgreedVer)}`);
   ok(!(await termsOpen(d.page)), '방금 동의한 기기에는 다시 동의 창이 없다', { v1: false });
   await d.ctx.close();
-  // '등록 없이' 마지막 화면
+  // '이 기기에서만 쓰기' 마지막 화면 — MF(방식 먼저 고르기): 방식 고르기 → 가게 이름 → 마지막 화면
   const e = await dev('box-local', { storageState: null, relayState: null });
-  await F.pickStoreBySearch(e.page, base, F.SHOP, 1);
-  if (await e.page.locator('[data-a="setup-local"]').count()) {
-    await e.page.locator('[data-a="setup-local"]').first().click();
+  await e.page.goto(base + '?e2e=1', { waitUntil: 'load' }); await e.page.waitForSelector('[data-a="setup-welcome-start"]'); await e.page.click('[data-a="setup-welcome-start"]');
+  await e.page.waitForSelector('[data-a="setup-mode-local"], #setupStoreName');
+  if (await e.page.locator('[data-a="setup-mode-local"]').count()) {
+    await e.page.click('[data-a="setup-mode-local"]'); await e.page.waitForSelector('#setupLocalName');
+    await e.page.fill('#setupLocalName', F.SHOP); await e.page.click('[data-a="setup-local-name-next"]');
     await e.page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 5000 }).catch(() => {});
     boxChecks((await e.page.locator('.setup').innerText()).replace(/\s+/g, ' '), "'등록 없이' 마지막 화면");
     const c0 = e.dialogs.length;
     await e.page.click('[data-a="setup-local-complete"]'); await F.sleep(400);
     ok((await e.page.locator('[data-a="pin-key"]').count()) === 0 && e.dialogs.length === c0, "'등록 없이' 마지막 화면: 체크하지 않고 [완료]를 누르면 넘어가지 않고 기본 팝업도 없다(이유 줄)");
-  } else ok(false, "'등록 없이' 마지막 화면의 동의 상자 — setup-local이 없어 열 수 없다");
+  } else ok(false, "'이 기기에서만 쓰기' 마지막 화면의 동의 상자 — 방식 고르기(setup-mode-local)가 없어 열 수 없다");
   await e.ctx.close();
 });
 
@@ -187,6 +189,7 @@ await R.scenario('later', async () => {
   const cb = page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="terms-open"]');
   ok((await cb.count()) === 1 && (await cb.innerText()).includes(T.cardBtn) && /btn-primary/.test((await cb.getAttribute('class')) || ''), `§3.5 진한 버튼 [${T.cardBtn}](terms-open)`);
   okNow((await page.locator('[data-a="relay-stop"]').count()) === 1, '§3.5 terms 카드에도 [자동 등록 중단](동의 없이도 해제할 권리)');
+  ok((await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, 'MF-4 terms: 설정 맨 위 [방식 바꾸기]도 있다(같은 해제 길로 가는 입구 하나 더)');
   if (await cb.count()) { await cb.click(); ok(await waitTerms(page, 2000), '§6 카드의 [약관 확인하고 동의하기]가 창을 연다'); await termsWin(page).locator('[data-a="terms-later"]').click().catch(() => {}); await F.sleep(300); }
   // 서버가 필요한 버튼(가게 연락처 저장) → 창
   await F.openCard(page, 'contact');
