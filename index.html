@@ -348,6 +348,7 @@ div.info-name{font-size:15px;font-weight:700;color:var(--text)}.info-name .brand
 .guard-main{width:100%;min-height:54px;font-size:17px;font-weight:800}
 .guard-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .guard-three button{min-height:48px;padding:4px 6px;font-size:14.5px;font-weight:700;white-space:normal;line-height:1.25}
+.choice-big .choice-line{font-size:15px;line-height:1.55}
 .guard-every{display:flex;align-items:center;gap:6px;margin:8px 0;font-size:14.5px;font-weight:700}
 .guard-every>span{flex:1 1 auto;min-width:0}
 .every-btn{min-height:44px;min-width:64px;padding:4px 14px;font-size:14.5px;font-weight:700;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--text)}
@@ -1013,7 +1014,7 @@ if(E2E_HOOKS)window.__prepaidTestHooks.hold={setFeature:v=>{holdFeatureOverride=
 state:()=>({padOpen:!!state.holdPad,padLen:state.holdPad?str(state.holdPad.input).length:0,custStage:str(state.custStage),done:!!state.holdDone,feature:holdFeatureOn(),on:holdOn()}),easy:c=>holdEasy(str(c)),
 txNote:it=>holdTxNote(it),occurredAt:it=>holdOccurredAt(it)};
 // 1.0(I1): 서버 기능 상태 모델(읽기 전용 계산 — 저장·전송 없음). 종료 표지 다시 확인은 네트워크에 닿으므로 E2E_HOOKS일 때만.
-Object.assign(window.__prepaidTestHooks,{serverState:()=>serverState(),relayEnded:()=>relayEnded(),termsCurrent:()=>termsCurrent(),serverEndNotice:()=>serverEndNotice(),kstToday:()=>kstToday(),termsVer:()=>TERMS_VER,...(E2E_HOOKS?{relayEndRecheck:()=>relayEndRecheck(),askState:()=>({ready:backupAskReady(),screen:state.screen,busy:str(state.busy),setupGuide:!!state.setupGuide,enableFlow:!!state.enableFlow,modal:!!state.modal,choice:!!state.choiceDialog,termsHold:!!state.termsHold,pinContext:str(state.pinContext),pending:str(state.pendingCustomerId),cloudDeleting:!!cloudDeleting,cloudRunning:!!cloudRunning,terms:termsAutoDue(),hold:holdQueueList().length,askBusy:backupAskBusy}),relayReachProbe:()=>relayReachProbe(),v1Meta:()=>{const m=state.data.meta;return JSON.parse(JSON.stringify({termsAgreedVer:m.termsAgreedVer,serverEnded:m.serverEnded,termsLaterVer:m.termsLaterVer,backupNag:m.backupNag}))}}:{})});
+Object.assign(window.__prepaidTestHooks,{serverState:()=>serverState(),relayEnded:()=>relayEnded(),termsCurrent:()=>termsCurrent(),serverEndNotice:()=>serverEndNotice(),kstToday:()=>kstToday(),termsVer:()=>TERMS_VER,...(E2E_HOOKS?{relayEndRecheck:()=>relayEndRecheck(),askState:()=>({ready:backupAskReady(),screen:state.screen,busy:str(state.busy),setupGuide:!!state.setupGuide,enableFlow:!!state.enableFlow,modal:!!state.modal,choice:!!state.choiceDialog,termsHold:!!state.termsHold,pinContext:str(state.pinContext),pending:str(state.pendingCustomerId),cloudDeleting:!!cloudDeleting,cloudRunning:!!cloudRunning,silent:!!cloudSilentP,terms:termsAutoDue(),hold:holdQueueList().length,askBusy:backupAskBusy}),relayReachProbe:()=>relayReachProbe(),v1Meta:()=>{const m=state.data.meta;return JSON.parse(JSON.stringify({termsAgreedVer:m.termsAgreedVer,serverEnded:m.serverEnded,termsLaterVer:m.termsLaterVer,backupNag:m.backupNag}))}}:{})});
 
 // ── 유틸리티 ──
 function num(v){const n=Number(v);return Number.isFinite(n)?n:0}
@@ -1475,12 +1476,12 @@ function dismissPassDialog(){const d=state.passDialog;if(!d)return;state.passDia
 //   고른 값은 호출부가 넘긴 picks 객체에 그대로 적힌다(move-pick — 그 줄 버튼만 갈아칠하고 전체 render는 하지 않는다: 목록 스크롤 유지).
 //   닫힘 규칙은 보통의 선택창과 똑같다(Esc·손님 화면 전환·자동 잠금 = 취소).
 /* LF-2(L2, §4.1): o.autoLockOk=true인 창(주 1회 백업 창)만 90초 자동 잠금을 막지 않는다 — 다른 선택 창은 지금처럼 잠금을 막는다. */
-function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,autoLockOk:!!(o&&o.autoLockOk),resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
+function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,autoLockOk:!!(o&&o.autoLockOk),big:!!(o&&o.big),resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
 function closeChoiceDialog(val){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;render();try{d.resolve(val==null?null:val)}catch(e){}}
 function dismissChoiceDialog(){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;try{d.resolve(null)}catch(e){}}
 function choiceDialogHtml(){const d=state.choiceDialog;if(!d)return '';
 const picksHtml=d.picks?`<div class="move-list" id="moveList">${d.picks.map((p,i)=>`<div class="move-row" data-i="${i}" role="radiogroup" aria-label="${esc(str(p.aria))}"><p class="move-q">${p.q}</p><div class="move-opts">${(p.opts||[]).map(op=>`<button class="move-opt" role="radio" aria-checked="${p.value===op.val?'true':'false'}" data-a="move-pick" data-i="${i}" data-val="${esc(str(op.val))}">${esc(str(op.label))}</button>`).join('')}</div></div>`).join('')}</div>`:'';
-return `<div class="modal-back pass-back choice-back"><div class="modal choice-modal${d.picks?' move-modal':''}" role="dialog" aria-modal="true" aria-labelledby="choiceTitle"><h2 id="choiceTitle">${esc(d.title)}</h2>${d.lines.map(l=>`<p class="help choice-line">${l}</p>`).join('')}${picksHtml}<div class="modal-actions choice-actions">${d.buttons.map(b=>`<button class="${esc(str(b.cls)||'btn')}${str(b.sub)?' choice-opt':''}" data-a="choice-pick" data-val="${esc(str(b.val))}">${str(b.sub)?`<strong>${esc(str(b.label))}</strong><span class="choice-sub">${esc(str(b.sub))}</span>`:esc(str(b.label))}</button>`).join('')}</div></div></div>`}
+return `<div class="modal-back pass-back choice-back"><div class="modal choice-modal${d.picks?' move-modal':''}${d.big?' choice-big':''}" role="dialog" aria-modal="true" aria-labelledby="choiceTitle"><h2 id="choiceTitle">${esc(d.title)}</h2>${d.lines.map(l=>`<p class="help choice-line">${l}</p>`).join('')}${picksHtml}<div class="modal-actions choice-actions">${d.buttons.map(b=>`<button class="${esc(str(b.cls)||'btn')}${str(b.sub)?' choice-opt':''}" data-a="choice-pick" data-val="${esc(str(b.val))}">${str(b.sub)?`<strong>${esc(str(b.label))}</strong><span class="choice-sub">${esc(str(b.sub))}</span>`:esc(str(b.label))}</button>`).join('')}</div></div></div>`}
 document.addEventListener('keydown',function(e){if(!state.choiceDialog)return;if(e.key==='Escape'){e.preventDefault();closeChoiceDialog(null)}});
 // 줄 하나의 선택만 바꾼다(전체 render 없음 — 폰에서 목록 아래쪽을 고르다가 맨 위로 튀지 않게). 열린 목록이 없으면 아무 일도 하지 않는다.
 function pickMoveRow(i,val){const d=state.choiceDialog;if(!d||!Array.isArray(d.picks))return;const p=d.picks[num(i)];if(!p)return;if(!(p.opts||[]).some(op=>str(op.val)===str(val)))return;p.value=str(val);
@@ -3827,7 +3828,7 @@ const bSave={val:'save',label:'이 기기에 두기',cls:primary==='save'?'btn-p
 // 띄우는 순간 한 시간을 먼저 적는다(+보내기가 진한 버튼이 되는 달이면 그 때도 — 한 달에 한 번만).
 const patch={laterUntil:now()+3600000};if(info.monthly)patch.sharePrimaryAt=now();
 const wrote=saveBackupNag(patch);
-const asked=askChoice({title:'백업 파일을 만들 때가 됐어요',lines,buttons:[...(primary==='save'?[bSave,bShare]:[bShare,bSave]),{val:'later',label:'나중에',cls:'btn'}],autoLockOk:true});
+const asked=askChoice({title:'백업 파일을 만들 때가 됐어요',lines,buttons:[...(primary==='save'?[bSave,bShare]:[bShare,bSave]),{val:'later',label:'나중에',cls:'btn'}],autoLockOk:true,big:true});
 await wrote;const v=await asked;const tapAt=now();
 if(v==='save'||v==='share'){await ownBackupFlow(v,tapAt,false);return true}
 if(v==='later'||(v==null&&!lockScreenActive())){await saveBackupNag({laterUntil:now()+DAY_MS});return true}

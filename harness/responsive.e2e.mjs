@@ -2652,6 +2652,71 @@ async function runSetupModeProfile(browser, url, w, h) {
   } finally { for (const c of closers) await c.close().catch(() => {}); }
 }
 
+// ── LF-2(L2, §4.1·4.2·4.3): 주 1회 백업 창과 백업 카드의 "백업 알림" 줄 ─────────────────────────────────────────────
+//   계약: ① 창은 **스크롤 없이** 화면 안(버튼 셋 모두 ≥44px·글자 안 잘림·가로 넘침 0), 진한 버튼은 하나
+//         ② 보내기가 진한 창(안내 한 줄이 더 붙어 가장 긴 창)도 같다 ③ 카드의 "백업 알림 [매주] [매달]" 한 줄: 한 줄·버튼 ≥44px·카드 안
+//   서버는 전부 500이고(이 기기에서만 쓰는 가게라 부르지도 않는다), 시계를 옮겨 첫 기록에서 9일·40일이 지난 날로 만든다.
+async function runAskProfile(browser, url, w, h) {
+  for (const variant of [{ days: 9, share: false }, { days: 40, share: true }]) {
+    const tag = `백업 창 ${w}×${h} ${variant.share ? '(보내기가 진한 창)' : '(두기가 진한 창)'}`;
+    const context = await browser.newContext({ viewport: { width: w, height: h }, isMobile: w <= 640, hasTouch: true, deviceScaleFactor: 2 });
+    await context.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"error":"internal"}' }));
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('dialog', d => { errors.push('native dialog: ' + d.type()); d.dismiss().catch(() => {}); });
+    try {
+      await page.clock.install({ time: Date.now() });
+      await page.goto(url, { waitUntil: 'load' });
+      await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
+      await seed(page);
+      await page.clock.setSystemTime(Date.now() + variant.days * 86400000);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('.cust-screen, [data-a="pin-key"]', { timeout: 8000 });
+      if (await page.locator('[data-a="lock-to-pin"]').count()) { await page.locator('[data-a="lock-to-pin"]').click(); await page.waitForSelector('[data-a="pin-key"]'); }
+      for (const key of ['1', '2', '3', '4']) await page.locator(`[data-a="pin-key"][data-key="${key}"]`).click();
+      await page.waitForSelector('.choice-modal #choiceTitle', { timeout: 10000 });
+      const d = await page.evaluate(() => {
+        const m = document.querySelector('.choice-modal'); const r = e => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height, sw: e.scrollWidth, cw: e.clientWidth, text: e.innerText.replace(/\s+/g, ' ').trim(), fs: parseFloat(getComputedStyle(e).fontSize) }; };
+        return { vh: innerHeight, vw: document.documentElement.clientWidth, title: m.querySelector('#choiceTitle').innerText, modal: r(m), sh: m.scrollHeight, ch: m.clientHeight, btns: [...m.querySelectorAll('[data-a="choice-pick"]')].map(b => ({ ...r(b), val: b.dataset.val, prim: /btn-primary/.test(b.className) })), lines: [...m.querySelectorAll('.choice-line')].map(r) };
+      });
+      check(d.title === '백업 파일을 만들 때가 됐어요', `${tag}: 창 제목 (${d.title})`);
+      check(d.modal.top >= -1 && d.modal.bottom <= d.vh + 1 && d.modal.left >= -1 && d.modal.right <= d.vw + 1, `${tag}: 창이 화면 밖으로 나갔다 (${Math.round(d.modal.top)}~${Math.round(d.modal.bottom)} / vh ${d.vh})`);
+      check(d.sh <= d.ch + 1, `${tag}: 창 안을 스크롤해야 다 보인다 (scrollHeight ${d.sh} > ${d.ch})`);
+      check(d.btns.length === 3 && d.btns.map(b => b.val).join() === (variant.share ? 'share,save,later' : 'save,share,later'), `${tag}: 버튼 셋의 순서(진한 쪽이 위) (${d.btns.map(b => b.val).join()})`);
+      check(d.btns.filter(b => b.prim).length === 1 && d.btns[0].prim, `${tag}: 진한 버튼은 하나이고 맨 위다`);
+      d.btns.forEach(b => {
+        check(b.height >= 44 && b.bottom <= d.vh + 1 && b.top >= -1, `${tag}: 버튼 "${b.text}"이(가) 화면 안·44px 이상 (${Math.round(b.top)}~${Math.round(b.bottom)}, ${Math.round(b.height)}px)`);
+        check(b.sw <= b.cw + 1 && b.right <= d.vw + 1, `${tag}: 버튼 "${b.text}" 글자가 잘리거나 화면 밖이다`);
+      });
+      const extra = d.lines.some(l => l.text.includes('이번에는 기기 밖에도 한 부'));
+      check(extra === variant.share, `${tag}: 안내 한 줄은 보내기가 진한 창에만 (${extra})`);
+      check(d.lines.every(l => l.fs >= 15 - 0.01), `${tag}: 창 안 글씨는 15px 이상 (${JSON.stringify(d.lines.map(l => l.fs))})`);
+      await noHorizontalOverflow(page, `${tag}`, w);
+      await page.screenshot({ path: path.join(root, 'harness', 'screenshots', `ask-window-${variant.share ? 'share' : 'save'}-${w}x${h}.png`) }).catch(() => {});
+      await page.locator('.choice-modal [data-a="choice-pick"][data-val="later"]').click();
+      await page.waitForTimeout(250);
+      await page.locator('[data-a="screen"][data-screen="settings"]').click();
+      const head = page.locator('.fold-head[data-card="ledger"]'); await head.click();
+      await page.waitForSelector('#guardEvery', { timeout: 8000 });
+      await head.scrollIntoViewIfNeeded();
+      await noHorizontalOverflow(page, `${tag} 카드`, w);
+      const e = await page.evaluate(() => {
+        const row = document.querySelector('#guardEvery'); const card = row.closest('.settings-card'); const r = el => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height, width: b.width, sw: el.scrollWidth, cw: el.clientWidth, text: el.innerText.trim() }; };
+        return { vw: document.documentElement.clientWidth, row: r(row), card: r(card), kids: [...row.children].map(r), btns: [...row.querySelectorAll('button')].map(b => ({ ...r(b), pressed: b.getAttribute('aria-pressed') })), primary: card.querySelectorAll('.btn-primary').length };
+      });
+      check(e.row.left >= e.card.left - 1 && e.row.right <= e.card.right + 1 && e.row.right <= e.vw + 1, `${tag} 카드: "백업 알림" 줄이 카드 안이다`);
+      check(Math.max(...e.kids.map(k => (k.top + k.bottom) / 2)) - Math.min(...e.kids.map(k => (k.top + k.bottom) / 2)) <= 3 && e.row.height <= 70, `${tag} 카드: "백업 알림 [매주] [매달]"이 한 줄이다 (줄 높이 ${Math.round(e.row.height)}px)`);
+      check(e.btns.length === 2 && e.btns.every(b => b.height >= 44 && b.sw <= b.cw + 1 && b.right <= e.vw + 1) && e.btns.filter(b => b.pressed === 'true').length === 1, `${tag} 카드: 두 버튼 ≥44px·글자 안 잘림·눌린 쪽 하나`);
+      check(e.primary === 1, `${tag} 카드: 진한 버튼은 여전히 하나`);
+      check(errors.length === 0, `${tag}: 페이지 오류·기본 팝업 0 (${JSON.stringify(errors.slice(0, 3))})`);
+    } finally {
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
+    }
+  }
+}
+
 async function main() {
   await fsp.mkdir(path.join(root, 'harness', 'screenshots'), { recursive: true }).catch(() => {});
   const { server, url } = await startServer();
@@ -2663,6 +2728,12 @@ async function main() {
       await browser.close(); server.close();
       if (failures.length) { console.error(`❌ 방식 고르기 반응형 실패 ${failures.length}건 / ${checks} 검사`); failures.forEach(f => console.error('  · ' + f)); process.exit(1); }
       console.log(`✅ 방식 고르기 반응형 ${checks} 통과`); process.exit(0);
+    }
+    // RESP_ONLY=ask: 주 1회 백업 창·백업 알림 줄만(L2 — 수정 전 앱과 견줄 때)
+    if (process.env.RESP_ONLY === 'ask') { for (const { w, h } of [...VIEWPORTS, ...TABLET_PROFILES]) { try { await runAskProfile(browser, url, w, h); } catch (err) { check(false, `백업 창 ${w}×${h}: 시나리오가 끝까지 가지 못했다 (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`); } }
+      await browser.close(); server.close();
+      if (failures.length) { console.error(`❌ 백업 창 반응형 실패 ${failures.length}건 / ${checks} 검사`); failures.forEach(f => console.error('  · ' + f)); process.exit(1); }
+      console.log(`✅ 백업 창 반응형 ${checks} 통과`); process.exit(0);
     }
     // RESP_ONLY=hold: 확인 번호 · 임시 저장 새 화면 넷만(PN — 수정 전 앱과 견줄 때)
     if (process.env.RESP_ONLY === 'hold') { for (const { w, h } of [...VIEWPORTS, ...TABLET_PROFILES]) { try { await runHoldProfile(browser, url, w, h); } catch (err) { check(false, `임시 저장 ${w}×${h}: 시나리오가 끝까지 가지 못했다 (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`); } }
@@ -2694,6 +2765,10 @@ async function main() {
     // beta.55(C2): 태블릿 가로·세로 프로필
     for (const { w, h } of TABLET_PROFILES) {
       try { await runTabletProfile(browser, url, w, h); } catch (err) { check(false, `태블릿 ${w}×${h}: 시나리오가 끝까지 가지 못했다 (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`); }
+    }
+    // LF-2(L2): 주 1회 백업 창(두기가 진한 창·보내기가 진한 창)과 카드의 백업 알림 줄 — 폰 4폭 + 태블릿 6종
+    for (const { w, h } of [...VIEWPORTS, ...TABLET_PROFILES]) {
+      try { await runAskProfile(browser, url, w, h); } catch (err) { check(false, `백업 창 ${w}×${h}: 시나리오가 끝까지 가지 못했다 (${String(err && err.message || err).split('\n')[0].slice(0, 200)})`); }
     }
     // beta.60: 비밀번호 분실 복구 화면(①②③ / ③만) — 폰 4폭 + 태블릿 6종
     for (const { w, h } of [...VIEWPORTS, ...TABLET_PROFILES]) {

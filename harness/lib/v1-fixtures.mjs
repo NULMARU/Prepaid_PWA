@@ -119,6 +119,8 @@ export const ASK_TITLE = '백업 파일을 만들 때가 됐어요';
 export const askDue = page => page.evaluate(() => { const H = window.__prepaidTestHooks; try { const n = (H && H.v1Meta && H.v1Meta().backupNag) || {}; if (n.laterUntil && n.laterUntil > Date.now()) return false; return !!(H && H.guardStatus && H.guardStatus().ask && H.guardStatus().ask.due); } catch (e) { return false; } }).catch(() => false);
 export const askOpen = page => page.evaluate(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE).catch(() => false);
 export async function dismissBackupAsk(page) {
+  // 잠금을 풀 때 도는 조용한 서버 백업이 끝나야(실패 기록까지) 창이 설지 정해진다 — 느리게 실패하는 서버(응답 없음 등)에서도 창이 나중에 덮치지 않게 끝나기를 잠깐 기다린다(옛 앱은 이 훅이 없어 건너뛴다).
+  for (let i = 0; i < 60; i++) { const busy = await page.evaluate(() => { const H = window.__prepaidTestHooks; return !!(H && H.askState && (H.askState().silent || H.askState().cloudRunning)); }).catch(() => false); if (!busy) break; await sleep(250); }
   let due = await askDue(page); if (!due) { await sleep(450); due = await askDue(page); }
   if (!due && !(await askOpen(page))) return false;
   const got = await page.waitForFunction(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE, { timeout: 3500 }).then(() => true, () => false);

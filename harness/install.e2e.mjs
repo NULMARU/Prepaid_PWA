@@ -415,9 +415,11 @@ for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w
   await openGuard();
   let box = await page.locator('#guardState').innerText();
   let gs = await page.evaluate(() => window.__prepaidTestHooks.guardStatus());
-  ok(gs.head === '⚠ 백업 파일이 이 기기 안에만 있어요' && box.includes('⚠ 백업 파일이 이 기기 안에만 있어요') && box.includes('폰이나 USB로 옮겨 두거나') && box.includes('(이 기기에 저장)'), `${tag}: 서버 사본이 없는 가게 — 상자 제목이 경고로 선다 (got ${box.replace(/\s+/g, ' ')})`);
+  // LF-2(L2, §4.4): 서버가 없는 가게(이 기기에서만 쓰는 가게)는 기기에 둔 파일을 경고로 세우지 않는다 — "백업 파일이 이 기기에 있어요" + 기기 밖으로 보낸 것(아직 없음).
+  //   기기 밖 사본이 30일(보낸 적 없으면 첫 기록에서 30일) 넘게 없을 때만 경고(backup-window.e2e.mjs가 그 문구와 날짜를 본다). 등록 가게의 판정은 아래 두 번째 시나리오 그대로.
+  ok(gs.head === '백업 파일이 이 기기에 있어요' && box.includes('백업 파일이 이 기기에 있어요') && !box.includes('⚠') && !/안전/.test(box) && box.includes('(이 기기)') && box.includes('기기 밖으로 보낸 것'), `${tag}: 서버가 없는 가게 — 기기에 둔 파일은 경고가 아니라 "백업 파일이 이 기기에 있어요" (got ${box.replace(/\s+/g, ' ')})`);
   const kicker = await page.evaluate(() => { const h = document.querySelector('.fold-head[data-card="ledger"] .section-kicker'); return h ? h.innerText.trim() : ''; });
-  ok(gs.summary === gs.head && (!kicker || kicker === gs.head), `${tag}: 접힌 요약도 같은 문장 (${kicker})`);
+  ok(gs.summary.includes('(이 기기)') && !/안전/.test(gs.summary) && (!kicker || kicker === gs.summary), `${tag}: 접힌 요약도 같은 문장·"안전" 없음 (${kicker})`);
   ok(!gs.banner, `${tag}: 이 안내로 홈 배너는 띄우지 않는다(손으로만 쓰는 가게에 재촉하지 않음)`);
   // 카톡·메일로 보내면 안내가 사라진다
   await page.locator('[data-a="backup-now"]').first().click(); await page.waitForSelector('[data-a="choice-pick"][data-val="share"]');

@@ -88,7 +88,7 @@ async function scenario(tag, offline) {
   }
   await page.locator('[data-a="backup-now"]').first().click(); await page.waitForTimeout(700);
   const choice = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
-  ok(choice.includes('내 보관용 백업을 남겨요') && choice.includes('이 기기에 저장') && !choice.includes('서버에는 올리지 못했어요'), `${tag}: [지금 백업하기]는 서버 단계 없이 곧바로 "내 보관용 백업"을 묻는다(실패 문구 없음)`);
+  ok(choice.includes('내 보관용 백업을 남겨요') && choice.includes('이 기기에 두기') && !choice.includes('서버에는 올리지 못했어요'), `${tag}: [지금 백업하기]는 서버 단계 없이 곧바로 "내 보관용 백업"을 묻는다(실패 문구 없음)`);
   await page.locator('[data-a="choice-pick"][data-val="none"], [data-a="choice-pick"][data-v="none"]').first().click().catch(async () => { await page.keyboard.press('Escape'); });
   await page.waitForTimeout(300);
   await page.reload(); await unlock(); await page.waitForTimeout(2000);
