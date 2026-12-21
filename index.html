@@ -1004,7 +1004,7 @@ cloudRetryGapReset:()=>{const s=cloudState();if(s&&s.lastTryAt)state.data.meta.c
 // beta.48: 저장 연타 잠금(withTxLock)·승인 아웃박스를 하니스가 직접 못 박기 위한 훅.
 saveTopup:(...a)=>saveTopup(...a),flushPendingNotify:(...a)=>flushPendingNotify(...a),
 // LF-4(L4): 옮기는 중 막이를 하니스가 강제로 두드리는 훅(localhost 그리고 ?e2e=1 - 배포본에는 없다). call = 기록을 적는 함수를 이름으로 곧장 부른다(화면의 막이를 거치지 않는다 - 안쪽 막이를 본다), setModal = 창 상태를 직접 세운다(창은 화면에서 막히므로 안쪽 저장 함수가 읽는 상태를 만들어 준다), apply = repo.apply를 직접.
-devMoveForce:{call:(name,...a)=>{const F={saveEmployee,saveTopup,saveAdjust,saveUse,quickAddEmployee,deleteEmployeeSoft,deleteEmployeeHard,saveRenameGroup,voidUsage,executeCsvImport,relayApprove,undoBatch,processDirectTransfer,restoreEmployee,setPhone,setPhoneConsent,holdConfirm,holdReturn,holdEnable,holdDisable,holdFillMissing,holdNewCode,holdLockedWrite,editEmployeePhone,clearEmployeePhone,openUsageFor,cloudBackupRun,relayBackupSilent,maybeAutoCloudBackup,backupAskReady:()=>backupAskReady(),devMoveBuildFile,devMoveStart,devMoveFinish,devMoveCancel,devMoveResend};if(!F[name])throw new Error('no fn '+name);return F[name](...a)},setModal:m=>{state.modal=m;render()},apply:c=>repo.apply(c),on:()=>deviceMoveOn(),setHoldPad:p=>{state.holdPad=p;render()}},
+devMoveForce:{call:(name,...a)=>{const F={saveEmployee,saveTopup,saveAdjust,saveUse,quickAddEmployee,deleteEmployeeSoft,deleteEmployeeHard,saveRenameGroup,voidUsage,executeCsvImport,relayApprove,undoBatch,processDirectTransfer,restoreEmployee,setPhone,setPhoneConsent,holdConfirm,holdReturn,holdEnable,holdDisable,holdFillMissing,holdNewCode,holdLockedWrite,editEmployeePhone,clearEmployeePhone,openUsageFor,cloudBackupRun,relayBackupSilent,maybeAutoCloudBackup,backupAskReady:()=>backupAskReady(),devMoveBuildFile,devMoveStart,devMoveFinish,devMoveCancel,devMoveResend,relayDeleteCloudBackup,relayReject,relayRegister,relayPickStore,relayContactSave,relayContactClear,finishStoreRegistration,finishEnable,enableStart:()=>enableStart(),holdLockFor:ms=>withTxLock(async()=>{await sleepMs(ms)})};if(!F[name])throw new Error('no fn '+name);return F[name](...a)},setModal:m=>{state.modal=m;render()},apply:c=>repo.apply(c),on:()=>deviceMoveOn(),setHoldPad:p=>{state.holdPad=p;render()}},
 // beta.63: 손님 검색 줄(순위 포함)과 그 재료 — 하니스가 예전 규칙(앞글자 일치)과 줄·순서를 비교한다. 배포본에는 없다.
 custRowsOf:q=>custRows(derive().active,q).map(r=>({dup:!!r.dup,id:r.id||'',label:r.label,name:r.name,rank:r.rank})),custActive:()=>derive().active.map(e=>({id:e.id,name:e.name,label:orgDeptLabel(e)||'부서 없음',dupKey:custDupKey(e)})),
 // beta.60(보완): 백업 파일에 실리는 meta 키 이름만(값은 내보내지 않는다) — 기기 전용 키가 빠지는지 하니스가 본다.
@@ -1317,6 +1317,12 @@ function devMoveErr(){const e=new Error('device_moving');e.code='device_moving';
 function devMoveWritesRecords(c){if(!c||typeof c!=='object')return false;const has=k=>Array.isArray(c[k])&&c[k].length>0;
 if(has('employees')||has('transactions')||has('deleteEmployees'))return true;
 return !!(c.meta&&typeof c.meta==='object'&&('holdQueue' in c.meta||'holdCodesUsed' in c.meta))}
+// 옮기는 중에는 사장님이 눌러서 **서버 쪽 상태를 바꾸는** 동작도 막는다(같은 열쇠를 쓰는 새 기기의 등록·서버 백업·명단이 바뀐다).
+//   막는 길: /api/deregister([자동 등록 중단])·/api/ledger-backup/delete([서버 백업 지우기])·/api/approve(명단 거절)·/api/register-key(등록·다시 등록·관할 보내기·켜는 절차)·/api/contact(연락처).
+//   읽기·승인 통보 재시도·조용한 관할 맞추기(relayDistrictSyncSilent)·[전체 초기화](약관이 부르는 길)·서버 백업 끄기/켜기(기기 안 설정)는 그대로다.
+var DEVMOVE_SRV_REASON='옮기는 중에는 할 수 없어요 — 새 기기의 가게 등록·서버 백업까지 바뀌어요. 먼저 [옮기기 취소]를 눌러 주세요.';
+function devMoveSrvBlocked(){if(!deviceMoveOn())return false;toast(DEVMOVE_SRV_REASON,6000);return true}
+var DEVMOVE_SRV_ACTIONS=new Set(['relay-stop','cloud-backup-delete','relay-reject','enable-start','enable-go','relay-find-store','go-register-store','guide-start-agency','relay-reregister','relay-send-district','relay-pick-store','retry-blocked-register','contact-save','contact-clear']);
 // 화면에서 먼저 막는 동작(기록을 적는 창을 여는 것·저장 버튼·손님 요청). 체크 칸이면 화면을 다시 그려 체크를 되돌린다.
 var DEVMOVE_REC_ACTIONS=new Set(['add-employee','home-add-employee','edit-employee','topup','adjust','use','save-employee','save-topup','save-adjust','save-use','delete-emp','delete-emp-soft','delete-emp-hard','rename-group','save-rename-group','undo-batch','restore-emp','void','quick-add-employee','csv-import','pick-csv','exec-csv','relay-approve','direct-transfer-open','qr-scan-open','emp-phone-edit','emp-phone-clear','emp-phone-consent','hold-fill','hold-confirm','hold-confirm-all','hold-return','hold-enable','hold-disable','hold-newcode','guide-add-employee','cust-request','cust-sign-submit','cust-hold-start']);
 // ── 꼬리 앵커 기록 ────────────────────────────────────────────────────────────
@@ -1499,7 +1505,9 @@ function dismissPassDialog(){const d=state.passDialog;if(!d)return;state.passDia
 //   고른 값은 호출부가 넘긴 picks 객체에 그대로 적힌다(move-pick — 그 줄 버튼만 갈아칠하고 전체 render는 하지 않는다: 목록 스크롤 유지).
 //   닫힘 규칙은 보통의 선택창과 똑같다(Esc·손님 화면 전환·자동 잠금 = 취소).
 /* LF-2(L2, §4.1): o.autoLockOk=true인 창(주 1회 백업 창)만 90초 자동 잠금을 막지 않는다 — 다른 선택 창은 지금처럼 잠금을 막는다. */
-function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,autoLockOk:!!(o&&o.autoLockOk),big:!!(o&&o.big),tapGuardUntil:(o&&num(o.tapGuardMs)>0)?Date.now()+num(o.tapGuardMs):0,resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
+/* LF-4 보완: 0.5초 막이는 벽시계(Date.now)가 아니라 단조 시계 - 창이 떠 있는 동안 기기 시계가 뒤로 가도 버튼이 오래 안 눌리지 않는다 */
+function monoNow(){try{if(typeof performance!=='undefined'&&performance&&typeof performance.now==='function')return performance.now()}catch(e){}return Date.now()}
+function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,autoLockOk:!!(o&&o.autoLockOk),big:!!(o&&o.big),tapGuardUntil:(o&&num(o.tapGuardMs)>0)?monoNow()+num(o.tapGuardMs):0,resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
 function closeChoiceDialog(val){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;render();try{d.resolve(val==null?null:val)}catch(e){}}
 function dismissChoiceDialog(){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;try{d.resolve(null)}catch(e){}}
 function choiceDialogHtml(){const d=state.choiceDialog;if(!d)return '';
@@ -1926,7 +1934,7 @@ function takeoverReportTarget(){const b=storeBlocked();return b?{name:str(b.name
 //   auth_required일 때 "인터넷 확인" 토스트가 겹쳐 뜨면 위 안내를 도로 덮는 오답이 된다.
 let relayRegisterLastError='';
 var relayRegisterToldUser=false;// beta.55: relayRegister가 실패 이유를 이미 화면에 말했는가(호출부가 일반 문구로 덮지 않게)
-async function relayRegister(addrHint){relayRegisterLastError='';relayRegisterToldUser=false;{const gc=relayGateCode();if(gc){relayRegisterLastError=gc;relayRegisterToldUser=true;relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const base=relayBase(),rid=str(state.data.meta.restaurantId);if(!rid){toast('먼저 우리 가게를 선택하세요.');return}if(!state.data.meta.pubKey){await ensureKeyPair()}setBusy('우리 가게를 등록하는 중입니다.');try{const payload={restaurant_id:rid,restaurant_name:state.data.meta.relayStoreName||state.data.meta.shopName||'',public_key:state.data.meta.pubKey};
+async function relayRegister(addrHint){if(devMoveSrvBlocked())return;/* LF-4 보완 */relayRegisterLastError='';relayRegisterToldUser=false;{const gc=relayGateCode();if(gc){relayRegisterLastError=gc;relayRegisterToldUser=true;relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const base=relayBase(),rid=str(state.data.meta.restaurantId);if(!rid){toast('먼저 우리 가게를 선택하세요.');return}if(!state.data.meta.pubKey){await ensureKeyPair()}setBusy('우리 가게를 등록하는 중입니다.');try{const payload={restaurant_id:rid,restaurant_name:state.data.meta.relayStoreName||state.data.meta.shopName||'',public_key:state.data.meta.pubKey};
 // 기관 목록이 아직 안 실려 있으면 district가 통째로 비어 버린다(첫 실행에서 실제로 일어난다) — 한 번 더 시도한다.
 if(!state.agencyData){try{await loadAgencyData(false)}catch(e0){console.error('relay agency data for district',e0)}}
 const district=relayDistrict(addrHint);if(district)payload.district=district;
@@ -2583,7 +2591,7 @@ if(serverState()!=='on')return;// 1.0(I4, N-1): 📩 계열 알림은 명단을 
 state.inboxNotified=n;toast('📩 공공기관에서 보낸 명단 신청이 '+n+'건 와 있어요. 설정 > 공공기관 명단 받기의 [새 명단 확인하기]을 눌러 확인해 주세요.',6000)}
 // 가게 선택 → 서버 등록. 실패하면 '받는 중'으로 잘못 보이지 않도록 로컬 상태를 되돌린다(finishStoreRegistration과 동일한 성공 판정: relayRegisteredAt 증가).
 // addr = 검색 결과의 공식 주소(LOCALDATA 도로명 전체주소). 이것을 meta.storeAddr에 남겨야 관할 지역(district)이 산출된다.
-async function relayPickStore(id,name,addr){
+async function relayPickStore(id,name,addr){if(devMoveSrvBlocked())return;/* LF-4 보완 */
 {const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}// 1.0(I1): 종료·약관 동의 전이면 가게 번호를 바꾸지도 서버를 부르지도 않는다
 await clearStoreBlocked();// 새 시도 시작 — 막힘 표지는 이 시도의 결과로 다시 결정된다
 const prevId=str(state.data.meta.restaurantId),prevName=str(state.data.meta.relayStoreName),prevAddr=str(state.data.meta.storeAddr);
@@ -2617,8 +2625,8 @@ const KAKAO_LINK_ENABLED=false;
 // 꺼져 있으면 화면에서 읽지 않고 이미 저장된 값을 쓴다(칸이 없으니 빈 문자열로 읽혀 서버 값을 지우는 사고를 막는다).
 function contactKakaoValue(inputId){return KAKAO_LINK_ENABLED?str(qs(inputId)&&qs(inputId).value):str(state.data.meta.contactKakaoLink)}
 function isKakaoOpenLink(v){return /^https:\/\/open\.kakao\.com\//.test(str(v))}
-async function relayContactSave(opts){opts=opts&&typeof opts==='object'?opts:{};{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const rid=str(state.data.meta.restaurantId);if(!rid){toast('먼저 우리 가게를 등록하세요.');return}const kakao=typeof opts.kakao==='string'?opts.kakao:contactKakaoValue('contactKakao'),email=typeof opts.email==='string'?opts.email:str(qs('contactEmail')&&qs('contactEmail').value);if(KAKAO_LINK_ENABLED&&kakao&&!isKakaoOpenLink(kakao)){toast("카카오톡 '오픈채팅' 링크만 등록할 수 있어요");return}if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){toast('이메일 형식을 확인해 주세요.');return}setBusy('연락처를 저장하는 중입니다.');try{const authToken=await relayAuthToken();const r=await relayFetch(relayBase()+'/api/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restaurant_id:rid,auth_token:authToken,kakao_link:kakao,email})});const j=await r.json().catch(()=>({}));clearBusy();if(!r.ok)throw new Error(j.error||'저장 실패');state.data.meta.contactKakaoLink=kakao;state.data.meta.contactEmail=email;await repo.apply({meta:{contactKakaoLink:kakao,contactEmail:email}});dropFormDrafts(['contactKakao','contactEmail']);render();toast(opts.successToast||'가게 연락처를 저장했습니다.')}catch(e){console.error(e);clearBusy();toast('연락처를 저장하지 못했어요. '+await relayFailText(e),6000)}}
-async function relayContactClear(){{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const rid=str(state.data.meta.restaurantId);if(!rid){toast('등록된 가게가 없습니다.');return}if(!window.confirm('등록된 연락처를 지울까요?\n\n'+(KAKAO_LINK_ENABLED?'담당자 화면에서 카톡·이메일 전달 버튼이 사라집니다.':'담당자 화면에서 [이메일로 보내기] 버튼이 사라져요.')))return;setBusy('연락처를 지우는 중입니다.');try{const authToken=await relayAuthToken();const r=await relayFetch(relayBase()+'/api/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restaurant_id:rid,auth_token:authToken,kakao_link:'',email:''})});const j=await r.json().catch(()=>({}));clearBusy();if(!r.ok)throw new Error(j.error||'해제 실패');state.data.meta.contactKakaoLink='';state.data.meta.contactEmail='';await repo.apply({meta:{contactKakaoLink:'',contactEmail:''}});dropFormDrafts(['contactKakao','contactEmail'],true);render();toast('가게 연락처 등록을 해제했습니다.')}catch(e){console.error(e);clearBusy();toast('연락처를 지우지 못했어요. '+await relayFailText(e),6000)}}
+async function relayContactSave(opts){if(devMoveSrvBlocked())return;/* LF-4 보완 */opts=opts&&typeof opts==='object'?opts:{};{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const rid=str(state.data.meta.restaurantId);if(!rid){toast('먼저 우리 가게를 등록하세요.');return}const kakao=typeof opts.kakao==='string'?opts.kakao:contactKakaoValue('contactKakao'),email=typeof opts.email==='string'?opts.email:str(qs('contactEmail')&&qs('contactEmail').value);if(KAKAO_LINK_ENABLED&&kakao&&!isKakaoOpenLink(kakao)){toast("카카오톡 '오픈채팅' 링크만 등록할 수 있어요");return}if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){toast('이메일 형식을 확인해 주세요.');return}setBusy('연락처를 저장하는 중입니다.');try{const authToken=await relayAuthToken();const r=await relayFetch(relayBase()+'/api/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restaurant_id:rid,auth_token:authToken,kakao_link:kakao,email})});const j=await r.json().catch(()=>({}));clearBusy();if(!r.ok)throw new Error(j.error||'저장 실패');state.data.meta.contactKakaoLink=kakao;state.data.meta.contactEmail=email;await repo.apply({meta:{contactKakaoLink:kakao,contactEmail:email}});dropFormDrafts(['contactKakao','contactEmail']);render();toast(opts.successToast||'가게 연락처를 저장했습니다.')}catch(e){console.error(e);clearBusy();toast('연락처를 저장하지 못했어요. '+await relayFailText(e),6000)}}
+async function relayContactClear(){if(devMoveSrvBlocked())return;/* LF-4 보완 */{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const rid=str(state.data.meta.restaurantId);if(!rid){toast('등록된 가게가 없습니다.');return}if(!window.confirm('등록된 연락처를 지울까요?\n\n'+(KAKAO_LINK_ENABLED?'담당자 화면에서 카톡·이메일 전달 버튼이 사라집니다.':'담당자 화면에서 [이메일로 보내기] 버튼이 사라져요.')))return;setBusy('연락처를 지우는 중입니다.');try{const authToken=await relayAuthToken();const r=await relayFetch(relayBase()+'/api/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restaurant_id:rid,auth_token:authToken,kakao_link:'',email:''})});const j=await r.json().catch(()=>({}));clearBusy();if(!r.ok)throw new Error(j.error||'해제 실패');state.data.meta.contactKakaoLink='';state.data.meta.contactEmail='';await repo.apply({meta:{contactKakaoLink:'',contactEmail:''}});dropFormDrafts(['contactKakao','contactEmail'],true);render();toast('가게 연락처 등록을 해제했습니다.')}catch(e){console.error(e);clearBusy();toast('연락처를 지우지 못했어요. '+await relayFailText(e),6000)}}
 // 수신함은 소유증명(챌린지-응답) 뒤에 있다 — restaurant_id는 공개값이라, 예전에는 그것만 알면
 //   누구나 그 가게의 기관·부서·총액·인원과 암호문까지 받아 갈 수 있었다(암호문은 못 열어도
 //   요약 메타 자체가 조직 정보다). 토큰은 헤더(X-Auth-Token)로 보낸다 — 쿼리스트링은 로그에 남는다.
@@ -2639,7 +2647,7 @@ const sm=it.summary;if(!sm||typeof sm!=='object'||Array.isArray(sm))return false
 for(const k of ['institution','department','year_month','agency_domain','batch_hash'])if(sm[k]!=null&&typeof sm[k]!=='string')return false;
 if(it.ciphertext!=null&&(typeof it.ciphertext!=='object'||Array.isArray(it.ciphertext)))return false;return true}
 // 처리 도중 뒤로가기(popstate)로 모달이 닫혀도 TypeError 없이 끝나도록 진입 시 모달을 지역 변수로 캡처한다(A6).
-async function relayReject(sid){{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const base=relayBase(),rid=str(state.data.meta.restaurantId);if(!base)return;const modal=state.modal;const item=(modal&&modal.items||[]).find(x=>x.summary_id===sid);if(!item)return;// 이미 장부에 반영한 신청은 거절할 수 없다(버튼 자체가 없지만, 오래된 모달 데이터로 도달할 수 있다).
+async function relayReject(sid){if(devMoveSrvBlocked())return;/* LF-4 보완 */{const gc=relayGateCode();if(gc){relayGateNotice(gc);return}}if(!navigator.onLine){toast('인터넷 연결을 확인해 주세요.');return}const base=relayBase(),rid=str(state.data.meta.restaurantId);if(!base)return;const modal=state.modal;const item=(modal&&modal.items||[]).find(x=>x.summary_id===sid);if(!item)return;// 이미 장부에 반영한 신청은 거절할 수 없다(버튼 자체가 없지만, 오래된 모달 데이터로 도달할 수 있다).
 if(approvedSummaryHas(sid)){await relayNotifyOnly(sid,modal);return}
 if(!window.confirm(`${combinedDeptLabel(item.summary.institution,item.summary.department)} 신청을 거절할까요? (열어보지 않고 폐기)`))return;setBusy('처리 중입니다.');try{const authToken=await relayAuthToken();const r=await relayFetch(base+'/api/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({summary_id:sid,status:'REJECTED',restaurant_id:rid,auth_token:authToken})});
 // beta.48: 예전에는 응답을 보지도 않고 항목을 지웠다 — 서버가 못 받았는데 화면에서는 사라지니
@@ -3520,7 +3528,7 @@ const ok=await restoreLedger(got.parsed,{source:'cloud',when:got.when,sigSrc:got
 if(ok){const at=got.updatedAt||now();state.data.meta.lastCloudBackupAt=Math.max(num(state.data.meta.lastCloudBackupAt),at);try{await repo.apply({meta:{lastCloudBackupAt:state.data.meta.lastCloudBackupAt}})}catch(e){console.error('relay cloud stamp',e)}render()}}
 catch(e){console.error('relay restore',relayErrCode(e)||e);clearBusy();await askChoice({title:'서버에서 되찾지 못했어요',lines:[esc(relayErrMsg(e,'잠시 뒤 다시 해 주세요.'))],buttons:[{val:'ok',label:'확인',cls:'btn-primary'}]})}}
 const CLOUD_DELETE_WAIT_MS=75000;// [서버 백업 삭제]가 진행 중 업로드를 기다리는 최대 시간(그 뒤엔 그대로 지운다)
-async function relayDeleteCloudBackup(){if(!relayRegistered())return;if(!relayLookupOk()){relayGateNotice('service_ended');return}
+async function relayDeleteCloudBackup(){if(devMoveSrvBlocked())return;/* LF-4 보완 */if(!relayRegistered())return;if(!relayLookupOk()){relayGateNotice('service_ended');return}
 const v=await askChoice({title:'서버에 보관된 백업을 지울까요?',lines:['지우면 폰을 잃어버렸을 때 <b>서버에서 되찾을 수 없어요</b>. 이 기기의 장부는 그대로예요.','서버 백업도 함께 꺼져요(다시 켜면 다음 백업 때 새로 올라가요).'],buttons:[{val:'keep',label:'지우지 않기',cls:'btn-primary'},{val:'del',label:'서버 백업 지우기',cls:'btn-danger'}]});
 if(v!=='del')return;if(!navigator.onLine){toast('인터넷(와이파이) 연결 후 다시 해 주세요.');return}
 setBusy('서버 백업을 지우는 중이에요.');
@@ -3710,12 +3718,14 @@ const pass=await devMoveObtainPass();if(!pass){toast('옮기기를 시작하지 
 setBusy('옮길 백업 파일을 만드는 중이에요.');
 for(let i=0;i<100&&txLock;i++)await sleepMs(100);// 진행 중인 저장이 끝나기를 기다린다(잠금을 잡아야 사이에 끼어드는 저장이 없다)
 // ★ 잠금을 잡은 채로: ① deviceMove를 적고(막이가 곧바로 선다 - 메모리 먼저, 디스크 실패면 되돌린다) ② 그 장부로 파일을 만든다. 순서가 바뀌면 그 사이 기록이 새 기기에 없다.
-const file=await withTxLock(async()=>{const at=now();state.data.meta.deviceMove={at};
+let lockRan=false;
+const file=await withTxLock(async()=>{lockRan=true;const at=now();state.data.meta.deviceMove={at};
 try{await repo.apply({meta:{deviceMove:{at}}})}catch(e){state.data.meta.deviceMove=null;console.error('devmove stamp',e);return null}
 const f=await devMoveBuildFile(pass);
 if(!f){state.data.meta.deviceMove=null;try{await repo.apply({meta:{deviceMove:null}})}catch(e){console.error('devmove undo stamp',e)}return null}
 return f});
 state.busy='';
+if(!lockRan){clearBusy();toast('지금은 옮기기를 시작하지 못했어요 — 잠시 뒤 다시 눌러 주세요. 장부는 그대로예요.',6000);return}/* 잠금을 못 얻었거나 일을 하지 않고 돌아온 경우 */
 if(!file||!deviceMoveOn()){clearBusy();toast('백업 파일을 만들지 못해 옮기기를 시작하지 않았어요. 장부는 그대로예요.',6000);return}
 state.modal=null;state.holdPad=null;clearBusy();toast('옮기는 중이에요 — 이 기기에서는 새 기록을 적을 수 없어요.',6000);
 await devMoveDeliver(file)}
@@ -5120,7 +5130,7 @@ await repo.apply({meta:{shopName:m.shopName||'',shopAddr:m.shopAddr||'',shopTel:
 state.setupStep=1;state.setupGuide=true;state.guideEnabled=false;
 render();toast('초기 설정 완료')}
 // 온보딩 1/3에서 검색으로 고른 가게를 서버에 등록. 실패(오프라인 등)하면 로컬 등록 상태를 되돌리고 홈 배너로 마무리를 유도한다.
-async function finishStoreRegistration(){
+async function finishStoreRegistration(){if(devMoveSrvBlocked())return false;/* LF-4 보완 */
 await clearStoreBlocked();// 새 시도 시작(relayPickStore와 같은 규칙)
 const picked=state.setupPickedStore;
 if(!picked||!str(picked.id)){await markStoreRegisterPending();return false}
@@ -5141,7 +5151,7 @@ await markStoreRegisterPending();return false}
 //   setupComplete·termsAgreedAt·termsAgreedVer는 다시 쓰지 않는다(이미 동의한 판 그대로). shopName은 사장님이 적어 둔 값을 지키고, 비어 있을 때만 공식 이름으로 채운다.
 //   실패(오프라인·500·401 이미 등록됨)는 처음 설정과 같다 — finishStoreRegistration이 등록 대기(pending)·막힘(blocked) 상태와 그 안내를 남기고, 절차를 나가 홈으로 간다.
 let enableBusy=false;
-async function finishEnable(){if(enableBusy)return;const m=state.data.meta;
+async function finishEnable(){if(devMoveSrvBlocked())return;/* LF-4 보완 */if(enableBusy)return;const m=state.data.meta;
 if(!state.enableFlow||!m.setupComplete||state.pinLocked)return;
 const picked=state.setupPickedStore;if(!picked||!str(picked.id)){toast('우리 가게를 먼저 고르세요.');state.setupStep=1;render();return}
 const emailEl=qs('setupContactEmail');if(emailEl)state.enableEmail=emailEl.value||'';
@@ -5164,7 +5174,7 @@ if(registered){state.setupGuide=true;state.guideEnabled=true;state.screen='home'
 else{state.setupGuide=false;state.screen='home';render();toast(relayRegisterLastError==='auth_required'?'가게 등록은 방금 안내한 방법으로 해결한 뒤 다시 해 주세요.':'가게 등록은 아직 안 됐어요 — 홈의 안내를 눌러 마무리하세요.')}
 }finally{enableBusy=false}}
 // [공공기관 명단 받기 켜기] 들어가기 — 이 기기에서만 쓰는 가게(local)만. 처음 설정 중·잠금 중에는 무동작(확인 창 없음: 버튼 글자가 방향을 말한다).
-function enableStart(){const m=state.data.meta;if(!m.setupComplete||lockScreenActive()||state.enableFlow)return;
+function enableStart(){if(devMoveSrvBlocked())return;/* LF-4 보완 */const m=state.data.meta;if(!m.setupComplete||lockScreenActive()||state.enableFlow)return;
 if(serverState()!=='local')return;
 if(relayEnded()){relayGateNotice('service_ended');return}
 if(!termsCurrent()){openTermsWindow();return}
@@ -5774,7 +5784,7 @@ state.modal={type:'delete-emp',id};render()},
 'rename-group':(el)=>{state.modal={type:'rename-group',label:el.dataset.dept};render()},
 'save-rename-group':async()=>{await saveRenameGroup()},
 'undo-batch':async(el)=>{await undoBatch(el.dataset.at)},
-'choice-pick':(el)=>{const cd=state.choiceDialog;/* LF-4(L2 창 보강): 주 1회 백업 창은 뜬 뒤 0.5초 동안 버튼 탭을 받지 않는다(비밀번호 마지막 숫자를 두 번 누른 탭이 창의 버튼에 떨어지는 사고 - pinKeyGuardUntil 선례). 다른 선택 창은 그대로. */if(cd&&cd.tapGuardUntil&&Date.now()<cd.tapGuardUntil)return;closeChoiceDialog(el.dataset.val)},
+'choice-pick':(el)=>{const cd=state.choiceDialog;/* LF-4(L2 창 보강): 주 1회 백업 창은 뜬 뒤 0.5초 동안 버튼 탭을 받지 않는다(비밀번호 마지막 숫자를 두 번 누른 탭이 창의 버튼에 떨어지는 사고 - pinKeyGuardUntil 선례). 다른 선택 창은 그대로. */if(cd&&cd.tapGuardUntil&&monoNow()<cd.tapGuardUntil)return;closeChoiceDialog(el.dataset.val)},
 'move-pick':(el)=>{pickMoveRow(el.dataset.i,el.dataset.val)},
 'text-ok':()=>{textOk()},
 'text-cancel':()=>{closeTextDialog(null)},
@@ -6111,7 +6121,8 @@ const LOCK_ALLOWED=new Set(['pin-key','pin-reset','pin-forgot','pin-forgot-cance
 'cust-hold-start','hold-key','hold-pad-back']);
 async function onClick(e){const el=e.target.closest('[data-a]');if(!el)return;
 if(lockScreenActive()&&!LOCK_ALLOWED.has(el.dataset.a))return;if(lockScreenActive()&&state.holdPad&&el.dataset.a!=='hold-key'&&el.dataset.a!=='hold-pad-back')return;
-/* LF-4(L4, 막이 ③): 옮기는 중이면 기록을 적는 창·저장 버튼·손님 요청은 화면에서 먼저 막는다(이유를 말한다). 체크 칸은 되돌린다. */if(deviceMoveOn()&&DEVMOVE_REC_ACTIONS.has(el.dataset.a)){toast(DEVMOVE_REASON);if(el.tagName==='INPUT')render();return}/* V2(R-7): 번호 판이 열려 있으면 뒤의 compose 버튼은 듣지 않는다 — 판의 [뒤로]로만 */// 잠금 게이트 — 손님 화면에서 원장 쓰기 경로는 구조적으로 도달 불가
+/* LF-4(L4, 막이 ③): 옮기는 중이면 기록을 적는 창·저장 버튼·손님 요청은 화면에서 먼저 막는다(이유를 말한다). 체크 칸은 되돌린다. */if(deviceMoveOn()&&DEVMOVE_REC_ACTIONS.has(el.dataset.a)){toast(DEVMOVE_REASON);if(el.tagName==='INPUT')render();return}
+/* LF-4 보완: 서버 쪽 상태를 바꾸는 동작 */if(deviceMoveOn()&&DEVMOVE_SRV_ACTIONS.has(el.dataset.a)){devMoveSrvBlocked();return}/* V2(R-7): 번호 판이 열려 있으면 뒤의 compose 버튼은 듣지 않는다 — 판의 [뒤로]로만 */// 잠금 게이트 — 손님 화면에서 원장 쓰기 경로는 구조적으로 도달 불가
 const fn=clickActions[el.dataset.a];if(fn)await fn(el)}
 async function onInput(e){
 if(state.textDialog&&e.target&&e.target.id==='textDlgInput'){if(e.type==='change')return;state.textDialog.value=e.target.value||'';if(state.textDialog.err){state.textDialog.err='';const h=qs('textDlgErr');if(h)h.textContent=''}return}
@@ -6455,7 +6466,8 @@ if(str(opts.pickNote))lines.unshift(opts.pickNote);// LF-2(L2, §4.5): 여러 �
 if(tc<curTx)lines.push(`<b style="color:var(--danger)">⚠ 백업이 지금보다 거래가 ${curTx-tc}건 적어요.</b> 되돌리면 그 거래들이 이 기기에서 사라져요(안전 사본 파일에는 남아요).`);
 if(holdLost)lines.push(`<b style="color:var(--danger)">⚠ 확인 기다리는 사용 ${holdLost}건이 사라져요(되찾는 백업에는 ${holdFile.length}건).</b> 손님이 이미 쓴 것이에요 — 안전 사본 파일에는 남아요.`);
 /* LF-4(§7.1): 이 기기에만 있는 기록이 사라진다 - 진한 버튼을 [취소]로(건수가 같거나 많아도). 잠금 화면 복구 길(forgotPin)에는 건수 줄만 더하고 다른 새 정보는 더하지 않는다. */
-if(gap&&gap.curOnly>0){lines.push(`<b style="color:var(--danger)">⚠ 이 기기에만 있는 기록 ${gap.curOnly}건이 사라져요.</b>`);if(gap.fileOnly>0&&!opts.forgotPin)lines.push('두 기기에서 따로 적은 장부로 보여요 — 합칠 수 없어요.')}
+/* 순수한 조상 파일(파일에만 있는 거래 0건)이고 "거래가 N건 적어요" 줄이 이미 서 있으면 같은 말이라 새 줄은 뺀다(진한 버튼 [취소]는 그 줄이 이미 뒤집는다) */
+if(gap&&gap.curOnly>0&&!(gap.fileOnly===0&&tc<curTx)){lines.push(`<b style="color:var(--danger)">⚠ 이 기기에만 있는 기록 ${gap.curOnly}건이 사라져요.</b>`);if(gap.fileOnly>0&&!opts.forgotPin)lines.push('두 기기에서 따로 적은 장부로 보여요 — 합칠 수 없어요.')}
 if(gap&&gap.guestOnly>0&&!opts.forgotPin)lines.push(`이 기기에만 있는 손님 ${gap.guestOnly}명이 사라져요.`);
 // 1.0(PN): 확인 기다리는 사용(임시 저장)은 거래 건수에 넣지 않고 따로 말한다 — 되찾으면 파일의 것으로 바뀐다.
 if(!holdLost&&(holdFile.length||holdCur.length))lines.push(`확인 기다리는 사용: 지금 <b>${holdCur.length}건</b> → 백업 <b>${holdFile.length}건</b>`);
