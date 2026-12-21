@@ -233,6 +233,13 @@ await R.scenario('guard', async () => {
   const n5 = await nowOf(pe);
   await F.putMeta(pe, { backupNag: { told: true, toldAt: n5 - 2 * DAY } }); await F.reloadUnlock(pe, { keepAsk: true });
   ok(await waitWin(pe), '§4.1 이틀이 지났으면 뜬다(toldAt이 없는 예전 가게는 위 준비 단계에서 이미 통과)');
+  // (d2) 3차: toldAt이 미래 값이면 창이 영영 안 뜨던 것 — 하루 넘는 미래는 normMeta가 버리고, 하루 안 미래는 막지 않는다
+  await F.putMeta(pe, { backupNag: { told: true, toldAt: n5 + 40 * DAY, sharePrimaryAt: n5 + 40 * DAY } }); await F.reloadUnlock(pe, { keepAsk: true });
+  const fut = await pe.evaluate(() => window.__prepaidTestHooks.v1Meta().backupNag);
+  ok(fut.toldAt === undefined && fut.sharePrimaryAt === undefined && await waitWin(pe), `§4.0(3차) 미래(40일 뒤) toldAt·sharePrimaryAt은 버려지고 창이 뜬다 — ${JSON.stringify(fut)}`);
+  await F.pickVal(pe, 'later');
+  await F.putMeta(pe, { backupNag: { told: true, toldAt: n5 + 2 * HOUR } }); await F.reloadUnlock(pe, { keepAsk: true });
+  ok(await waitWin(pe), '§4.1(3차) 지금보다 2시간 앞선 toldAt(시계가 앞섰다 돌아온 기기)이어도 창이 막히지 않는다');
   await e.ctx.close();
 });
 
@@ -440,7 +447,7 @@ await R.scenario('on', async () => {
   const up = await waitWin(pf, 12000); const info = up ? await winInfo(pf) : null;
   ok(up, '§8 등록 가게(on): 서버 백업이 실패(8일 넘게)하면 잠금을 풀 때 창이 뜬다');
   ok(info && JSON.stringify(primOf(info)) === '["share"]' && info.btns[0].val === 'share', `§4.2 on 가게는 늘 [카톡·메일로 보내기]가 진한 버튼 — ${JSON.stringify(info && info.btns)}`);
-  ok(info && info.lines.some(l => l === L.extra), '§4.2 보내기가 진한 창의 안내 한 줄');
+  ok(info && !info.lines.some(l => l.includes('이번에는')) && info.lines.some(l => /서버 백업이 \d+일째 안 되고 있어요/.test(l)), `§4.2(3차) on 가게의 창에는 "이번에는…" 줄 대신 홈 알림 줄의 머리 문장(서버 백업이 왜 안 되는지) — ${JSON.stringify(info && info.lines)}`);
   ok((await nag(pf)).sharePrimaryAt === undefined, '§4.2 on 가게는 sharePrimaryAt을 적지 않는다(한 달에 한 번 규칙이 아니라 늘 보내기)');
   await F.pickVal(pf, 'later');
   await F.goSettings(pf); await F.openCard(pf, 'ledger');
@@ -463,6 +470,37 @@ await R.scenario('on', async () => {
   const up2 = await waitWin(pg, 8000);
   ok(up2, '§8 등록 가게(on): 서버 자동 백업이 꺼져 있고 오래됐으면 창이 뜬다');
   await g.ctx.close();
+});
+
+// ══ busy(3차 F1): 서버 백업이 느리게 실패하는 사이 사장님이 뭔가 하면 창이 끼어들지 않는다 ══
+await R.scenario('busy', async () => {
+  const slowFail = async (route, p) => { if (!p.startsWith('/api/ledger-backup')) return false; await F.sleep(5000); await route.fulfill({ status: 500, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"error":"internal"}' }).catch(() => {}); return true; };
+  async function start(name) {
+    const d = await dev(name, { relay: newRelay(ONFX.relayState), storageState: ONFX.state }); d.override = slowFail;
+    await d.page.goto(base + '?e2e=1'); await F.unlock(d.page, { keepAsk: true }); return d;
+  }
+  // (a) 검색 칸에 이름을 치는 중
+  const a = await start('busy-type'); const pa = a.page;
+  await F.sleep(1200);
+  await pa.locator('#searchInput').click(); await pa.keyboard.type('홍길');
+  await F.sleep(7500);
+  const g = await nag(pa); const val = await pa.locator('#searchInput').inputValue().catch(() => null);
+  ok(!(await winOpen(pa)) && g.laterUntil === undefined && g.sharePrimaryAt === undefined && val === '홍길', `§4.1(3차) 느리게 실패하는 사이 검색 칸에 입력하면 창이 안 뜨고 아무것도 적지 않고 입력 값이 그대로 — 입력 ${JSON.stringify(val)} / ${JSON.stringify(g)}`);
+  await a.ctx.close();
+  // (b) 대조군: 건드리지 않으면 실패 뒤 창이 뜬다 + 초점은 거둔다
+  const b = await start('busy-idle'); const pb = b.page;
+  ok(await waitWin(pb, 15000), '§4.1(3차) 대조군: 건드리지 않으면 실패가 기록된 뒤 창이 뜬다');
+  ok(await pb.evaluate(() => { const t = document.activeElement && document.activeElement.tagName; return t !== 'INPUT' && t !== 'TEXTAREA'; }), '§4.1(3차) 창이 뜰 때 초점이 입력 칸에 남지 않는다');
+  await b.ctx.close();
+  // (c) 그 사이 손님 카드를 눌러 사용 등록 창을 연 경우
+  const c = await start('busy-card'); const pc = c.page;
+  await F.sleep(1200);
+  await F.expandHomeGroups(pc);
+  await pc.locator(`[data-a="use"][data-id="${ONFX.empId}"]`).first().click();
+  const usage = await pc.waitForSelector('#useAmount', { timeout: 8000 }).then(() => true, () => false);
+  await F.sleep(7500);
+  ok(usage && (await pc.locator('#useAmount').count()) === 1 && !(await winOpen(pc)) && (await nag(pc)).laterUntil === undefined, '§4.1(3차) 그 사이 손님 카드를 눌러 사용 등록 창을 연 경우에도 창이 덮지 않는다(저장 변화 없음)');
+  await c.ctx.close();
 });
 
 // ══ compare: 직전 라이브 앱과 나란히(등록 가게, 서버 백업 정상) ══
@@ -563,16 +601,17 @@ await R.scenario('multi', async () => {
   const fut = JSON.stringify({ ...cur, exportedAt: T0 + 20 * DAY });
   const bufOf = (name, text) => ({ name, mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
   const NAME = '최신<b>굵게</b>.json';
+  const multiSeen = [];
   const open = async (set, { pass = true } = {}) => {
     await F.goSettings(page); await F.openCard(page, 'ledger');
     await page.locator('[data-a="guard-restore"]').click(); await page.waitForSelector('.choice-modal [data-val="file"]');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), F.pickVal(page, 'file')]);
+    multiSeen.push(chooser.isMultiple());
     await chooser.setFiles(set);
     if (pass && await page.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false)) { await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]'); }
     await page.waitForSelector('.choice-modal [data-val="cancel"]', { timeout: 20000 });
   };
   // 입력창이 여러 파일을 받는다
-  ok((await page.locator('#restoreFile').getAttribute('multiple')) !== null, '§4.5 #restoreFile에 multiple');
   await open([bufOf('가.json', fb.text), bufOf(NAME, fc.text), bufOf('나.json', fa.text)]);
   let ct = await F.choiceText(page); const html = await page.locator('.choice-modal').innerHTML();
   ok(ct.includes('고른 3개 중 가장 최근 파일: ' + NAME), `§4.5 비교 창 첫 줄 "고른 ○개 중 가장 최근 파일: 이름 (시각)" — 순서와 상관없이 최신 — ${JSON.stringify(ct.slice(0, 200))}`);
@@ -607,12 +646,13 @@ await R.scenario('multi', async () => {
   await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]');
   await page.waitForSelector('.choice-modal [data-val="pick"]', { timeout: 20000 });
   const [ch2] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), F.pickVal(page, 'pick')]);
-  await ch2.setFiles([bufOf('복구-먼저.json', fa.text), bufOf('복구-나중.json', fc.text)]);
+  ok(ch2.isMultiple() === false && multiSeen.length >= 1 && multiSeen.every(x => x === true), `§4.5(3차) 파일 고르기 창: 설정의 되찾기는 여러 파일(multiple), 잠금 화면 복구 길은 한 파일만 — 설정 ${JSON.stringify(multiSeen)} / 복구 ${ch2.isMultiple()}`);
+  await ch2.setFiles([bufOf('복구-먼저.json', fa.text)]);
   await page.waitForSelector('.choice-modal [data-val="cancel"], .choice-modal [data-val="go"], #keyPass1', { timeout: 25000 });
   if (await page.locator('#keyPass1').count()) { await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]'); await page.waitForSelector('.choice-modal [data-val="cancel"], .choice-modal [data-val="go"]', { timeout: 25000 }); }
   ct = await F.choiceText(page);
   ok(!ct.includes('고른 ') && !ct.includes('가장 최근 파일'), `§4.5 잠금 화면(복구) 길은 지금처럼 파일 하나 — 새 문장 없음 — ${JSON.stringify(ct.slice(0, 160))}`);
-  ok(ct.includes(`→ 백업 ${LFX.txs}건`), `§4.5 복구 길은 첫 파일(기록 ${LFX.txs}건짜리 가장 오래된 것)을 연다 — ${JSON.stringify(ct.slice(0, 160))}`);
+  ok(ct.includes(`→ 백업 ${LFX.txs}건`), `§4.5 복구 길은 고른 파일(기록 ${LFX.txs}건짜리 가장 오래된 것)을 연다 — ${JSON.stringify(ct.slice(0, 160))}`);
   await F.pickVal(page, 'cancel').catch(() => {});
   okNow(d.errors.length === 0, 'multi: 페이지 예외 0' + (d.errors[0] ? ' — ' + d.errors[0] : ''));
   await d.ctx.close();
@@ -624,4 +664,5 @@ okNow(devices.every(d => d.leaks.length === 0), '목 밖 호스트로 나간 요
 const unexpected = relays.flatMap(r => r.st.unexpected);
 okNow(unexpected.length === 0, '목이 모르는 /api 경로 0건' + (unexpected[0] ? ' — ' + unexpected.slice(0, 3).join(', ') : ''));
 await browser.close(); srv.close();
+F.assertNoAsk(R, 0, '방금 만든 장부라 주 1회 창이 뜰 일이 없다');
 process.exit(R.finish());

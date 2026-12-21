@@ -889,4 +889,5 @@ okNow(devices.every(d => d.leaks.length === 0), '목 밖 호스트로 나간 요
 const unexpected = relays.flatMap(r => r.st.unexpected);
 okNow(unexpected.length === 0, '목이 모르는 /api 경로 0건' + (unexpected[0] ? ' — ' + unexpected.slice(0, 3).join(', ') : ''));
 await browser.close(); srv.close();
+F.assertNoAsk(R, 0, '방금 만든 장부라 주 1회 창이 뜰 일이 없다');
 process.exit(R.finish());

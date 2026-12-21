@@ -835,7 +835,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 </head>
 <body>
 <div id="app"></div>
-<input id="restoreFile" type="file" accept="application/json,.json,text/plain,.txt" multiple hidden>
+<input id="restoreFile" type="file" accept="application/json,.json,text/plain,.txt" hidden>
 <input id="csvFile" type="file" accept=".csv,.txt" hidden>
 <input id="directTransferFile" type="file" accept="application/json,.json" hidden>
 <script>
@@ -1183,7 +1183,7 @@ if(out.holdCodesUsed!==undefined){if(Array.isArray(out.holdCodesUsed))out.holdCo
 if(out.holdFails!==undefined){const f=normHoldFails(out.holdFails);if(f)out.holdFails=f;else delete out.holdFails}
 if(out.backupNag!==undefined){const b=out.backupNag;if(!b||typeof b!=='object'||Array.isArray(b))delete out.backupNag;else{const n={};if(b.told===true)n.told=true;if(Number.isFinite(b.snoozeUntil)&&b.snoozeUntil>0)n.snoozeUntil=b.snoozeUntil;
 /* LF-2(L2, §4.0): 주 1회 백업 창이 쓰는 기기 전용 값 — toldAt(첫 기록 창을 본 때)·every(알림 주기 7|30일)·laterUntil(창을 다시 띄우지 않는 때 — 지금+32일을 넘으면 버린다)·sharePrimaryAt(보내기를 진한 버튼으로 둔 때) */
-if(Number.isFinite(b.toldAt)&&b.toldAt>0)n.toldAt=b.toldAt;if(b.every===7||b.every===30)n.every=b.every;if(Number.isFinite(b.laterUntil)&&b.laterUntil>0&&b.laterUntil<=Date.now()+32*86400000)n.laterUntil=b.laterUntil;if(Number.isFinite(b.sharePrimaryAt)&&b.sharePrimaryAt>0)n.sharePrimaryAt=b.sharePrimaryAt;out.backupNag=n}}
+const fut1=Date.now()+86400000;/* 3차: 미래 값은 버린다(시계가 미래로 갔다 온 기기에서 창이 영영 안 뜨던 것) */if(Number.isFinite(b.toldAt)&&b.toldAt>0&&b.toldAt<=fut1)n.toldAt=b.toldAt;if(b.every===7||b.every===30)n.every=b.every;if(Number.isFinite(b.laterUntil)&&b.laterUntil>0&&b.laterUntil<=Date.now()+32*86400000)n.laterUntil=b.laterUntil;if(Number.isFinite(b.sharePrimaryAt)&&b.sharePrimaryAt>0&&b.sharePrimaryAt<=fut1)n.sharePrimaryAt=b.sharePrimaryAt;out.backupNag=n}}
 return out}
 // id가 없으면 표지가 아니다(가게를 특정하지 못하면 [다시 등록해 보기]가 갈 곳이 없다).
 function normBlockedStore(v){if(!v||typeof v!=='object'||Array.isArray(v))return null;const id=str(v.id);if(!id)return null;return{id,name:str(v.name),addr:str(v.addr),at:numTime(v.at)}}
@@ -3667,7 +3667,7 @@ buttons.push({val:'file',label:'파일에서 되찾기',sub:'카톡·메일·다
 const whyNo=reg||blk?'':(sst==='terms'?'약관에 동의하면 서버에서도 되찾을 수 있어요.':(sst==='pending'||sst==='blocked')?'가게를 등록하면 서버에서도 되찾을 수 있어요.':'');
 const v=await askChoice({title:'어디에서 되찾을까요?',lines:['되찾으면 이 기기의 장부가 백업 내용으로 바뀌어요. 바뀌기 전에 백업 시각·건수를 보여 드리고, 지금 장부는 안전 사본 파일로 먼저 내려받아요.'].concat(whyNo?[whyNo]:[]),buttons});
 if(v==='cloud')return relayRestoreFromCloud();
-if(v==='file'){const inp=qs('restoreFile');inp.value='';inp.click()}}
+if(v==='file'){const inp=qs('restoreFile');inp.value='';inp.multiple=true;/* LF-2(L2): 설정의 되찾기만 여러 파일 */inp.click()}}
 
 // ══ LF-2(L2): 주 1회 백업 창 · 알림 주기 · 진한 버튼 규칙 ═════════════════════════════════════════════════
 // 알림 주기(기기 전용 backupNag.every = 7|30일). **내 파일 알림 계열**(오래됨·백업이 한 번도 없을 때의 홈 알림 시작·✕ 미루기·주 1회 창)만 따른다.
@@ -3811,22 +3811,25 @@ let backupAskBusy=false;
 function backupAskReady(){const m=state.data.meta;
 return !!(state.loaded&&m.setupComplete&&!state.pinLocked&&state.screen==='home'&&!state.setupGuide&&!state.enableFlow&&!state.modal&&!state.choiceDialog&&!state.passDialog&&!state.textDialog&&!state.busy&&!state.termsHold&&!state.pinContext&&!str(state.pendingCustomerId)&&!cloudDeleting&&!cloudRunning&&!termsAutoDue()&&!holdQueueList().length)}
 async function maybeBackupAsk(){if(backupAskBusy)return false;backupAskBusy=true;try{
+const inputBase=lastInputAt;/* 3차: 잠금을 푼 순간의 '마지막 사용자 입력' — 비밀번호 마지막 숫자 누름까지는 그 안에 든다 */
 if(!state.loaded||!state.data.meta.setupComplete||lockScreenActive())return false;
 // 잠금을 푼 직후 자동 서버 백업이 돌고 있으면 끝나기를 잠깐 기다린다 — 성공하면 창이 필요 없고, 실패하면 그 결과로 판정한다(실패 기록이 먼저 있어야 이 창이 맞게 선다).
 {const w=cloudSilentP||cloudRunning;if(w){let t=null;try{await Promise.race([Promise.resolve(w).catch(()=>{}),new Promise(r=>{t=setTimeout(r,15000)})])}catch(e){}finally{clearTimeout(t)}}}
 // ↓ 여기서부터는 await 없이 한 틱 안에서 확인하고 띄운다.
 if(!backupAskReady())return false;
+{/* 3차: 기다리는 사이 사장님이 뭔가 했거나 입력 칸에 초점이 있으면 이번에는 안 띄우고 아무것도 적지 않는다(다음 잠금 해제 때 다시 본다) */const ae=document.activeElement,tg=ae&&ae.tagName;if(lastInputAt>inputBase||tg==='INPUT'||tg==='TEXTAREA'||tg==='SELECT')return false}
 const nag=backupNagObj();
 if(now()<num(nag.laterUntil))return false;
-if(nag.told&&num(nag.toldAt)&&now()-num(nag.toldAt)<DAY_MS)return false;// 첫 기록 창을 본 지 하루가 지나야(예전부터 쓰던 가게는 toldAt이 없어 통과)
+{const sinceTold=now()-num(nag.toldAt);if(nag.told&&num(nag.toldAt)&&sinceTold>=0&&sinceTold<DAY_MS)return false}// 첫 기록 창을 본 지 하루가 지나야(예전부터 쓰던 가게는 toldAt이 없어 통과)
 const g=guardStatus();if(!g.ask.due)return false;
 const info=backupPrimaryInfo(),primary=info.primary;
 const last=g.ask.lastAt?`마지막 백업 ${mdText(g.ask.lastAt)}`:'아직 백업 파일이 없어요';
 const lines=[g.ask.lastAt?`${last} · ${g.ask.newCount>0?`그 뒤 기록 ${g.ask.newCount}건`:'새 기록이 있어요'}`:`${last} · 기록 ${g.ask.txCount}건`];
-if(primary==='share')lines.push('이번에는 기기 밖에도 한 부 보내 두세요 — 태블릿이 고장 나면 이 기기에 둔 파일도 함께 사라져요.');
+if(primary==='share'){if(serverState()==='on'&&g.banner)lines.push(esc(g.banner.head));/* 3차: 등록 가게는 서버 백업이 왜 안 되는지(홈 알림 줄 머리 문장 — 같은 문구) */else lines.push('이번에는 기기 밖에도 한 부 보내 두세요 — 태블릿이 고장 나면 이 기기에 둔 파일도 함께 사라져요.')}
 const bSave={val:'save',label:'이 기기에 두기',cls:primary==='save'?'btn-primary':'btn'},bShare={val:'share',label:'카톡·메일로 보내기',cls:primary==='share'?'btn-primary':'btn'};
 // 띄우는 순간 한 시간을 먼저 적는다(+보내기가 진한 버튼이 되는 달이면 그 때도 — 한 달에 한 번만).
 const patch={laterUntil:now()+3600000};if(info.monthly)patch.sharePrimaryAt=now();
+try{const ae=document.activeElement;if(ae&&ae.blur)ae.blur()}catch(e){}
 const wrote=saveBackupNag(patch);
 const asked=askChoice({title:'백업 파일을 만들 때가 됐어요',lines,buttons:[...(primary==='save'?[bSave,bShare]:[bShare,bSave]),{val:'later',label:'나중에',cls:'btn'}],autoLockOk:true,big:true});
 await wrote;const v=await asked;const tapAt=now();
@@ -4179,7 +4182,7 @@ leaveRecovery();stopPinDelayTick();state.lockView='pin';state.pinContext='';stat
 async function recoverFileWithPass(){const session=num(state.pinRecoveryAt);const p=await recoveryPassCheck('file');if(!p)return;
 const v=await askChoice({title:'백업 암호가 맞아요',lines:['되찾을 <b>백업 파일</b>을 골라 주세요. 카톡·메일로 받아 둔 파일이나 다운로드 폴더의 파일이에요.','되돌리기 전에 백업 시각과 건수를 먼저 보여 드려요.'],buttons:[{val:'pick',label:'백업 파일 고르기',cls:'btn-primary'},{val:'cancel',label:'취소',cls:'btn'}]});
 if(v!=='pick'||!state.pinRecovery||num(state.pinRecoveryAt)!==session)return;
-state.allowLockedRestore=true;state.recoveryPass=p;armIdle();/* 파일 창이 열려 있는 동안은 120초(armIdle 복구 분기) */const inp=qs('restoreFile');inp.value='';inp.click()}
+state.allowLockedRestore=true;state.recoveryPass=p;armIdle();/* 파일 창이 열려 있는 동안은 120초(armIdle 복구 분기) */const inp=qs('restoreFile');inp.value='';inp.multiple=false;/* LF-2(L2, 3차): 잠금 화면 복구 길은 옛 앱과 같이 파일 하나만 */inp.click()}
 
 async function handlePinKey(key){
 if(pinDelayLeft()>0)return;// 5회 실패 후 입력 지연 중 — 어떤 키도 받지 않는다
@@ -5018,7 +5021,7 @@ function clearTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card')
 function setupGuideHtml(){
 const on=relayRegistered(),sst=serverState();
 // 1.0(I2, §3.4): '이 기기에서만 쓰는 가게'(local)·서버 기능 종료(ended)의 완료 화면 — 할 일은 직원 등록 하나, 장부를 지키는 길은 백업 파일 하나.
-if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p><p class="guide-onedevice" style="font-weight:700">장부는 이 기기 한 대에만 있어요. 다른 기기와 함께 쓸 수 없어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button>'+(sst==='local'?'<button class="btn-secondary action-btn" data-a="enable-start"><span class="action-icon">🏛</span><div><strong>공공기관 명단 받기 켜기</strong><span>구청 등 공공기관이 보낸 명단을 앱으로 받아요 — 우리 가게를 찾아 등록해요</span></div></button>':'')+'</div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 일주일에 한 번.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">나중에 설정에서도 켤 수 있어요.</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
+if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p><p class="guide-onedevice" style="font-weight:700">장부는 이 기기 한 대에만 있어요. 다른 기기와 함께 쓸 수 없어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button>'+(sst==='local'?'<button class="btn-secondary action-btn" data-a="enable-start"><span class="action-icon">🏛</span><div><strong>공공기관 명단 받기 켜기</strong><span>구청 등 공공기관이 보낸 명단을 앱으로 받아요 — 우리 가게를 찾아 등록해요</span></div></button>':'')+'</div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 '+everyWord()+'.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">나중에 설정에서도 켤 수 있어요.</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
 // 등록에 성공했으면 열쇠 백업이 가장 급한 일 — 열쇠가 없으면 명단 수신도 등록 해제도 못 한다(B3).
 // beta.55(A2): 열쇠는 따로 백업하지 않는다 — [지금 백업하기]의 암호 건 파일에 장부와 함께 들어간다.
 const keyBlock=(on&&!state.data.meta.myKeyBackedUpAt)?'<div class="card banner warn" style="max-width:420px;margin:0 auto 12px"><strong>⚠️ 지금 꼭 할 일: 장부 백업</strong><div class="meta" style="line-height:1.6">가게 열쇠와 장부를 <b>백업 암호</b>로 잠근 파일 하나로 보관해 두세요. 폰을 잃어버려도 새 폰에서 명단 받기·장부를 되찾을 수 있어요.</div><div style="text-align:center;margin-top:8px"><button class="btn-primary" data-a="backup-now" style="min-height:44px;padding:0 16px;font-size:14px">지금 백업하기</button></div></div>':'';
@@ -5714,7 +5717,7 @@ state.modal={type:'delete-emp',id};render()},
 // 홈 상단 [손님 목록 관리] — 설정 화면의 손님 목록 카드를 자동 펼침+스크롤로 연다(beta.29).
 //   모달이 아닌 이유: 이 앱의 모달은 한 번에 하나뿐이라, 목록 안의 [수정]·[충전]·[증표] 모달이 목록을 대체해 버린다.
 'go-employees':()=>{state.screen='settings';state.settingsOpen['employees']=true;render();const fh=document.querySelector('.fold-head[data-card="employees"]');if(fh)fh.scrollIntoView({block:'start'})},
-'import':()=>{qs('restoreFile').value='';qs('restoreFile').click()},
+'import':()=>{qs('restoreFile').value='';qs('restoreFile').multiple=true;qs('restoreFile').click()},
 'verify-integrity':async()=>{await runIntegrityCheck()},
 'emp-phone-edit':async(el)=>{await editEmployeePhone(el.dataset.id)},
 'emp-phone-clear':async(el)=>{await clearEmployeePhone(el.dataset.id)},
@@ -5789,7 +5792,7 @@ try{await navigator.clipboard.writeText(u);toast('네이버 지도 링크를 복
 //   돌아가는 것이 이 기능의 목적이다(설정 화면을 열 때마다 7화면짜리 벽이 서지 않게).
 'toggle-settings-card':(el)=>{const k=str(el.dataset.card);if(!k)return;state.settingsOpen[k]=!state.settingsOpen[k];render()},
 // 환영 화면(0단계) → 1/3. 본 것을 기록해 다시 띄우지 않는다(앱을 껐다 켜도 유지).
-'welcome-restore':()=>{const inp=qs('restoreFile');inp.value='';inp.click()},
+'welcome-restore':()=>{const inp=qs('restoreFile');inp.value='';inp.multiple=true;inp.click()},
 'setup-welcome-start':async()=>{state.installGatePassed=true;state.data.meta.welcomeSeen=true;try{await repo.apply({meta:{welcomeSeen:true}})}catch(e){console.error('welcome flag',e)}state.setupStep=1;render()},
 'pin-key':async(el)=>{await handlePinKey(el.dataset.key)},
 'pin-reset':async()=>{await pinReset()},// pinReset() 안에서 복구 화면 60초 게이트를 다시 확인한다

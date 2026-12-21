@@ -6823,15 +6823,27 @@ async function runSecAp(browser, url, cors) {
 
 // LF-2(L2, §4.1): 주 1회 백업 창도 같은 방식으로 치운다 — 이 하니스의 시나리오들은 오래된 장부로 잠금을 푸는 일이 많아 창이 화면을 덮을 수 있다. 창 자체의 계약은 harness/backup-window.e2e.mjs가 본다.
 //   닫은 횟수는 블록마다 세어 끝에 알려만 준다(기대값을 못 박지 않는다 — 시계가 가짜가 아니라 대부분 0이다).
-const ASK_AUTOCLOSE = `(() => { const T = '백업 파일을 만들 때가 됐어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { try { if (window.__askHit) window.__askHit(); } catch (e) {} b.click(); } } catch (e) {} }, 120); })();`;
-const ASK = { hits: {} };
+const ASK_AUTOCLOSE = `(() => { const T = '백업 파일을 만들 때가 됐어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { try { if (window.__askHit) window.__askHit(document.querySelector('.choice-modal').innerText.replace(/\\s+/g, ' ').slice(0, 160)); } catch (e) {} b.click(); } } catch (e) {} }, 120); })();`;
+const ASK = { hits: {}, texts: {} };
 const FIRST_NAG_AUTOCLOSE = `(() => { const T = '첫 기록을 적었어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { window.__firstNagAutoClosed = (window.__firstNagAutoClosed || 0) + 1; try { if (window.__firstNagHit) window.__firstNagHit(); } catch (e2) {} b.click(); } } catch (e) {} }, 120); })();`;
 // 1.0(I4, I2 적대 검증 N-3): 자동으로 닫은 횟수를 블록마다 센다(Node 쪽 — 다시 읽기(reload)에도 사라지지 않게). 끝에 블록별 기대값과 맞춰 본다 —
 //   첫 기록 창이 등록 가게나 두 번째 저장처럼 엉뚱한 곳에 떠도 조용히 닫고 통과하지 않게. 기대값은 각 블록이 '서버 사본이 없는 가게의 첫 기록'을 만드는 횟수다.
 const NAG = { block: 'main', hits: {} };
 const NAG_EXPECT = { main: 1, runSearchOnboarding: 0, runDistrictHeal: 0, runWipeDeregister: 0, runSecurityHardening: 0, runBeta52: 0, runBeta55: 0, runBeta55b: 0, runBeta55c: 0, runBeta60a: 0, runBeta60b: 0, runBeta60c: 0, runBeta60d: 0, runBeta60e: 0, runBeta61a: 0, runBeta61b: 0, runBeta62: 0, runV1I1: 0, runSecAp: 0 };
 async function nagBlock(name, fn) { const prev = NAG.block; NAG.block = name; try { return await fn(); } finally { NAG.block = prev; } }
-function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); console.log('weekly backup window auto-closed per block: ' + JSON.stringify(ASK.hits)); return bad; }
+// LF-2(L2, F5): 주 1회 백업 창이 블록마다 몇 번 떠야 하는지 — 블록이 만드는 장부의 나이·상태로 설명되는 값이다(나온 숫자를 적은 것이 아니다. 옛 장부를 잠금 해제할 때마다 한 번씩).
+//   runBeta55  : 등록 가게 + 서버 500 + 가게 열쇠 백업 안 함(열쇠 경고) — 서버 실패 창, 기록 1건 · 잠금 해제 3번
+//   runBeta55b : 첫 기록이 40일 전(T0=지금−40일) + 백업 없음 → 기록 3·2·1건의 세 장부에서 '오래됨'(30일 넘어 보내기가 진한 창 — 안내 줄 있음)
+//   runBeta55c : 20일 된 백업 없는 장부 2곳(서버 실패 + 기록 7건 / 이 기기만 + 기록 2건) + 서버 백업 10일·25일째 실패 장부 2곳
+//   runBeta60a : 백업 암호를 정하지 않은 장부(마지막 백업은 어제) — 'nopass' 알림이 서면 창도 뜬다 · 1번
+//   runBeta60c : 첫 기록이 10일 전 + 백업 없음, 세 장부(기록 8·1·1건)
+//   runBeta61a : 백업 암호 없는 장부(마지막 백업 어제) 1번
+//   runV1I1    : 백업 암호 없는 장부(마지막 백업 어제 — 서버 상태 변형마다) 4번
+//   runSecAp   : 백업 암호 없는 장부(마지막 백업 어제) 1번
+//   main       : 40일 된 백업+새 기록 5건(보내기 진한 창) 1번 + 서버 실패 + 열쇠/암호 경고 3번
+const ASK_EXPECT = { runBeta55: 3, runBeta55b: 3, runBeta55c: 4, runBeta60a: 1, runBeta60c: 3, runBeta61a: 1, runV1I1: 4, runSecAp: 1, main: 4 };
+function askCheck() { const names = new Set([...Object.keys(ASK_EXPECT), ...Object.keys(ASK.hits)]); return [...names].filter(n => (ASK.hits[n] || 0) !== (ASK_EXPECT[n] || 0)).map(n => `${n}: 주 1회 창 ${ASK.hits[n] || 0}번 ≠ 기대 ${ASK_EXPECT[n] || 0}번`); }
+function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); console.log('weekly backup window auto-closed per block: ' + JSON.stringify(ASK.hits)); console.log('weekly window texts: ' + JSON.stringify(ASK.texts)); return bad; }
 async function main() {
   await fsp.mkdir(path.join(root, 'harness', 'screenshots'), { recursive: true }).catch(() => {});
   const { server, url } = await startServer();
@@ -6845,7 +6857,7 @@ async function main() {
   //   누르는 도우미를 심는다(누른 횟수는 window.__firstNagAutoClosed). 창 자체의 계약은 harness/mode.e2e.mjs (g)가 본다. E2E_FIRST_NAG_KEEP=1이면 끈다.
   if (!process.env.E2E_FIRST_NAG_KEEP) {
     const origNewContext = browser.newContext.bind(browser);
-    browser.newContext = async (...a) => { const c = await origNewContext(...a); const label = NAG.block; await c.exposeBinding('__firstNagHit', () => { NAG.hits[label] = (NAG.hits[label] || 0) + 1; }); await c.exposeBinding('__askHit', () => { ASK.hits[label] = (ASK.hits[label] || 0) + 1; }); await c.addInitScript(FIRST_NAG_AUTOCLOSE); await c.addInitScript(ASK_AUTOCLOSE); return c; };
+    browser.newContext = async (...a) => { const c = await origNewContext(...a); const label = NAG.block; await c.exposeBinding('__firstNagHit', () => { NAG.hits[label] = (NAG.hits[label] || 0) + 1; }); await c.exposeBinding('__askHit', (src, txt) => { ASK.hits[label] = (ASK.hits[label] || 0) + 1; (ASK.texts[label] = ASK.texts[label] || []).push(String(txt)); }); await c.addInitScript(FIRST_NAG_AUTOCLOSE); await c.addInitScript(ASK_AUTOCLOSE); return c; };
   }
   // E2E_ONLY=beta55 — beta.55 블록만 돌린다(수정 전 코드에서 단언별 실패를 확인할 때 E2E_SOFT=1과 함께 쓴다).
   // E2E_ONLY=beta55b — beta.55 A1b(화면) 블록만.
@@ -12452,7 +12464,7 @@ async function main() {
       `the browser console must stay clean — ${consoleUnexpected.length} unexpected error/warning(s): ${JSON.stringify([...new Set(consoleUnexpected)].slice(0, 5))}`);
     await assert(consoleOverflow.length === 0,
       `known harness-induced console noise must not grow: ${JSON.stringify(consoleOverflow)}`);
-    { const nagBad = nagCheck(Object.keys(NAG_EXPECT)); await assert(nagBad.length === 0 || !!process.env.E2E_FIRST_NAG_KEEP, `first-record nag auto-close count per block must match (a nag in the wrong place must not pass silently): ${JSON.stringify(nagBad)}`); }
+    { const nagBad = nagCheck(Object.keys(NAG_EXPECT)).concat(askCheck()); await assert(nagBad.length === 0 || !!process.env.E2E_FIRST_NAG_KEEP, `first-record nag auto-close count per block must match (a nag in the wrong place must not pass silently): ${JSON.stringify(nagBad)}`); }
     await assert(!consoleProblems.some(m => /innerHTML/.test(m)),
       `no render may fail with an innerHTML replacement error (onInput→render re-entrancy): ${JSON.stringify(consoleProblems.filter(m => /innerHTML/.test(m)).slice(0, 2))}`);
 

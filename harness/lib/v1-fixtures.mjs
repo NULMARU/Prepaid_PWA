@@ -118,6 +118,12 @@ export const awaitUnlocked = page => page.waitForFunction(() => { const H = wind
 export const ASK_TITLE = '백업 파일을 만들 때가 됐어요';
 export const askDue = page => page.evaluate(() => { const H = window.__prepaidTestHooks; try { const n = (H && H.v1Meta && H.v1Meta().backupNag) || {}; if (n.laterUntil && n.laterUntil > Date.now()) return false; return !!(H && H.guardStatus && H.guardStatus().ask && H.guardStatus().ask.due); } catch (e) { return false; } }).catch(() => false);
 export const askOpen = page => page.evaluate(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE).catch(() => false);
+// 치운 횟수 — 창이 뜨면 안 되는 하니스(방금 만든 장부)는 끝에 assertNoAsk(R)로 0건을 단언한다. 창이 뜨는 것이 맞는 검사는 allowed로 횟수와 이유를 명시한다.
+export const askStats = { n: 0, texts: [] };
+export function assertNoAsk(R, allowed = 0, why = '') {
+  const okc = askStats.n === allowed;
+  R.ok(okc, `[unlock이 말없이 치운 주 1회 백업 창] ${allowed}건이어야 한다${why ? ' (' + why + ')' : ''} — ${askStats.n}건 ${okc ? '' : JSON.stringify(askStats.texts.slice(0, 4))}`, { v1: false });
+}
 export async function dismissBackupAsk(page) {
   // 잠금을 풀 때 도는 조용한 서버 백업이 끝나야(실패 기록까지) 창이 설지 정해진다 — 느리게 실패하는 서버(응답 없음 등)에서도 창이 나중에 덮치지 않게 끝나기를 잠깐 기다린다(옛 앱은 이 훅이 없어 건너뛴다).
   for (let i = 0; i < 60; i++) { const busy = await page.evaluate(() => { const H = window.__prepaidTestHooks; return !!(H && H.askState && (H.askState().silent || H.askState().cloudRunning)); }).catch(() => false); if (!busy) break; await sleep(250); }
@@ -125,6 +131,7 @@ export async function dismissBackupAsk(page) {
   if (!due && !(await askOpen(page))) return false;
   const got = await page.waitForFunction(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE, { timeout: 3500 }).then(() => true, () => false);
   if (!got) return false;
+  askStats.n++; askStats.texts.push(await page.locator('.choice-modal').innerText().then(t => t.replace(/\s+/g, ' ').slice(0, 90)).catch(() => ''));
   await page.locator('.choice-modal [data-a="choice-pick"][data-val="later"]').click(); await sleep(250); return true;
 }
 export async function unlock(page, opts = {}) {

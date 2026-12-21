@@ -796,4 +796,5 @@ await R.scenario('X-ERR', async () => {
 // @@MORE@@
 for (const d of all) await d.ctx.close().catch(() => {});
 await browser.close(); srv.close();
+F.assertNoAsk(R, 0, '방금 만든 장부라 주 1회 창이 뜰 일이 없다');
 process.exit(R.finish());
