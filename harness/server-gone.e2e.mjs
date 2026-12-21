@@ -345,5 +345,5 @@ R.sc = '전체';
 const unexpected = all.flatMap(d => d.relay ? d.relay.st.unexpected : []);
 okNow(unexpected.length === 0, '목이 모르는 /api 경로 0건' + (unexpected[0] ? ' — ' + unexpected.slice(0, 4).join(', ') : ''));
 await browser.close(); srv.close();
-F.assertNoAsk(R, 0, '방금 만든 장부라 주 1회 창이 뜰 일이 없다');
+F.assertNoAsk(R, 8, '고정 자료는 서버 백업이 10일 전인 등록 가게 — 서버가 끊김·무응답·404 등으로 실패하는 시나리오가 잠금을 풀 때마다 "서버 백업이 10일째 안 되고 있어요" 창이 뜨는 것이 맞다(8번). 종료판·정상 서버 시나리오는 0');
 process.exit(R.finish());

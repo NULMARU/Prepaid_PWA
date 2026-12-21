@@ -889,5 +889,5 @@ okNow(devices.every(d => d.leaks.length === 0), '목 밖 호스트로 나간 요
 const unexpected = relays.flatMap(r => r.st.unexpected);
 okNow(unexpected.length === 0, '목이 모르는 /api 경로 0건' + (unexpected[0] ? ' — ' + unexpected.slice(0, 3).join(', ') : ''));
 await browser.close(); srv.close();
-F.assertNoAsk(R, 0, '방금 만든 장부라 주 1회 창이 뜰 일이 없다');
+F.assertNoAsk(R, 5, 'g-first가 시계를 +8·+14·+16·+24일로 옮겨 백업 없는 장부를 다시 여는 4번(첫 기록 8일째 / 14·16일째 / 백업 뒤 새 기록 24일째) + g-reg의 9일 전 고정 자료·서버 500 1번 — 모두 창이 뜨는 것이 맞는 장부다');
 process.exit(R.finish());
