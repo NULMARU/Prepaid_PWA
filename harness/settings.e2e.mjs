@@ -215,7 +215,11 @@ await R.scenario('cloud-restore', async () => {
   const cur = await run('now', base, true);
   B.srv.close();
   ok(old.api.length > 0 && JSON.stringify(cur.api) === JSON.stringify(old.api), `§5 [서버 백업에서 되찾기]가 옛 [되찾기] > [서버에서 되찾기]와 같은 /api 요청을 같은 순서로 보낸다 — 지금 ${JSON.stringify(cur.api)} / ${tag} ${JSON.stringify(old.api)}`);
-  ok(cur.title === lf3Map(old.title) && cur.text === lf3Map(old.text) && cur.btns.join('|') === old.btns.join('|') && cur.prim.join('|') === old.prim.join('|'), `§5 다음에 나오는 비교 창(제목·글·버튼·진한 쪽)이 같다 — ${JSON.stringify([cur.title, cur.btns, cur.prim])} / ${JSON.stringify([old.title, old.btns, old.prim])}${cur.text === lf3Map(old.text) ? '' : ' · 글 지금: ' + cur.text.slice(0, 260) + ' / 옛: ' + lf3Map(old.text).slice(0, 260)}`);
+  // 비교 창의 "백업 시각: YYYY-MM-DD HH:MM"은 두 앱이 백업을 만든 순간이다 — 두 번의 실행이 걸린 시간이 달라 분이 넘어가면 글이 한 글자 달라진다(간헐 실패의 원인). 시·분은 가리고 비교한다(날짜·건수·문장은 그대로 비교).
+  const hm = s => String(s).replace(/\b\d{2}:\d{2}\b/g, 'HH:MM');
+  const curT = hm(cur.text), oldT = hm(lf3Map(old.text));
+  ok(/HH:MM/.test(curT) && /HH:MM/.test(oldT), `§5 비교 창에 백업 시각(시:분)이 보인다 — ${curT.slice(0, 80)}`);
+  ok(cur.title === lf3Map(old.title) && curT === oldT && cur.btns.join('|') === old.btns.join('|') && cur.prim.join('|') === old.prim.join('|'), `§5 다음에 나오는 비교 창(제목·글·버튼·진한 쪽)이 같다(시:분은 가리고) — ${JSON.stringify([cur.title, cur.btns, cur.prim])} / ${JSON.stringify([old.title, old.btns, old.prim])}${curT === oldT ? '' : ' · 글 지금: ' + curT.slice(0, 260) + ' / 옛: ' + oldT.slice(0, 260)}`);
   ok(!/어디에서 되찾을까요/.test(cur.text), '§5 중간 "어디에서 되찾을까요?" 창을 거치지 않는다');
 });
 
