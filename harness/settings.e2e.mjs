@@ -215,7 +215,7 @@ await R.scenario('cloud-restore', async () => {
   const cur = await run('now', base, true);
   B.srv.close();
   ok(old.api.length > 0 && JSON.stringify(cur.api) === JSON.stringify(old.api), `§5 [서버 백업에서 되찾기]가 옛 [되찾기] > [서버에서 되찾기]와 같은 /api 요청을 같은 순서로 보낸다 — 지금 ${JSON.stringify(cur.api)} / ${tag} ${JSON.stringify(old.api)}`);
-  ok(cur.title === lf3Map(old.title) && cur.text === lf3Map(old.text) && cur.btns.join('|') === old.btns.join('|') && cur.prim.join('|') === old.prim.join('|'), `§5 다음에 나오는 비교 창(제목·글·버튼·진한 쪽)이 같다 — ${JSON.stringify([cur.title, cur.btns, cur.prim])} / ${JSON.stringify([old.title, old.btns, old.prim])}`);
+  ok(cur.title === lf3Map(old.title) && cur.text === lf3Map(old.text) && cur.btns.join('|') === old.btns.join('|') && cur.prim.join('|') === old.prim.join('|'), `§5 다음에 나오는 비교 창(제목·글·버튼·진한 쪽)이 같다 — ${JSON.stringify([cur.title, cur.btns, cur.prim])} / ${JSON.stringify([old.title, old.btns, old.prim])}${cur.text === lf3Map(old.text) ? '' : ' · 글 지금: ' + cur.text.slice(0, 260) + ' / 옛: ' + lf3Map(old.text).slice(0, 260)}`);
   ok(!/어디에서 되찾을까요/.test(cur.text), '§5 중간 "어디에서 되찾을까요?" 창을 거치지 않는다');
 });
 
