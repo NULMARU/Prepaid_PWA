@@ -166,28 +166,14 @@ export async function searchNameOnly(page, kind = 'setup') {
   await page.waitForSelector(old, { timeout: 8000 });
   await page.click(old);
 }
-// MF-1(2026-12-19 방식 먼저 고르기): 환영 다음에 방식 고르기 화면이 있으면 [공공기관 명단 받기]를 눌러 1/3로 간다(없는 옛 앱은 그대로 1/3).
-export async function chooseRegMode(page) {
-  await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }).catch(() => {});
-  if (await page.locator('[data-a="setup-mode-reg"]').count()) { await page.click('[data-a="setup-mode-reg"]'); await page.waitForSelector('#setupStoreName', { timeout: 10000 }); }
-}
-export async function toStoreSearch(page, base) {
-  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
-  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 });
-  if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
-  await chooseRegMode(page);
-  await page.waitForSelector('#setupStoreName');
-}
-// MF-3: '이 기기에서만 쓰기' 갈래를 처음부터 끝까지 — 방식 고르기 → 가게 이름 → 마지막 화면(약관) → 비밀번호 두 번.
-//   옛 앱(방식 고르기 화면 없음)에서는 false를 돌려주고 1/3 화면에 남는다.
+// LF-1(L1, 2026-12-21): 처음 설정은 **한 길**(환영 → 가게 이름 → 약관 → 비밀번호 → 완료)이다. 공공기관 명단 받기는 설정을 마친 뒤 [공공기관 명단 받기 켜기](enable-start)로 거치는 절차(1/3·2/3·3/3 → [켜기]).
+//   예전 도우미 이름(toStoreSearch·pickStoreBySearch·finishRegBranch)은 그대로 두고 **새 길로 돌게** 했다 — 등록 가게가 필요한 검사는 모두 "기기에서 시작 → 켜기"로 만든다.
+// '이 기기에서만 쓰기'로 처음부터 끝까지 — 가게 이름 → 마지막 화면(약관) → 비밀번호 두 번. 끝나면 완료 안내(guide) 화면이다.
 export async function finishLocalByName(page, base, name) {
   await page.goto(base + "?e2e=1", { waitUntil: 'load' });
-  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-local"], #setupStoreName', { timeout: 15000 });
+  await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 15000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
-  await page.waitForSelector('[data-a="setup-mode-local"], #setupStoreName', { timeout: 15000 });
-  if (!(await page.locator('[data-a="setup-mode-local"]').count())) return false;
-  await page.click('[data-a="setup-mode-local"]');
-  await page.waitForSelector('#setupLocalName', { timeout: 8000 });
+  await page.waitForSelector('#setupLocalName', { timeout: 15000 });
   await page.fill('#setupLocalName', name);
   await page.click('[data-a="setup-local-name-next"]');
   await page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 8000 });
@@ -197,54 +183,41 @@ export async function finishLocalByName(page, base, name) {
   await awaitUnlocked(page); await sleep(800);
   return true;
 }
-// 검색으로 가게를 골라 확인 화면(C-1)까지. idx: 결과 몇 번째.
-export async function pickStoreBySearch(page, base, shop, idx = 0) {
-  await toStoreSearch(page, base);
+// 완료 안내(또는 설정 카드)의 [공공기관 명단 받기 켜기] → 켜는 절차 1/3(가게 찾기).
+export async function startEnableFlow(page) {
+  await page.locator('[data-a="enable-start"]').first().click();
+  await page.waitForSelector('#setupStoreName', { timeout: 10000 });
+}
+// 새 설치 → 기기에서 시작(가게 이름 = name) → 켜는 절차 1/3. 예전에는 첫 화면이 곧 1/3이었다.
+export async function toStoreSearch(page, base, name = SHOP) {
+  await finishLocalByName(page, base, name);
+  await startEnableFlow(page);
+}
+// 검색으로 가게를 골라 확인 화면(C-1)까지. idx: 결과 몇 번째. name: 기기에서 시작할 때 적는 가게 이름(기본 = 시험판식당).
+export async function pickStoreBySearch(page, base, shop, idx = 0, name = SHOP) {
+  await toStoreSearch(page, base, name);
   await page.fill('#setupStoreName', shop); await searchNameOnly(page);
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); await sleep(500);
   await page.locator('[data-a="setup-store-pick"]').nth(idx).click();
   await page.waitForSelector('.setup-selected, [data-a="setup-next"]', { timeout: 10000 });
   await sleep(300);
 }
-export async function pickStoreManual(page, base, shop, addr) {
-  await toStoreSearch(page, base);
-  await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
-  await page.fill('#setupManualName', shop); await page.fill('#setupManualAddr', addr);
-  // 확인 화면(.setup-selected)까지 — 서버 기능 종료 상태(C-4)에는 [등록하고 쓰기](setup-next)가 없다(I3).
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('.setup-selected, [data-a="setup-next"]', { timeout: 10000 }); await sleep(300);
-}
-// 등록 갈래: [우리 가게 등록하고 쓰기](= setup-next) → 2/3 → 3/3 → 비밀번호 두 번
-export async function finishRegBranch(page, { skipContact = false } = {}) {
+// 켜는 절차: [다음] → 2/3 → 3/3 → [켜기](체크 cloud: true면 켠 채·false면 끄고). 끝나면 완료 안내(성공) 또는 홈(실패)이다. 비밀번호는 이미 설정을 마칠 때 정했다.
+export async function finishRegBranch(page, { cloud = true } = {}) {
   await page.locator('[data-a="setup-next"]').first().click();
   await page.waitForSelector('[data-a="setup-to-contact"]', { timeout: 15000 });
   await page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click().catch(() => {});
   await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk');
-  await page.click(skipContact ? '[data-a="setup-contact-skip"]' : '[data-a="setup-complete"]');
-  await typePin4(page); await typePin4(page);
-  await awaitUnlocked(page); await sleep(800);
+  await page.waitForSelector('#enableGoBtn', { timeout: 8000 });
+  if (!cloud) await page.uncheck('#enableCloudChk');
+  await page.click('#enableGoBtn');
+  await page.waitForSelector('#enableGoBtn', { state: 'detached', timeout: 25000 });
+  await sleep(800);
 }
-// '등록 없이' 갈래: setup-local → 마지막 화면 → 동의 → setup-local-complete → 비밀번호.
-//   지금 앱(새 갈래 없음)에서는 false를 돌려주고 아무것도 누르지 않는다 — 부르는 쪽이 대체 길(직접 입력 + "받지 않아요")로 이어 간다.
-export async function finishLocalBranch(page) {
-  if (!(await page.locator('[data-a="setup-local"]').count())) return false;
-  await page.locator('[data-a="setup-local"]').first().click();
-  const okScr = await page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 8000 }).then(() => true, () => false);
-  if (!okScr) return false;
-  const chk = page.locator('.setup input[type="checkbox"]').first(); if (await chk.count()) await chk.check();
-  await page.click('[data-a="setup-local-complete"]');
-  await typePin4(page); await typePin4(page);
-  await awaitUnlocked(page); await sleep(800);
-  return true;
-}
-// 지금 앱에서 '등록 없이'와 같은 저장 상태를 만드는 옛 길: 직접 입력 가게 → 등록 갈래 → 홈 배너 "받지 않아요"(storeRegisterPending=false).
-export async function legacyLocalFallback(page) {
-  await page.locator('[data-a="setup-next"]').first().click();
-  await page.waitForSelector('[data-a="setup-to-contact"]', { timeout: 15000 }); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  await typePin4(page); await typePin4(page); await awaitUnlocked(page); await sleep(800);
-  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
-  const n = page.locator('[data-a="store-register-never"]'); if (await n.count()) { await n.first().click(); await sleep(400); }
+// "기기에서 시작 → 켜기" 한 번에: 등록 가게를 만든다. 등록 가게가 필요한 검사는 이 도우미 하나로.
+export async function setupThenEnable(page, base, { shop = SHOP, name = SHOP, idx = 0, cloud = true } = {}) {
+  await pickStoreBySearch(page, base, shop, idx, name);
+  await finishRegBranch(page, { cloud });
 }
 export async function dismissGuide(page) { if (await page.locator('[data-a="guide-dismiss"]').count()) { await page.locator('[data-a="guide-dismiss"]').click(); await sleep(200); } }
 
@@ -336,8 +309,11 @@ export function openPassFile(text, pw) {
 //   돌려주는 것: 비교 창에서 [되돌리기]를 누른 뒤 결과 창까지 걸린 시간(ms)
 export async function restoreOnFreshDevice(d, base, fileText, pw = 'demo-v1-pass-2099') {
   const { page } = d;
-  await toStoreSearch(page, base);
-  await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  // LF-1: 새 기기의 첫 화면은 가게 이름 — 되찾기 글씨는 그 아래에 있다.
+  await page.goto(base + "?e2e=1", { waitUntil: 'load' });
+  await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 15000 });
+  if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
+  await page.waitForSelector('#setupLocalName', { timeout: 15000 });
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(fileText, 'utf8') });
   if (await page.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false)) { await page.fill('#keyPass1', pw); await page.click('[data-a="pass-ok"]'); }

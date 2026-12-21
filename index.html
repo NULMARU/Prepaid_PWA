@@ -842,7 +842,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 if((()=>{try{return window.top!==window.self}catch(e){return true}})()){try{const a=document.getElementById('app');if(a)a.innerHTML='<p class="framed-note" style="margin:24px 16px;font-size:16px;line-height:1.6;color:#1b2838">밥장부는 다른 화면 안에서는 열리지 않아요. 브라우저 주소창에 <b>app.bapjangbu.com</b>을 직접 입력해 열어 주세요.</p>'}catch(e){}return}
 // beta.60b(이름): 화면에 보이는 대표 이름은 BRAND('밥장부'). APP('선입금대장')은 백업 파일 **안에** 적히는 값(appName)이라 그대로 둔다 —
 //   파일 형식 불변(예전 파일·새 파일 모두 같은 값). 복원·되찾기는 appName을 검사하지 않는다(값을 지나 보낼 뿐). 화면 문구에 APP를 쓰지 말 것.
-const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.68',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
+const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.69',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
 // 네이버 지도 검색 딥링크(참고·안내용) — 상호+주소 앞 3토큰(시도·시군구·도로명)으로 검색을 좁힌다.
 // 스킴·호스트 고정 + encodeURIComponent 값 인코딩이라 상호에 어떤 문자가 와도 링크 주입이 안 된다.
 // ⚠️ 이 링크는 편의 기능이다 — 가게 실존·소유 확인은 관리번호 대조·열쇠 지문이 담당한다.
@@ -878,7 +878,7 @@ const COMMON_DEPTS=[...DEFAULT_DEPTS];
 //   custAmount = 작성 중인 금액, pendingAmount·pendingSign = 사장님께 넘긴 요청의 내용.
 //   저장소·서버·백업 어디에도 나가지 않는다(state.data 바깥이라 backupCore/repo.apply의 사정권 밖이다).
 //   "손님은 요청을 만들고, 사장님은 기록을 만든다" — 이 4개는 요청이지 기록이 아니다.
-const state={loaded:false,mode:'준비 중',screen:'home',formDrafts:{},search:'',deptFilter:'',historyTab:'date',historyEmployeeId:'',historyMonth:null,modal:null,toast:'',toastTimer:null,busy:'',expandedDepts:{},expandedEmps:{},homeExpanded:{},homeFilterClosed:{},homeFilterSig:'',settingsOpen:{},pinLocked:true,pinInput:'',pinFails:0,pinMode:'',pinSetup1:'',pinMsg:'',pinRecovery:false,pinRecoveryAt:0,allowLockedRestore:false,recoveryPass:'',pinDelayUntil:0,lockView:'customer',pinContext:'',custQuery:'',custStage:'search',custSelectedId:'',custVerify:null,custAmount:'',pendingCustomerId:'',pendingCustomerAt:0,pendingAmount:0,pendingSign:'',pendingExpired:false,backupConfirmed:false,setupStep:1,setupLocalName:'',setupLocalFrom:'',setupSelected:null,setupDepts:[],setupGuide:false,setupTermsAgreed:false,setupManualMode:false,setupManualDraft:{name:'',addr:'',tel:''},setupPickedStore:null,setupStoreQ:'',setupStoreRegion:'',setupStoreResults:[],setupStoreRegisteredIds:[],setupStoreSearching:false,setupStoreSearched:false,setupStoreFilteredOut:false,setupStoreUsedZip:false,inboxCount:null,storeBannerDismissed:false,keyBackupBannerDismissed:false,backupReminderDismissed:false,guardBannerDismissed:false,pendingOwnHasKey:false,agencyData:null,agencyError:'',regionSelected:'',agencySelected:'',deptCache:{},qrAvailable:false,data:{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[...DEFAULT_DEPTS]}}};
+const state={loaded:false,mode:'준비 중',screen:'home',formDrafts:{},search:'',deptFilter:'',historyTab:'date',historyEmployeeId:'',historyMonth:null,modal:null,toast:'',toastTimer:null,busy:'',expandedDepts:{},expandedEmps:{},homeExpanded:{},homeFilterClosed:{},homeFilterSig:'',settingsOpen:{},pinLocked:true,pinInput:'',pinFails:0,pinMode:'',pinSetup1:'',pinMsg:'',pinRecovery:false,pinRecoveryAt:0,allowLockedRestore:false,recoveryPass:'',pinDelayUntil:0,lockView:'customer',pinContext:'',custQuery:'',custStage:'search',custSelectedId:'',custVerify:null,custAmount:'',pendingCustomerId:'',pendingCustomerAt:0,pendingAmount:0,pendingSign:'',pendingExpired:false,backupConfirmed:false,setupStep:1,setupLocalName:'',setupSelected:null,setupDepts:[],setupGuide:false,enableFlow:null,guideEnabled:false,enableCloud:true,enableEmail:'',setupTermsAgreed:false,setupPickedStore:null,setupStoreQ:'',setupStoreRegion:'',setupStoreResults:[],setupStoreRegisteredIds:[],setupStoreSearching:false,setupStoreSearched:false,setupStoreFilteredOut:false,setupStoreUsedZip:false,inboxCount:null,storeBannerDismissed:false,keyBackupBannerDismissed:false,backupReminderDismissed:false,guardBannerDismissed:false,pendingOwnHasKey:false,agencyData:null,agencyError:'',regionSelected:'',agencySelected:'',deptCache:{},qrAvailable:false,data:{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[...DEFAULT_DEPTS]}}};
 // lastInputAt = 마지막 **사용자 조작** 시각. 유휴 만료의 유일한 기준이다(렌더는 이 값을 건드리지 못한다).
 //   init()이 첫 render를 부르기 전에 반드시 초기화돼 있어야 하므로 선언을 여기(최상단 상태 묶음)에 둔다.
 let lastInputAt=Date.now();
@@ -897,7 +897,7 @@ let composing=false;document.addEventListener('compositionstart',()=>{composing=
 //   조용히 되돌아가고, 손님이 그리던 서명 획이 사라진다(화면은 정합해 보여 아무도 눈치채지 못한다).
 //   → refreshInboxCount와 똑같이 renderIsDisruptive() 게이트를 통과할 때만 그린다. pill 한 칸은 다음 조작 때 맞춰진다.
 window.addEventListener('online',()=>{if(state.loaded){if(!renderIsDisruptive())render();inboxPassiveCheck();flushPendingNotify()}});window.addEventListener('offline',()=>{if(state.loaded&&!renderIsDisruptive())render()});
-document.addEventListener('keydown',function(e){if(e.key==='Enter'){if(e.target.id==='setupNewDept'){e.preventDefault();var b2=document.querySelector('[data-a="setup-add-dept"]');if(b2)b2.click()}if(e.target.id==='newDeptInput'){e.preventDefault();var b3=document.querySelector('[data-a="add-dept"]');if(b3)b3.click()}if(e.target.id==='setupManualName'||e.target.id==='setupManualAddr'||e.target.id==='setupManualTel'){e.preventDefault();var b4=document.querySelector('[data-a="setup-manual-save"]');if(b4)b4.click()}if(e.target.id==='setupLocalName'){e.preventDefault();var b5=document.querySelector('[data-a="setup-local-name-next"]');if(b5)b5.click()}if(e.target.id==='setupStoreName'||e.target.id==='setupStoreRegion'){e.preventDefault();var b5=document.querySelector('[data-a="setup-store-search"]');if(b5)b5.click()}if(e.target.id==='storeName'||e.target.id==='storeRegion'){e.preventDefault();var b5b=document.querySelector('[data-a="relay-search-stores"]');if(b5b)b5b.click()}if(e.target.id==='setupStoreTel'){e.preventDefault();e.target.blur()}}});
+document.addEventListener('keydown',function(e){if(e.key==='Enter'){if(e.target.id==='setupNewDept'){e.preventDefault();var b2=document.querySelector('[data-a="setup-add-dept"]');if(b2)b2.click()}if(e.target.id==='newDeptInput'){e.preventDefault();var b3=document.querySelector('[data-a="add-dept"]');if(b3)b3.click()}if(e.target.id==='setupLocalName'){e.preventDefault();var b5=document.querySelector('[data-a="setup-local-name-next"]');if(b5)b5.click()}if(e.target.id==='setupStoreName'||e.target.id==='setupStoreRegion'){e.preventDefault();var b5=document.querySelector('[data-a="setup-store-search"]');if(b5)b5.click()}if(e.target.id==='storeName'||e.target.id==='storeRegion'){e.preventDefault();var b5b=document.querySelector('[data-a="relay-search-stores"]');if(b5b)b5b.click()}if(e.target.id==='setupStoreTel'){e.preventDefault();e.target.blur()}}});
 // role="button"으로 만든 요소(홈 그룹 헤더 등)는 실제 <button>이 아니라서 브라우저가 Enter/Space를 눌러주지 않는다.
 //   → 전역 keydown 위임으로 click과 똑같이 동작시킨다(Space는 기본 스크롤을 막는다). 실제 버튼·입력칸은 건드리지 않는다.
 document.addEventListener('keydown',function(e){
@@ -932,6 +932,7 @@ function __handleBack(){try{
     if(state.pinLocked){__retrap();return}                                            // ④ 잠금 우회 금지: 아무 전환도 안 함
     // 1.0(I4b, F-A): 약관 다시 동의 창은 뒤로 가기 = Esc = [나중에 할게요] — 그냥 닫으면 termsAutoDue가 같은 창을 곧바로 다시 띄워(체크도 비워지고) 앱을 나갈 수도 없었다.
     //   이 판에 이미 [나중에]를 고른 뒤 칩·카드로 손수 연 창이면 그냥 닫는다(다시 저절로 뜨지 않는다 — 토스트도 다시 내지 않는다).
+    if(state.enableFlow&&!state.modal){state.enableFlow=null;state.setupStep=1;state.setupSearchSeq=num(state.setupSearchSeq)+1;render();__retrap();return}// LF-1: 뒤로 가기 = 켜는 절차 그만두기
     if(state.modal){if(state.modal.type==='receipt')closeReceiptModal();else if(state.modal.type==='terms'&&str(state.data.meta.termsLaterVer)!==TERMS_VER){termsLater().catch(e=>console.error('terms later (back)',e))}else{state.modal=null;render()}__retrap();return} // ① 모달만 닫기(beta.55: 손님 요청 증표는 [닫고 손님 화면으로]와 같게)
     if(state.screen!=='home'){state.screen='home';state.historyEmployeeId='';render();__retrap();return} // ② 홈으로
     // ③ 홈 + 모달 없음 → "한 번 더" 종료 안내(히스토리를 자연 소진시켜 탭이 닫히게)
@@ -1712,7 +1713,6 @@ function brandTagHtml(){const s=brandStage();return s?`<span class="brand-tag">$
 function setupBrandHtml(){return BRAND+brandTagHtml()}
 function brandTitle(){const s=brandStage();return s?BRAND+' '+s:BRAND}
 function syncDocTitle(){try{const t=brandTitle();if(document.title!==t)document.title=t}catch(e){}}
-const MODE_QUESTION='어떻게 쓰실 건가요?';// MF-1(처음 설정의 방식 고르기 화면 제목)이 쓴다 — harness/service-stage.json의 modeQuestion과 같은 글자
 const BACKUP_REMIND_MS=7*86400000;// 백업 알림 기준 7일(R3) — I2(guardStatus·배너 미루기)가 쓴다. (DAY_MS는 아래쪽에서 정의돼 여기서는 숫자로 쓴다)
 const INBOX_INTENT_MIN_MS=60000;// '보러 들어간 순간'의 새 명단 확인 중복 생략 간격(§12-5 b) — I2가 쓴다
 const RELAY_END_RECHECK_MS=7*86400000;// 410으로 세운 종료 표지를 다시 확인하는 간격(잘못 나간 410 한 번에 영구 종료되지 않게)
@@ -2180,7 +2180,7 @@ if(ix.status==='needRegion')return '<div class="idx-block" data-state="need-regi
 if(ix.status==='choices')return '<div class="idx-block" data-state="choices" style="margin-top:10px"><div class="meta" style="margin-bottom:6px">같은 이름의 구·군이 여러 곳에 있어요. 우리 가게가 있는 곳을 골라 주세요.</div>'+ix.choices.map(c=>'<button class="btn small" data-a="idx-pick" data-kind="'+esc(kind)+'" data-sido="'+esc(c.sido)+'" data-sigungu="'+esc(c.unit)+'" style="margin:0 6px 6px 0">'+esc(c.sido+' '+c.unit)+'</button>').join('')+'</div>';
 if(ix.status!=='done')return '';
 if(!num(ix.shown)){
-const tail=kind==='setup'?'이름을 줄여 보거나(예: \'육회바른연어 구의역점\' → \'육회\'), [직접 입력할게요]로 먼저 시작할 수 있어요.':'이름을 줄여 다시 찾아 보세요(예: \'육회바른연어 구의역점\' → \'육회\').';
+const tail=kind==='setup'?'이름을 줄여 다시 찾아 보세요(예: \'육회바른연어 구의역점\' → \'육회\'). 나중에 다시 켜도 돼요 — 장부는 그대로 쓸 수 있어요.':'이름을 줄여 다시 찾아 보세요(예: \'육회바른연어 구의역점\' → \'육회\').';
 return '<div class="idx-block" data-state="empty" style="margin-top:12px;line-height:1.6"><div class="meta idx-empty-msg">『'+esc(ix.label)+'』에서 \''+esc(ix.q)+'\' 이름의 영업 중인 가게를 찾지 못했어요. '+tail+'</div>'+(ix.built?'<div class="meta idx-built" style="margin-top:4px;font-size:13px">'+esc(ix.built)+' 기준 공공데이터</div>':'')+'<button class="link-btn idx-old" data-a="idx-old" data-kind="'+esc(kind)+'" style="color:var(--primary);padding-left:0">공공데이터에서 다시 찾기</button></div>'}
 // beta.61 보완(F4): 결과가 **있을 때도** 기준일과 [공공데이터에서 다시 찾기]를 둔다 — 색인 상호가 공공데이터 API 상호와 달라
 //   등록(실존 대조)이 막히면, 색인은 같은 줄을 다시 주므로 예전 방식으로 찾는 길이 늘 보여야 한다.
@@ -2287,7 +2287,7 @@ if(ds.status==='done'){
 if(!ds.found.length&&failedN&&!ds.zips.length)return '<div style="margin-top:10px"><div class="meta" style="line-height:1.5">『'+esc(ds.label)+'』 '+ds.done+'/'+ds.total+' 구역을 살펴봤지만 아직 찾지 못했어요. <b>'+failedN+'개 구역은 서버가 바빠 확인하지 못했어요.</b> 잠시 뒤 아래 버튼을 눌러 마저 찾아 주세요.</div><button class="btn small" data-a="dong-scan" data-kind="'+esc(kind)+'" data-resume="1" style="margin-top:6px">확인 못 한 '+failedN+'개 구역 다시 찾기</button></div>';
 if(ds.found.length)return '<div style="margin-top:10px"><div class="meta" style="line-height:1.5">『'+esc(ds.label)+'』 '+ds.done+'/'+ds.total+' 구역에서 '+ds.found.length+'곳을 찾았어요.'+(remain?' 우리 가게가 아니면 남은 구역을 더 찾아볼 수 있어요.':'')+'</div>'+(remain?'<button class="btn small" data-a="dong-scan" data-kind="'+esc(kind)+'" data-resume="1" style="margin-top:6px">남은 '+remain+'개 구역 계속 찾기</button>':'')+'</div>';
 if(remain)return '<div style="margin-top:10px"><div class="meta" style="line-height:1.5">검색 결과가 없습니다. ('+ds.done+'/'+ds.total+' 구역 확인) 남은 구역을 더 찾아보시겠습니까?</div><button class="btn small" data-a="dong-scan" data-kind="'+esc(kind)+'" data-resume="1" style="margin-top:6px">남은 '+remain+'개 구역 계속 찾기</button></div>';
-return '<div style="margin-top:10px"><div class="meta" style="line-height:1.5">『'+esc(ds.label)+'』 동네 전 구역('+ds.total+'곳)을 모두 살펴봤지만 찾지 못했어요. 가게 이름 표기를 바꿔 다시 검색하거나, 아래 [직접 입력]으로 등록해 주세요.</div></div>'}
+return '<div style="margin-top:10px"><div class="meta" style="line-height:1.5">『'+esc(ds.label)+'』 동네 전 구역('+ds.total+'곳)을 모두 살펴봤지만 찾지 못했어요. 가게 이름 표기를 바꿔 다시 검색해 주세요.'+(kind==='setup'?' 나중에 다시 켜도 돼요 — 장부는 그대로 쓸 수 있어요.':'')+'</div></div>'}
 return ''}
 async function relaySearchStores(opts){opts=opts||{};blurSearchInput();const q=str(qs('storeName')&&qs('storeName').value),regionText=str(qs('storeRegion')&&qs('storeRegion').value);state.modal.dong=null;state.modal.idx=null;state.modal.idxBusy=false;state.modal.registeredIds=[];state.modal.err='';
 // beta.57: 온보딩과 같은 규칙 — 검색마다 번호를 매기고, 창이 닫혔거나 새 검색이 시작되면 앞선 검색은 물러난다.
@@ -2366,11 +2366,11 @@ return res}
 function storeSearchErrCode(saved){if(!navigator.onLine)return 'offline';const c=str(saved);return c==='offline'?'':c}
 function storeSearchErrOf(res){if(str(res&&res.error)==='service_ended')return 'ended';return ((res&&res.status===429)||str(res&&res.error)==='rate_limited')?'busy':'fail'}
 function storeSearchErrHtml(kind,code){if(!code)return '';
-if(code==='stopped')return '<div class="card banner store-search-err" data-code="stopped" role="status" style="margin-top:12px"><div class="meta" style="line-height:1.6">찾기를 그만뒀어요. 가게 이름이나 지역을 고쳐 '+(kind==='setup'?'다시 찾거나, [직접 입력할게요]로 먼저 시작할 수 있어요.':'다시 찾아 주세요.')+'</div></div>';
+if(code==='stopped')return '<div class="card banner store-search-err" data-code="stopped" role="status" style="margin-top:12px"><div class="meta" style="line-height:1.6">찾기를 그만뒀어요. 가게 이름이나 지역을 고쳐 '+(kind==='setup'?'다시 찾아 주세요. 나중에 다시 켜도 돼요 — 장부는 그대로 쓸 수 있어요.':'다시 찾아 주세요.')+'</div></div>';
 // 1.0(I2, §3.9): 실패를 와이파이 탓으로만 말하지 않는다 — 지역 칸에 구·군을 적으면 서버 없이 찾는다는 사실이 다음 행동이다. 종료(ended)는 이름만 찾기가 끝났다고 말한다.
-if(code==='ended')return '<div class="card banner store-search-err" data-code="ended" role="status" style="margin-top:12px"><div class="meta" style="line-height:1.6"><b>서버 기능이 끝나 이름만으로 찾기는 쓸 수 없어요.</b> 지역 칸에 구·군을 적어 찾'+(kind==='setup'?'거나 [직접 입력할게요]를 눌러 주세요.':'아 주세요.')+'</div></div>';
+if(code==='ended')return '<div class="card banner store-search-err" data-code="ended" role="status" style="margin-top:12px"><div class="meta" style="line-height:1.6"><b>서버 기능이 끝나 이름만으로 찾기는 쓸 수 없어요.</b> 지역 칸에 구·군을 적어 찾아 주세요.'+'</div></div>';
 const main=code==='offline'?'<b>와이파이(인터넷)에 연결해야 가게를 찾을 수 있어요.</b>':code==='busy'?'<b>검색 요청이 잠시 몰렸어요.</b> 30초쯤 뒤에 다시 눌러 주세요.':'<b>가게 목록을 불러오지 못했어요.</b> 잠시 뒤 다시 눌러 주세요. 지역 칸에 구·군을 적으면 서버 없이 바로 찾을 수 있어요.';
-const tail=kind==='setup'?(code==='offline'?'<br>연결이 어려우면 [직접 입력할게요]로 먼저 시작하세요.':'<br>계속 안 되면 [직접 입력할게요]로 먼저 시작하세요.'):(code==='offline'?'<br>연결한 뒤 [검색]을 다시 눌러 주세요.':'');
+const tail=kind==='setup'?(code==='offline'?'<br>연결한 뒤 [가게 찾기]를 다시 눌러 주세요. 장부는 그대로 쓸 수 있고, 나중에 다시 켜도 돼요.':'<br>계속 안 되면 나중에 다시 켜 주세요 — 장부는 그대로 쓸 수 있어요.'):(code==='offline'?'<br>연결한 뒤 [검색]을 다시 눌러 주세요.':'');
 return '<div class="card banner warn store-search-err" data-code="'+esc(code)+'" role="status" style="margin-top:12px"><div class="meta" style="line-height:1.6">'+main+tail+'</div></div>'}
 function searchErrMsg(res){const e=str(res&&res.error);if((res&&res.status===429)||e==='rate_limited')return '검색 요청이 잠시 몰렸어요. 30초쯤 뒤에 다시 검색해 주세요.';if(!e||/^[A-Za-z0-9_ .:-]+$/.test(e))return '공공데이터 서버가 잠시 응답하지 않아요. 잠시 뒤 다시 검색해 주세요.';return e}
 // opts(beta.61): {old:true} = [공공데이터에서 다시 찾기](색인을 건너뛰고 예전 방식) · {sido,sigungu} = 같은 이름 구·군 칩으로 고른 곳.
@@ -4686,27 +4686,21 @@ return true}
 //   [시작하기]·"설치 없이 … 시작"을 누르면 이번 실행 동안만 지나간다(state.installGatePassed — 기기에 남기지 않는다: 아직 장부가 없어 옮길 것이 없는 때다).
 //   설치된 앱·PC는 installNeedsGuide가 거짓이라 예전과 한 글자도 다르지 않다. 설정을 마친 뒤의 안내는 홈 배너(installBanner)가 맡는다.
 function installGateDue(){return !state.installGatePassed&&installNeedsGuide(installEnvNow())}
-// MF(방식 먼저 고르기, 2026-12-19 시험 구현): 환영·설치 안내 다음은 **쓰는 방식** 고르기(MF-1)다. 고른 방식(state.setupMode, 메모리)에 따라 갈래가 나뉜다.
-//   '' → MF-1 / 'reg' → 1/3 가게 찾기 → 2/3 → 3/3(지금 순서 그대로) / 'local' → 가게 이름(MF-3) → 마지막 화면(약관).
-//   서버 기능이 끝났으면(relayEnded) MF-1을 건너뛰고 곧장 'local' 갈래다(고를 것이 하나뿐이다). 저장 값은 새로 만들지 않는다.
-function setupModeNow(){return state.setupMode||(relayEnded()?'local':'')}
+// LF-1(L1, 2026-12-21): 처음 설정은 **한 길**이다 — 환영(설치 안내 관문) → 가게 이름 → 마지막 단계(약관) → 비밀번호 → 완료. 방식을 묻지 않는다(이 기기에서만 쓰기로 시작).
+//   공공기관 명단 받기는 설정을 마친 뒤 사장님이 [공공기관 명단 받기 켜기](enable-start)를 눌러 거치는 절차다 — 아래 1/3·2/3·3/3 세 장(state.enableFlow, 메모리에만).
+//   고른 방식은 저장하지 않는다 — 저장 값은 예전과 같은 것뿐이다(local 갈래는 storeRegisterPending:false, 켠 뒤에는 등록 필드).
 function setupScreenHtml(){if(!state.data.meta.welcomeSeen||installGateDue())return setupWelcomeHtml();
-const mode=setupModeNow();
-if(!mode)return modeFirstHtml();
-if(mode==='local')return state.setupStep===3?setupLocalFinalHtml():setupLocalNameHtml();
-if(state.setupStep===2)return setupStep2Html();if(state.setupStep===3)return setupStep3Html();return setupStep1Html()}
-// MF-1 방식 고르기 — 질문 하나 + 두 갈래(둘 다 btn-secondary, 진한 버튼 없음 — 어느 쪽도 나중에 설정 맨 위 [방식 바꾸기]로 되돌릴 수 있다).
-//   아래에 되찾기 글씨(기기를 바꾼 사장님의 길 — 어느 방식이든 백업 파일에서 그대로 되찾는다).
-function modeFirstHtml(){return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>'+esc(MODE_QUESTION)+'</h1></div>'
-+'<div class="mode-choice mode-first"><div class="mode-btns"><button class="btn-secondary action-btn" data-a="setup-mode-reg"><div><strong>'+modeTitleHtml(MODE_REG_NAME)+'</strong><span>'+esc(MODE_REG_SUB)+'</span></div></button><button class="btn-secondary action-btn" data-a="setup-mode-local"><div><strong>'+modeTitleHtml(MODE_LOCAL_NAME)+'</strong><span>'+esc(MODE_LOCAL_SUB)+'</span></div></button></div><div class="mode-note">나중에 설정에서 바꿀 수 있어요.</div></div>'
-+restoreLinkHtml('')+'</div>'}
-// MF-3 가게 이름 — '이 기기에서만 쓰기' 갈래의 첫 화면. 가게 찾기·주소·전화 칸 없음, 서버·색인 요청 0건.
+return state.setupStep===3?setupLocalFinalHtml():setupLocalNameHtml()}
+// 가게 이름 — 처음 설정의 첫 화면(환영·설치 안내 다음). 가게 찾기·주소·전화 칸 없음, 서버·색인 요청 0건. [이전] 없음(앞 화면은 인사·설치 안내뿐이다).
 //   입력은 칠 때마다 state.setupLocalName으로 흡수한다(onInput) — 다시 그려져도 값이 되돌아가지 않고, 초점·커서는 renderCore가 되돌린다(설계 원칙 ①).
+//   아래에 되찾기 글씨(기기를 바꾼 사장님의 길 — 백업 파일에서 그대로 되찾는다).
+function enableFlowHtml(){return state.setupStep===2?setupStep2Html():state.setupStep===3?setupStep3Html():setupStep1Html()}
 function setupLocalNameHtml(){const ended=relayEnded();
 return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>가게 이름</h1><p>장부에 쓸 우리 가게 이름을 적어 주세요.</p></div>'
 +(ended?'<div class="card setup-ended"><div class="setup-ended-line">서버 기능이 끝나 우리 가게 등록은 할 수 없어요. 장부는 이 기기에서 그대로 써요.</div></div>':'')
 +'<div class="card"><div class="form"><div class="field"><label for="setupLocalName">가게 이름</label><input id="setupLocalName" placeholder="예: 맛있는식당" autocomplete="off" value="'+esc(state.setupLocalName||'')+'"></div></div></div>'
-+'<div class="setup-actions">'+(ended?'':'<button class="btn" data-a="setup-mode-back">이전</button>')+'<button class="btn-primary" id="setupLocalNameNext" data-a="setup-local-name-next">다음</button></div></div>'}
++'<div class="setup-actions"><button class="btn-primary" id="setupLocalNameNext" data-a="setup-local-name-next">다음</button></div>'
++restoreLinkHtml('')+'</div>'}
 
 // 환영(0단계) — 사장님이 이 앱을 처음 열었을 때 반드시 알아야 할 세 가지만 말한다.
 //   ① 무엇을 해주는가(공공기관·회사가 보낸 직원 식대 선금을 종이 장부 없이)
@@ -4790,7 +4784,7 @@ function installHintIsOff(){return !!(state.data&&state.data.meta&&state.data.me
 function installBanner(){if(state.installBannerDismissed||installHintIsOff())return '';const env=installEnvNow();if(!installNeedsGuide(env))return '';return `<div id="installBannerSlot">${installBannerInner(env)}</div>`}
 function installBannerInner(env){if(state.installBannerDismissed||installHintIsOff()||!installNeedsGuide(env))return '';
 const card=(head,body)=>`<div class="card banner install-banner" id="installBanner" style="position:relative"><button class="banner-x" data-a="dismiss-install-banner" aria-label="이 안내 닫기">✕</button><strong>${head}</strong>${body}<div style="margin-top:2px"><button class="link-btn install-hint-off" data-a="install-hint-off" style="padding-left:0;text-align:left;font-size:13px">이 안내 그만 보기</button></div></div>`;
-const moveSteps=(two)=>`<ol class="install-steps small"><li><button class="link-btn install-inline" data-a="backup-now">[지금 백업하기]</button>로 백업 파일을 남겨요.</li><li>${two}</li><li>거기서 [시작하기] → [직접 입력할게요] → <b>[예전 장부가 있어요 — 백업 파일로 되찾기]</b></li></ol>`;
+const moveSteps=(two)=>`<ol class="install-steps small"><li><button class="link-btn install-inline" data-a="backup-now">[지금 백업하기]</button>로 백업 파일을 남겨요.</li><li>${two}</li><li>거기서 [시작하기] → <b>[예전 장부가 있어요 — 백업 파일로 되찾기]</b></li></ol>`;
 if(env==='android-chrome'){
 if(state.installAccepted)return card('✓ 홈 화면에 아이콘을 만들었어요',`<div class="meta">다음부터는 홈 화면의 ${INSTALL_ICON_NAME} 아이콘으로 열어 주세요. 장부는 같아요.</div>`);
 if(installPromptReady())return card('홈 화면에 추가해 두세요',`<div class="meta">홈 화면의 ${INSTALL_ICON_NAME} 아이콘으로 열면 장부가 더 안전하게 보관돼요.</div><button class="btn-primary small install-banner-btn" data-a="install-prompt" id="installPromptBtn">홈 화면에 추가</button>`);
@@ -4843,34 +4837,30 @@ const MODE_REG_NAME='공공기관 명단 받기',MODE_LOCAL_NAME='이 기기에�
 // 꼬리표(사용자 결정 2026-12-19): 방식 이름이 **제목으로** 서는 두 곳(MF-1 버튼 제목·설정 맨 위 줄의 방식 이름)에만 붙인다. 문장 속(…로 바꿀까요?·…로 바꾸기·토스트)에는 이름만.
 const MODE_REG_TAG='(서버 백업 포함)',MODE_LOCAL_TAG='(백업은 직접)';
 function modeTitleHtml(name){const tag=name===MODE_REG_NAME?MODE_REG_TAG:name===MODE_LOCAL_NAME?MODE_LOCAL_TAG:'';return esc(name)+(tag?' <span class="mode-tag">'+esc(tag)+'</span>':'')}
-const MODE_REG_SUB='구청 등 공공기관이 보낸 명단을 앱으로 받아요. 장부는 서버에도 암호화해 보관해요.';
-const MODE_LOCAL_SUB='손님 선금을 직접 적어요. 장부가 이 기기에만 있어 주기적으로 백업 파일을 꼭 남겨야 해요.';
-// MF-2: 가게를 고른 뒤 확인 화면 — 방식은 이미 골랐으므로 진한 [다음] 하나. 직접 입력한 가게(C-2)는 위에 한 줄 + 아래 글씨(이 기기에서만 쓰기로).
-//   [다음](setup-next)의 동작은 예전 [우리 가게 등록하고 쓰기]와 같다(직접 입력한 가게는 등록 대기 pending으로 끝난다).
-const MODE_REG_MANUAL_LINE='가게 찾기에 나오는 가게만 명단을 받을 수 있어요. 목록에 없는 가게라면 아래 글씨를 눌러 주세요.';
-function setupConfirmNextHtml(manual){return '<div class="mode-choice setup-confirm-next">'+(manual?'<div class="mode-note setup-manual-note">'+esc(MODE_REG_MANUAL_LINE)+'</div>':'')+'<button class="btn-primary" data-a="setup-next" style="width:100%;margin-top:'+(manual?'8':'0')+'px">다음</button>'+(manual?'<div class="setup-again"><button class="link-btn" data-a="setup-local">이 기기에서만 쓰기로 시작할게요</button></div>':'')+'</div>'}
+// 가게를 고른 뒤 확인 화면 — 진한 [다음] 하나(켜는 절차 1/3 → 2/3). 직접 입력한 가게는 명단을 받을 수 없어 이 절차에 들어오지 않는다(가게 찾기에 나오는 가게만 고른다).
+function setupConfirmNextHtml(){return '<div class="mode-choice setup-confirm-next"><button class="btn-primary" data-a="setup-next" style="width:100%">다음</button></div>'}
 // 가게 전화번호 칸(선택) — 입력값은 칠 때마다 state로 흡수한다(onInput) — 다시 그려져도 되돌아가지 않게(설계 원칙 ①).
 //   §3.11 ②: 폰 세로에서 두 갈래 버튼이 첫 화면에 들어오도록, 번호가 비어 있으면(가게 색인에는 전화번호가 없다) 칸을 글씨 [가게 전화번호 적기 (선택)]로 접는다.
 //   번호가 채워져 왔으면 칸을 그대로 보이되 "비어 있어요" 도움말은 뺀다. 한 번 편 칸은 이 가게를 고르는 동안 다시 접지 않는다(state.setupTelOpen).
 function setupTelHtml(sel){const tel=str(sel.tel);
 if(!tel&&!state.setupTelOpen)return '<div class="setup-tel-more"><button class="link-btn" data-a="setup-tel-open">가게 전화번호 적기 (선택)</button></div>';
 return '<div class="card"><div class="form"><div class="field"><label for="setupStoreTel">가게 전화번호 (선택)</label><input id="setupStoreTel" type="tel" placeholder="예: 02-123-4567" value="'+esc(sel.tel||'')+'"></div></div>'+(tel?'':'<div class="meta" style="font-size:11px">공공데이터에 전화번호가 없으면 비어 있어요 — 직접 적어 두면 설정 화면에서 볼 수 있어요.</div>')+'</div>'}
-// 확인 화면에서 고른 가게를 메모리(meta)에 반영 — 두 갈래(setup-next·setup-local)가 같이 쓴다. 저장(repo.apply)은 설정을 마칠 때 한 번.
+// 확인 화면에서 고른 가게의 전화 칸을 고른 가게(메모리 setupSelected)에 흡수한다. **meta는 건드리지 않는다** — 켜는 절차는 설정을 마친 뒤라
+//   [켜기]를 누르기 전에 그만두면 아무것도 바뀌지 않아야 한다. 저장(repo.apply)은 [켜기]에서 부서·연락처·서버 백업 선택과 한 번에(shopName은 사장님이 적어 둔 값을 지킨다).
 function setupAbsorbStore(){if(!state.setupSelected)return false;
 const telEl=qs('setupStoreTel');if(telEl){const t=str(telEl.value);state.setupSelected.tel=t;if(state.setupPickedStore)state.setupPickedStore.tel=t}
-state.data.meta.shopName=state.setupSelected.name;state.data.meta.shopAddr=state.setupSelected.addr;state.data.meta.shopTel=state.setupSelected.tel;state.setupDepts=[].concat(COMMON_DEPTS);if(!state.setupStoreQ)state.setupStoreQ=str(state.setupSelected.name);return true}
+if(!state.setupStoreQ)state.setupStoreQ=str(state.setupSelected.name);return true}
 function setupStep1Html(){
-const head='<div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소·전화가 한 번에 채워져요.</p></div>';
+const head='<div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소·전화가 한 번에 채워져요.</p></div>';
 const sel=state.setupSelected;
 // (C) 이미 고른 상태 — 검색 폼은 접고 확인과 방식 고르기만 보여준다(폰 한 화면 안에 두 갈래 버튼까지 들어오도록).
 //   1.0(I3, §3.1): 고른 가게가 더는 저절로 등록되지 않는다 — 여기서 사장님이 방식을 고른다(질문 하나 + 두 갈래, 진한 버튼 없음).
 //   C-1 검색으로 고른 가게 / C-2 직접 입력 / C-3 다른 기기에 이미 등록된 가게(되찾기가 주 행동 그대로) / C-4 서버 기능 종료(등록 갈래 없음).
 if(sel){
 const picked=!!(state.setupPickedStore&&str(state.setupPickedStore.id));
-const ended=relayEnded();
-const taken=!ended&&picked&&setupStoreTaken(state.setupPickedStore.id);
+const taken=picked&&setupStoreTaken(state.setupPickedStore.id);
 // beta.63: 이미 등록된 가게면 머리글이 "자동으로 등록돼요"라고 말하지 않고, 전화 칸도 접는다 — 폰 한 화면에 버튼까지 들어오게.
-const headUse=taken?'<div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>고른 가게는 <b>다른 기기에서 이미 등록</b>돼 있어요.</p></div>':head;
+const headUse=taken?'<div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>고른 가게는 <b>다른 기기에서 이미 등록</b>돼 있어요.</p></div>':head;
 return '<div class="setup">'+headUse
 +'<div class="card setup-selected"><div class="meta">선택한 우리 가게</div><div style="font-size:19px;font-weight:800;margin:2px 0 4px">'+esc(sel.name)+'</div><div style="font-size:13px;color:var(--muted);line-height:1.5">'+esc(sel.addr||'(주소 없음)')+'</div></div>'
 +(taken?'':setupTelHtml(sel))
@@ -4880,43 +4870,31 @@ return '<div class="setup">'+headUse
 ?restoreCalloutHtml('이 가게는 <b>다른 기기에서 이미 등록</b>돼 있어요. 예전 기기에서 쓰던 우리 가게라면 <b>암호 건 백업 파일</b>로 되찾으세요 — 장부와 가게 열쇠가 함께 와요. 그대로 새로 등록하면 "이미 등록되어 있어요"로 막혀요.',true)
 +'<div style="display:flex;gap:8px;margin-top:12px"><button class="btn" data-a="setup-store-again" style="flex:1">다시 고르기</button><button class="btn-primary" data-a="welcome-restore" style="flex:1.4">백업 파일로 되찾기</button></div>'
 +'<div class="setup-welcome-restore"><button class="link-btn" data-a="setup-next">백업 파일이 없어요 — 새로 등록해 볼게요</button></div>'
-+'<div class="setup-welcome-restore"><button class="link-btn" data-a="setup-local">이 기기에서만 쓸게요 (명단은 받지 않아요)</button></div>'
-:ended
-// C-4: 서버 기능이 끝났으면 등록 갈래를 보이지 않는다 — 할 수 있는 일 하나(진한 버튼)와 다시 고르기 글씨.
-?'<div class="card setup-ended"><div class="setup-ended-line">서버 기능이 끝나 우리 가게 등록은 할 수 없어요. 장부는 이 기기에서 그대로 써요.</div><button class="btn-primary" data-a="setup-local" style="width:100%">이 기기에서만 쓰기</button></div>'
-+'<div class="setup-again"><button class="link-btn" data-a="setup-store-again">다른 가게 다시 고르기</button></div>'
-:setupConfirmNextHtml(!picked)
+:setupConfirmNextHtml()
 +'<div class="setup-again"><button class="link-btn" data-a="setup-store-again">다른 가게 다시 고르기</button></div>')
 +'</div>'}
-// (B) 탈출구 — 검색에 없거나 오프라인일 때 손으로 넣는 길. 주소는 필수다.
-if(state.setupManualMode){
-const d=state.setupManualDraft||{name:'',addr:'',tel:''};
-return '<div class="setup">'+head
-+'<div class="card banner warn"><div class="meta" style="line-height:1.6">검색에 우리 가게가 없거나 인터넷이 안 될 때 쓰는 길이에요. <b>주소는 시·도부터</b> 적어 주세요 — 담당 공공기관을 그 주소로 찾아드려요.</div></div>'
-+'<div class="card"><div class="form"><div class="field"><label for="setupManualName">가게 이름</label><input id="setupManualName" placeholder="예: 맛있는식당" value="'+esc(d.name||'')+'"></div><div class="field"><label for="setupManualAddr">주소 (시·도부터 · 필수)</label><input id="setupManualAddr" placeholder="예: 서울특별시 광진구 구의동 123-45" value="'+esc(d.addr||'')+'"></div><div class="field"><label for="setupManualTel">전화번호 (선택)</label><input id="setupManualTel" type="tel" placeholder="예: 02-123-4567" value="'+esc(d.tel||'')+'"></div><button class="btn-primary" data-a="setup-manual-save">입력 완료</button></div></div>'
-+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="setup-manual-toggle" style="min-height:44px;padding:0 16px;font-size:13px">검색으로 찾을래요</button></div>'
-+restoreLinkHtml('예전 폰에서 만든 <b>암호 건 백업 파일</b>을 고르면 장부와 가게 열쇠를 함께 되찾아요.')+SETUP_MODE_BACK_HTML+'</div>'}
 // (A) 기본 — 검색으로 고르기.
 const results=state.setupStoreResults||[];
 const errCode=results.length?'':storeSearchErrCode(state.setupStoreErr);
 const list=errCode?storeSearchErrHtml('setup',errCode):results.length?results.map(function(x){return '<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding:8px 0;gap:8px"><div style="min-width:0"><div style="font-weight:600">'+esc(x.name)+'</div><div class="meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(x.address||'')+'</div><div class="store-badge-slot">'+storeBadgeHtml('setup',x.restaurant_id)+'</div></div><button class="btn-primary small" data-a="setup-store-pick" data-id="'+esc(x.restaurant_id)+'" data-name="'+esc(x.name)+'" data-addr="'+esc(x.address||'')+'" data-tel="'+esc(x.tel||x.phone||'')+'" style="flex-shrink:0">이 가게</button></div>'}).join(''):(function(){if(!state.setupStoreSearched)return '';const m=state.setupStoreFilteredOut?'이 지역에서는 찾지 못했습니다. 지역을 빼고 다시 검색해 보세요.':(state.setupStoreUsedZip?'검색 결과가 없습니다. 가게 이름을 바꿔보세요.':emptySearchMsg('setup',state.setupStoreRegion));return m?'<div class="empty">'+esc(m)+'</div>':''})();
 // 간판 이름 ≠ 사업자등록 상호인 경우가 흔하다 — 검색을 한 번이라도 했으면 대안 검색어를 안내한다.
 const searchHelp=state.setupStoreSearched&&!errCode?'<div class="meta" style="margin-top:10px;line-height:1.6">목록에 우리 가게가 없나요? 간판 이름과 사업자등록 상호가 다를 수 있어요. <b>사업자등록증의 상호</b>로 검색해 보세요.</div>':'';
-// 막다른 길 방지(S1): 직접 입력 길은 검색 전에도, 결과가 있어도(내 가게가 없을 수 있다) 항상 노출한다.
-const manualHtml='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><span class="meta" style="line-height:1.5">우리 가게가 안 나오나요? 인터넷이 안 되나요?</span><button class="btn" data-a="setup-manual-toggle" style="min-height:44px;padding:0 14px;font-size:13px;flex-shrink:0">직접 입력할게요</button></div>';
 return '<div class="setup">'+head
-+'<div class="card"><div class="form"><div class="field"><label for="setupStoreName">가게 이름</label><input id="setupStoreName" placeholder="예: 정식김밥" value="'+esc(state.setupStoreQ||'')+'"></div><div class="field"><label for="setupStoreRegion">지역 (구·군과 동)</label><input id="setupStoreRegion" placeholder="예: 광진구 구의동" value="'+esc(state.setupStoreRegion||'')+'"></div><div class="meta" style="line-height:1.5">지역 칸에 구·군을 적으면 바로 찾아요. 동 이름까지 적으면 우리 동네 가게가 앞에 나와요.</div><button class="btn-primary" data-a="setup-store-search">'+(state.setupStoreSearching?'검색 중…':'가게 찾기')+'</button></div>'+storeBusyHtml('setup')+manualHtml+(list?(errCode?list:'<div style="margin-top:12px">'+list+'</div>'):'')+'<div id="setupRestoreSlot">'+(errCode?'':setupRestoreSlotInner())+'</div>'+((errCode==='offline'||errCode==='ended')?'':dongScanBlockHtml('setup',state.setupStoreRegion,state.setupStoreSearched,(state.setupStoreResults||[]).length))+searchHelp+'</div>'+SETUP_MODE_BACK_HTML+'</div>'}
-// MF-2: 1/3 화면 맨 아래 — 방식 다시 고르기(→ MF-1). 적어 둔 검색어·결과는 state에 그대로 남는다.
-const SETUP_MODE_BACK_HTML='<div class="setup-again setup-mode-back"><button class="link-btn" data-a="setup-mode-back">방식 다시 고르기</button></div>';
++'<div class="card"><div class="form"><div class="field"><label for="setupStoreName">가게 이름</label><input id="setupStoreName" placeholder="예: 정식김밥" value="'+esc(state.setupStoreQ||'')+'"></div><div class="field"><label for="setupStoreRegion">지역 (구·군과 동)</label><input id="setupStoreRegion" placeholder="예: 광진구 구의동" value="'+esc(state.setupStoreRegion||'')+'"></div><div class="meta" style="line-height:1.5">지역 칸에 구·군을 적으면 바로 찾아요. 동 이름까지 적으면 우리 동네 가게가 앞에 나와요.</div><button class="btn-primary" data-a="setup-store-search">'+(state.setupStoreSearching?'검색 중…':'가게 찾기')+'</button></div>'+storeBusyHtml('setup')+(list?(errCode?list:'<div style="margin-top:12px">'+list+'</div>'):'')+'<div id="setupRestoreSlot">'+(errCode?'':setupRestoreSlotInner())+'</div>'+((errCode==='offline'||errCode==='ended')?'':dongScanBlockHtml('setup',state.setupStoreRegion,state.setupStoreSearched,(state.setupStoreResults||[]).length))+searchHelp+'</div>'+ENABLE_QUIT_HTML+'</div>'}
+// LF-1: 켜는 절차(1/3·2/3·3/3) 공통 — 머리글 이름과 1/3 화면 왼쪽 아래 [그만두기](절차를 나가 들어온 화면으로 돌아간다. 가게 찾기가 오래 걸릴 때 나타나는 검색용 [그만두기]와는 따로다).
+const ENABLE_TITLE='공공기관 명단 받기 켜기';
+const ENABLE_QUIT_HTML='<div class="setup-actions enable-quit"><button class="btn" data-a="enable-quit">그만두기</button></div>';
 function setupStep2Html(){
 const tags=state.setupDepts.map(function(d,i){return '<span class="dept-tag">'+esc(d)+'<button data-a="setup-remove-dept" data-idx="'+i+'">×</button></span>'}).join('');
-return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 2 / 3</div><h1>공공기관 부서 목록 설정</h1><p>공공기관을 선택해 필요한 과를 복수 선택하세요<br>나중에 설정에서 변경할 수 있어요</p></div><div class="card">'+agencyPickerHtml('setup')+'</div><div class="card"><div style="line-height:2.2;margin-bottom:12px">'+(tags||'<span style="color:var(--muted)">부서가 없습니다</span>')+'</div><div style="display:flex;gap:8px"><input id="setupNewDept" placeholder="부서명 입력" style="min-height:44px"><button class="btn-secondary" data-a="setup-add-dept" style="min-height:44px;min-width:60px;flex-shrink:0">추가</button></div></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" data-a="setup-back" style="flex:1">이전</button><button class="btn-primary" data-a="setup-to-contact" style="flex:1">다음</button></div></div>'}
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 2 / 3</div><h1>공공기관 부서 목록 설정</h1><p>공공기관을 선택해 필요한 과를 복수 선택하세요<br>나중에 설정에서 변경할 수 있어요</p></div><div class="card">'+agencyPickerHtml('setup')+'</div><div class="card"><div style="line-height:2.2;margin-bottom:12px">'+(tags||'<span style="color:var(--muted)">부서가 없습니다</span>')+'</div><div style="display:flex;gap:8px"><input id="setupNewDept" placeholder="부서명 입력" style="min-height:44px"><button class="btn-secondary" data-a="setup-add-dept" style="min-height:44px;min-width:60px;flex-shrink:0">추가</button></div></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" data-a="setup-back" style="flex:1">이전</button><button class="btn-primary" data-a="setup-to-contact" style="flex:1">다음</button></div></div>'}
 
 // 연락처(선택·권장) — 공공기관 담당자(서무)가 명단 파일을 보낼 곳. 반드시 건너뛰기 허용(스펙 §수정3-2)
 function setupStep3Html(){
-if(state.setupMode==='local')return setupLocalFinalHtml();
-const agreed=!!state.setupTermsAgreed;const dis='';// beta.55(C4): 버튼은 늘 살아 있다 — 동의 전에 누르면 체크 칸 옆에 이유가 뜬다
-return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 3 / 3</div><h1>연락처 (선택·권장)</h1><p>공공기관 담당자(서무)가 명단 파일을 보낼 곳이에요.<br>지금 몰라도 돼요 — 나중에 설정에서 등록할 수 있어요.</p></div><div class="card"><div class="form">'+(KAKAO_LINK_ENABLED?'<div class="field"><label for="setupContactKakao">카카오톡 오픈채팅 링크</label><input id="setupContactKakao" type="url" placeholder="https://open.kakao.com/o/..." value="'+esc(state.data.meta.contactKakaoLink||'')+'"></div><div class="meta" style="font-size:11px;margin-top:-6px">카카오톡 &gt; 오픈채팅 만들기에서 링크를 복사해 붙여넣으세요. 전화번호가 드러나지 않아요.</div>':'<div class="meta contact-lead" style="line-height:1.6">접수 이메일을 등록해 두면, 담당자 화면에 [이메일로 보내기] 버튼이 생겨요.</div>')+'<div class="field"><label for="setupContactEmail">접수 이메일</label><input id="setupContactEmail" type="email" placeholder="예: office@restaurant.com" value="'+esc(state.data.meta.contactEmail||'')+'"></div><div class="meta contact-email-hint" style="font-size:11px;margin-top:-6px">가게용 이메일을 넣어 주세요. 담당자 화면에 보여요.</div></div></div>'+termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed)+'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn" id="setupSkipBtn" data-a="setup-contact-skip"'+dis+'>나중에 하기</button><button class="btn-primary" id="setupCompleteBtn" data-a="setup-complete"'+dis+'>완료</button></div></div>'}
+const on=state.enableCloud!==false;const em=typeof state.enableEmail==='string'?state.enableEmail:str(state.data.meta.contactEmail);
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 3 / 3</div><h1>연락처 · 서버 백업</h1><p>공공기관 담당자(서무)가 명단 파일을 보낼 곳이에요.<br>지금 몰라도 돼요 — 나중에 설정에서 등록할 수 있어요.</p></div><div class="card"><div class="form">'+(KAKAO_LINK_ENABLED?'<div class="field"><label for="setupContactKakao">카카오톡 오픈채팅 링크</label><input id="setupContactKakao" type="url" placeholder="https://open.kakao.com/o/..." value="'+esc(state.data.meta.contactKakaoLink||'')+'"></div><div class="meta" style="font-size:11px;margin-top:-6px">카카오톡 &gt; 오픈채팅 만들기에서 링크를 복사해 붙여넣으세요. 전화번호가 드러나지 않아요.</div>':'<div class="meta contact-lead" style="line-height:1.6">접수 이메일을 등록해 두면, 담당자 화면에 [이메일로 보내기] 버튼이 생겨요.</div>')+'<div class="field"><label for="setupContactEmail">접수 이메일</label><input id="setupContactEmail" type="email" placeholder="예: office@restaurant.com" value="'+esc(em)+'"></div><div class="meta contact-email-hint" style="font-size:11px;margin-top:-6px">가게용 이메일을 넣어 주세요. 담당자 화면에 보여요.</div></div></div>'
+// 서버 백업 선택 — 처음 값은 켜짐(권장). 끄면 [켜기] 뒤에도 장부가 서버로 올라가지 않는다(autoCloudBackup:false를 명시 저장).
++'<div class="card enable-cloud-card"><label class="terms-row" for="enableCloudChk"><input type="checkbox" id="enableCloudChk" data-a="enable-cloud-toggle"'+(on?' checked':'')+'><span class="terms-text"><b>장부를 서버에도 암호화해 보관해요 (권장)</b></span></label><div class="meta" style="line-height:1.6">일주일에 한 번 자동으로 올라가요. 암호화돼 운영자도 볼 수 없어요. 꺼도 명단은 받을 수 있어요.</div></div>'
++'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn-primary" id="enableGoBtn" data-a="enable-go">켜기</button></div></div>'}
 // 1.0(I3, §3.2): '등록 없이' 마지막 화면 — 숫자 없는 "마지막 단계", 연락처 칸 없음, 동의 상자는 3/3과 같은 함수(같은 체크 칸·같은 이유 줄).
 //   쓰지 않는 문장: "인터넷을 전혀 쓰지 않아요"·"서버와 아무 연락도 하지 않아요"·"운영자는 우리 가게가 쓰는지 몰라요"(가게 찾기·앱 파일 받기는 오간다).
 function setupLocalFinalHtml(){const agreed=!!state.setupTermsAgreed;
@@ -4945,50 +4923,23 @@ function showTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card');
 function clearTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card');if(why)why.textContent='';if(card)card.classList.remove('terms-need')}
 
 // 최초 설정 완료 안내(스펙 §수정4): PIN 설정 직후 딱 한 번, 두 갈래로 다음 행동을 안내
-// 1.0(I4, I3 남은 위험 2): 직접 입력으로 시작한 가게(가게 찾기에서 고르지 않음)에게 "나중에 … 등록하면 돼요"는 이룰 수 없을 수 있는 말이다 —
-//   등록은 가게 찾기 결과의 공식 관리번호로만 된다. 완료 안내는 설정을 마친 그 실행에서만 뜨므로, 그때 메모리에 남아 있는 고른 방식(setupSelected.type)으로 가린다
-//   (저장 값을 새로 만들지 않는다 — 다시 열면 완료 안내 자체가 없다).
-const GUIDE_MANUAL_REG_LINE='우리 가게 등록(공공기관 명단 받기)은 가게 찾기에 나오는 가게만 할 수 있어요. 나중에 설정 맨 위 [방식 바꾸기]에서 우리 가게를 찾아볼 수 있어요.';
-function guideManualStore(){const s=state.setupSelected;return !!(s&&s.type==='직접입력')}
 function setupGuideHtml(){
 const on=relayRegistered(),sst=serverState();
 // 1.0(I2, §3.4): '이 기기에서만 쓰는 가게'(local)·서버 기능 종료(ended)의 완료 화면 — 할 일은 직원 등록 하나, 장부를 지키는 길은 백업 파일 하나.
-if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button></div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 일주일에 한 번.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">'+(guideManualStore()?GUIDE_MANUAL_REG_LINE:'나중에 공공기관 명단도 받으려면 설정 맨 위 [방식 바꾸기]를 누르면 돼요.')+'</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
+if(sst==='local'||sst==='ended')return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료 — 이 기기에서만 쓰는 가게예요</h1><p>손님 선금을 적고, 손님이 스스로 잔액을 볼 수 있어요. 설치한 뒤에는 인터넷이 없어도 장부를 쓸 수 있어요.</p><p class="guide-onedevice" style="font-weight:700">장부는 이 기기 한 대에만 있어요. 다른 기기와 함께 쓸 수 없어요.</p></div><div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button>'+(sst==='local'?'<button class="btn-secondary action-btn" data-a="enable-start"><span class="action-icon">🏛</span><div><strong>공공기관 명단 받기 켜기</strong><span>구청 등 공공기관이 보낸 명단을 앱으로 받아요 — 우리 가게를 찾아 등록해요</span></div></button>':'')+'</div><div class="card guide-backup-box" style="max-width:420px;margin:12px auto 0;line-height:1.6;font-size:15px">📝 장부를 지키는 방법은 백업 파일 하나예요. 직원을 등록한 뒤 [지금 백업하기]를 눌러 주세요 — 그 뒤로는 일주일에 한 번.</div>'+(sst==='local'?'<p class="meta guide-reg-later" style="max-width:420px;margin:10px auto 0;line-height:1.6;font-size:15px">나중에 설정에서도 켤 수 있어요.</p>':'')+'<div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>';
 // 등록에 성공했으면 열쇠 백업이 가장 급한 일 — 열쇠가 없으면 명단 수신도 등록 해제도 못 한다(B3).
 // beta.55(A2): 열쇠는 따로 백업하지 않는다 — [지금 백업하기]의 암호 건 파일에 장부와 함께 들어간다.
 const keyBlock=(on&&!state.data.meta.myKeyBackedUpAt)?'<div class="card banner warn" style="max-width:420px;margin:0 auto 12px"><strong>⚠️ 지금 꼭 할 일: 장부 백업</strong><div class="meta" style="line-height:1.6">가게 열쇠와 장부를 <b>백업 암호</b>로 잠근 파일 하나로 보관해 두세요. 폰을 잃어버려도 새 폰에서 명단 받기·장부를 되찾을 수 있어요.</div><div style="text-align:center;margin-top:8px"><button class="btn-primary" data-a="backup-now" style="min-height:44px;padding:0 16px;font-size:14px">지금 백업하기</button></div></div>':'';
-return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>완료</h1><p>'+(on?'자동 등록이 켜졌어요. 공공기관에서 보낸 명단을 앱에서 바로 받을 수 있어요.':'가게 등록을 마무리하세요. 등록해야 공공기관 담당자(서무)가 우리 가게를 찾을 수 있어요.')+'</p></div>'+keyBlock+'<div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button><button class="btn-secondary action-btn" data-a="guide-start-agency"><span class="action-icon">🏛</span><div><strong>'+(on?'공공기관에서 보낸 명단 받기':'우리 가게 등록 마무리하기')+'</strong><span>'+(on?'공공기관이 보낸 명단 신청을 확인해 장부에 올려요 (자동 등록)':'우리 가게를 등록해야 공공기관 명단을 받을 수 있어요')+'</span></div></button></div><div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>'}
-
-// 초기 설정 완료 처리 — 연락처는 선택이며, 채워졌으면 로컬(meta)에만 저장(스펙 §수정3-2). 서버 등록은 기관 등록 성공 시 relayRegister()에서 자동 처리.
-async function finishSetup(kakao,email,mode){
-kakao=str(kakao);email=str(email);
-if(!state.setupTermsAgreed){toast('이용약관 및 개인정보처리방침에 동의해 주세요.');return}
-if(mode==='local'){await finishSetupLocal();return}
-if(KAKAO_LINK_ENABLED&&kakao&&!isKakaoOpenLink(kakao)){toast("카카오톡 '오픈채팅' 링크만 등록할 수 있어요");return}
-if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){toast('이메일 형식을 확인해 주세요.');return}
-const region=selectedRegion();const agency=selectedAgency();const agencyDeptSet=new Set((region&&agency)?resolveAgencyDepts(region.code,agency.id):[]);const usedAgency=state.setupDepts.some(v=>agencyDeptSet.has(v));
-state.data.meta.departments=[].concat(state.setupDepts);
-state.data.meta.orgName=usedAgency&&agency?agency.name:(state.data.meta.orgName||DEFAULT_ORG);
-state.data.meta.contactKakaoLink=kakao;
-state.data.meta.contactEmail=email;
-state.data.meta.setupComplete=true;
-const termsAgreedAt=now();state.data.meta.termsAgreedAt=termsAgreedAt;state.data.meta.termsAgreedVer=TERMS_VER;
-await repo.apply({meta:{shopName:state.data.meta.shopName||'',shopAddr:state.data.meta.shopAddr||'',shopTel:state.data.meta.shopTel||'',orgName:state.data.meta.orgName,departments:state.data.meta.departments,contactKakaoLink:kakao,contactEmail:email,setupComplete:true,termsAgreedAt,termsAgreedVer:TERMS_VER}});
-// 우리 가게 등록(서버 전송)은 반드시 약관 동의 이후에만 — 1/3에서 고른 가게가 있을 때 여기서 처음 서버를 호출한다.
-const registered=await finishStoreRegistration();
-state.setupStep=1;state.setupMode='';state.setupGuide=true;
-// 등록이 안 끝난 채로 '초기 설정 완료'만 띄우면 실패가 가려진다(A4) — 남은 할 일을 그대로 말해준다.
-//   auth_required(예전 열쇠 등록 잔존)는 "홈의 안내를 눌러 마무리"가 같은 실패로 되돌아가는 오답이므로 따로 말한다.
-render();toast(registered?'초기 설정 완료':(relayRegisterLastError==='auth_required'?'설정은 끝났어요. 가게 등록은 방금 안내한 방법으로 해결한 뒤 다시 해 주세요.':'설정은 끝났어요. 가게 등록은 아직 안 됐어요 — 홈의 안내를 눌러 마무리하세요.'))}
+return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+'</div><h1>'+(on&&state.guideEnabled?'공공기관 명단 받기를 켰어요':'완료')+'</h1><p>'+(on?'자동 등록이 켜졌어요. 공공기관에서 보낸 명단을 앱에서 바로 받을 수 있어요.':'가게 등록을 마무리하세요. 등록해야 공공기관 담당자(서무)가 우리 가게를 찾을 수 있어요.')+'</p>'+(on&&state.guideEnabled&&!str(state.data.meta.contactEmail)?'<p class="meta guide-email-later" style="line-height:1.6">접수 이메일은 설정에서 나중에 적을 수 있어요.</p>':'')+'</div>'+keyBlock+'<div class="section-actions" style="max-width:420px;margin:0 auto"><button class="btn-primary action-btn" data-a="guide-add-employee"><span class="action-icon">＋</span><div><strong>한 명씩 등록</strong><span>직원과 초기 선입금을 직접 입력해요 (수동 등록)</span></div></button><button class="btn-secondary action-btn" data-a="guide-start-agency"><span class="action-icon">🏛</span><div><strong>'+(on?'공공기관에서 보낸 명단 받기':'우리 가게 등록 마무리하기')+'</strong><span>'+(on?'공공기관이 보낸 명단 신청을 확인해 장부에 올려요 (자동 등록)':'우리 가게를 등록해야 공공기관 명단을 받을 수 있어요')+'</span></div></button></div><div style="text-align:center;margin-top:16px"><button class="btn" data-a="guide-dismiss" style="min-height:40px;padding:0 16px;font-size:13px">나중에 할게요 (홈으로)</button></div></div>'}
 
 // 1.0(I3, §3.2): '등록 없이' 갈래의 마무리 — 한 번의 repo.apply로 저장하고 서버는 부르지 않는다(finishStoreRegistration 없음).
 //   storeRegisterPending:false를 **반드시 명시 저장**한다 — 빠뜨리면 다음 부팅의 마이그레이션(설정 완료 + 미등록 + undefined → true)이 등록 재촉을 되살린다.
 //   연락처(contactEmail·contactKakaoLink)는 건드리지 않는다. 부서는 공통 목록 그대로(기관 자료를 불러오지 않았다), 소속은 지금 값 또는 기본값.
-async function finishSetupLocal(){const m=state.data.meta;
+async function finishSetupLocal(){const m=state.data.meta;if(m.setupComplete)return;
 const orgName=m.orgName||DEFAULT_ORG,departments=[].concat(state.setupDepts&&state.setupDepts.length?state.setupDepts:COMMON_DEPTS),termsAgreedAt=now();
 Object.assign(m,{orgName,departments,setupComplete:true,termsAgreedAt,termsAgreedVer:TERMS_VER,storeRegisterPending:false});
 await repo.apply({meta:{shopName:m.shopName||'',shopAddr:m.shopAddr||'',shopTel:m.shopTel||'',orgName,departments,setupComplete:true,termsAgreedAt,termsAgreedVer:TERMS_VER,storeRegisterPending:false}});
-state.setupStep=1;state.setupMode='';state.setupGuide=true;
+state.setupStep=1;state.setupGuide=true;state.guideEnabled=false;
 render();toast('초기 설정 완료')}
 // 온보딩 1/3에서 검색으로 고른 가게를 서버에 등록. 실패(오프라인 등)하면 로컬 등록 상태를 되돌리고 홈 배너로 마무리를 유도한다.
 async function finishStoreRegistration(){
@@ -5006,6 +4957,46 @@ if(num(state.data.meta.relayRegisteredAt)>before)return true;// 성공(relayRegi
 state.data.meta.restaurantId='';state.data.meta.relayStoreName='';state.data.meta.storeAddr='';serverRegReset();
 try{await repo.apply({meta:{restaurantId:'',relayStoreName:'',storeAddr:''}})}catch(e){console.error('relay store meta rollback',e)}
 await markStoreRegisterPending();return false}
+
+// LF-1(L1): [켜기] — 켜는 절차의 마무리. 한 번의 repo.apply로 부서·소속·연락처·서버 백업 선택(autoCloudBackup — **명시 저장**)을 적고, 그 **뒤에** 가게 등록(finishStoreRegistration, 처음 설정에서 쓰던 같은 함수)을 부른다.
+//   서버로 장부가 올라가는 첫 요청은 이 뒤에만 나가고, 체크를 푼 가게는 한 번도 올라가지 않는다(cloudAutoDue가 autoCloudBackup:false에서 거짓).
+//   setupComplete·termsAgreedAt·termsAgreedVer는 다시 쓰지 않는다(이미 동의한 판 그대로). shopName은 사장님이 적어 둔 값을 지키고, 비어 있을 때만 공식 이름으로 채운다.
+//   실패(오프라인·500·401 이미 등록됨)는 처음 설정과 같다 — finishStoreRegistration이 등록 대기(pending)·막힘(blocked) 상태와 그 안내를 남기고, 절차를 나가 홈으로 간다.
+let enableBusy=false;
+async function finishEnable(){if(enableBusy)return;const m=state.data.meta;
+if(!state.enableFlow||!m.setupComplete||state.pinLocked)return;
+const picked=state.setupPickedStore;if(!picked||!str(picked.id)){toast('우리 가게를 먼저 고르세요.');state.setupStep=1;render();return}
+const emailEl=qs('setupContactEmail');if(emailEl)state.enableEmail=emailEl.value||'';
+const email=str(typeof state.enableEmail==='string'?state.enableEmail:m.contactEmail),kakao=contactKakaoValue('setupContactKakao');
+if(KAKAO_LINK_ENABLED&&kakao&&!isKakaoOpenLink(kakao)){toast("카카오톡 '오픈채팅' 링크만 등록할 수 있어요");return}
+if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){toast('이메일 형식을 확인해 주세요.');return}
+enableBusy=true;try{
+const region=selectedRegion();const agency=selectedAgency();const agencyDeptSet=new Set((region&&agency)?resolveAgencyDepts(region.code,agency.id):[]);const usedAgency=state.setupDepts.some(v=>agencyDeptSet.has(v));
+const departments=[].concat(state.setupDepts);const orgName=usedAgency&&agency?agency.name:(m.orgName||DEFAULT_ORG);
+const sel=state.setupSelected||{};
+const patch={orgName,departments,contactKakaoLink:kakao,contactEmail:email,autoCloudBackup:state.enableCloud!==false};
+if(!str(m.shopName)&&str(sel.name))patch.shopName=str(sel.name);
+if(!str(m.shopAddr)&&str(sel.addr))patch.shopAddr=str(sel.addr);
+if(!str(m.shopTel)&&str(sel.tel))patch.shopTel=str(sel.tel);
+Object.assign(m,patch);
+await repo.apply({meta:patch});
+const registered=await finishStoreRegistration();
+state.enableFlow=null;state.setupStep=1;state.setupSearchSeq=num(state.setupSearchSeq)+1;
+if(registered){state.setupGuide=true;state.guideEnabled=true;state.screen='home';render();toast('공공기관 명단 받기를 켰어요')}
+else{state.setupGuide=false;state.screen='home';render();toast(relayRegisterLastError==='auth_required'?'가게 등록은 방금 안내한 방법으로 해결한 뒤 다시 해 주세요.':'가게 등록은 아직 안 됐어요 — 홈의 안내를 눌러 마무리하세요.')}
+}finally{enableBusy=false}}
+// [공공기관 명단 받기 켜기] 들어가기 — 이 기기에서만 쓰는 가게(local)만. 처음 설정 중·잠금 중에는 무동작(확인 창 없음: 버튼 글자가 방향을 말한다).
+function enableStart(){const m=state.data.meta;if(!m.setupComplete||lockScreenActive()||state.enableFlow)return;
+if(serverState()!=='local')return;
+if(relayEnded()){relayGateNotice('service_ended');return}
+if(!termsCurrent()){openTermsWindow();return}
+state.setupSearchSeq=num(state.setupSearchSeq)+1;
+state.enableFlow={};state.setupStep=1;state.setupSelected=null;state.setupPickedStore=null;state.setupTelOpen=false;
+state.setupStoreQ=str(m.shopName);state.setupStoreRegion=regionHintFromAddr(m.shopAddr);state.setupStoreResults=[];state.setupStoreRegisteredIds=[];state.setupStoreSearching=false;state.setupStoreTry=0;state.setupStoreStopReady=false;state.setupStoreSearched=false;state.setupStoreErr='';state.setupStoreFilteredOut=false;state.setupStoreUsedZip=false;state.setupIdx=null;state.setupStoreIdxBusy=false;state.setupDong=null;
+state.setupDepts=[].concat(Array.isArray(m.departments)&&m.departments.length?m.departments:COMMON_DEPTS);
+state.enableCloud=true;state.enableEmail=str(m.contactEmail);
+state.modal=null;render();window.scrollTo(0,0)}
+function enableQuit(){if(!state.enableFlow)return;state.enableFlow=null;state.setupStep=1;state.setupSearchSeq=num(state.setupSearchSeq)+1;state.setupStoreSearching=false;state.setupStoreStopReady=false;render()}
 async function markStoreRegisterPending(){state.data.meta.storeRegisterPending=true;try{await repo.apply({meta:{storeRegisterPending:true}})}catch(e){console.error('pending flag',e)}}
 
 // beta.55(C11, 사용자 결정 §1-11): 이름 음성 검색(🎤)은 없앴다 — 음성이 브라우저 회사 서버로 갈 수 있는데 고지가 없었다. 초성 검색은 그대로다.
@@ -5076,6 +5067,7 @@ return}
 // 잠금 화면 — 기본은 손님 화면, [사장님용 잠금 해제]를 눌렀을 때만 PIN 화면.
 //   PIN 최초 설정·변경(step 'new'/'confirm')·복구 화면에서는 손님 화면을 절대 띄우지 않는다(customerViewAllowed).
 if(state.data.meta.setupComplete&&state.pinLocked){
+state.enableFlow=null;// LF-1: 잠기면 켜는 절차는 끝난다(메모리에만 있는 절차 — 저장한 것이 없다)
 const fa=document.activeElement,fid=fa&&fa.id,ss=fa&&fa.selectionStart,se=fa&&fa.selectionEnd;
 const useCust=state.lockView==='customer'&&customerViewAllowed();
 qs('app').innerHTML=(useCust?customerScreenHtml():pinScreenHtml())+overlaysHtml();
@@ -5088,6 +5080,11 @@ qs('app').innerHTML=(useCust?customerScreenHtml():pinScreenHtml())+overlaysHtml(
 signPad=null;if(useCust&&state.custStage==='compose')initSignPad();
 // 손님이 이름을 한 글자 칠 때마다 재렌더되므로 검색창 포커스·커서를 되돌려 준다(사장님 화면과 같은 방식).
 if(fid){const el=qs(fid);if(el){el.focus();try{if(typeof ss==='number'){el.selectionStart=ss;el.selectionEnd=se}}catch(e){}}}
+return}
+// LF-1: [공공기관 명단 받기 켜기] 절차 — 전체 화면(탭 없음). 잠금 화면 검사 뒤·완료 안내 앞. 처음 설정 중에는 열리지 않는다.
+if(state.enableFlow){const fa=document.activeElement,fid=fa&&fa.tagName==='INPUT'&&fa.id;let ss=null,se=null;try{ss=fa&&fa.selectionStart;se=fa&&fa.selectionEnd}catch(e){}
+qs('app').innerHTML=enableFlowHtml()+overlaysHtml();
+if(fid){const el=qs(fid);if(el&&el.tagName==='INPUT'){try{el.focus();if(typeof ss==='number'){el.selectionStart=ss;el.selectionEnd=se}}catch(e){}}}
 return}
 // 최초 설정 완료 직후 1회 안내 화면
 if(state.setupGuide){qs('app').innerHTML=setupGuideHtml()+overlaysHtml();return}
@@ -5548,11 +5545,11 @@ function backToCustomerIdle(){dismissPassDialog();dismissChoiceDialog();dismissT
 // ── 이벤트 ──
 // 액션 디스패치 맵(스펙 §4 항목7): data-a 값 → 핸들러 함수. onClick은 조회만 담당.
 const clickActions={
-'go-home':()=>{state.screen='home';state.search='';state.deptFilter='';render()},
+'go-home':()=>{state.enableFlow=null;state.screen='home';state.search='';state.deptFilter='';render()},
 'reset-filter':()=>{state.search='';state.deptFilter='';render()},
 'quick-find-emp':()=>{const i=qs('searchInput');if(i){i.focus();try{i.scrollIntoView({block:'center',behavior:'smooth'})}catch(e){}}},
 'quick-history':()=>{state.screen='history';state.historyEmployeeId='';render()},
-'screen':(el)=>{state.screen=el.dataset.screen||'home';if(state.screen!=='history')state.historyEmployeeId='';render()},
+'screen':(el)=>{state.enableFlow=null;state.screen=el.dataset.screen||'home';if(state.screen!=='history')state.historyEmployeeId='';render()},
 'add-employee':()=>{state.modal={type:'employee',mode:'add'};render()},
 'home-add-employee':()=>{state.modal={type:'employee',mode:'add'};render()},
 'edit-employee':(el)=>{state.modal={type:'employee',mode:'edit',id:el.dataset.id};render()},
@@ -5635,16 +5632,22 @@ state.modal={type:'delete-emp',id};render()},
 'relay-stop':async()=>{await relayStop()},
 // MF-4: 설정 맨 위 "쓰는 방식" 줄의 [방식 바꾸기] — 상태별로 **지금 있는 동작**에 잇는다(새 서버 호출 없음). 잠금 중에는 LOCK_ALLOWED 밖이라 무동작.
 'mode-switch':async()=>{if(!state.data.meta.setupComplete)return;const sst=serverState();
-if(sst==='local'){const v=await askChoice({title:'공공기관 명단 받기로 바꿀까요?',lines:['우리 가게를 찾아 등록하면 공공기관 명단을 앱으로 받고, 장부를 서버에도 암호화해 보관해요.','장부는 그대로예요.'],buttons:[{val:'go',label:'가게 찾기',cls:'btn-primary'},{val:'cancel',label:'취소',cls:'btn'}]});if(v==='go')clickActions['relay-find-store']();return}
+if(sst==='local'){clickActions['enable-start']();return}// LF-1: 확인 창 없이 곧장 켜는 절차(버튼 글자가 방향을 말한다 — L3에서 이 동작은 없어진다)
 if(sst==='on'||sst==='terms'){await relayStop();return}
 if(sst==='gone'){await clickActions['relay-go-local']();return}
 // V F2: pending·blocked는 줄 설명이 "[자동 등록]에서 등록해요"인데 버튼은 반대 방향이다 — 맨 위 줄에서만 짧은 확인 창을 먼저 띄운다.
 //   카드·홈 배너의 글씨("이 기기에서만 쓸게요")는 글씨가 이미 방향을 말하므로 지금처럼 창 없이 곧장(그 동작은 그대로).
 if(sst==='blocked'||sst==='pending'){const v=await askChoice({title:'이 기기에서만 쓰기로 바꿀까요?',lines:['가게 등록을 하지 않고 이 기기에서만 써요 — 공공기관 명단은 받지 않아요.','장부는 그대로예요. 나중에 [방식 바꾸기]로 되돌릴 수 있어요.'],buttons:[{val:'go',label:'이 기기에서만 쓰기',cls:'btn'},{val:'cancel',label:'취소',cls:'btn'}]});if(v!=='go')return;
 if(serverState()!==sst)return;await clickActions[sst==='blocked'?'blocked-go-local':'store-register-never']();return}},
+// LF-1: [공공기관 명단 받기 켜기] 절차의 동작들 — 새 서버 호출은 [켜기]의 등록뿐이다.
+'enable-start':()=>{enableStart()},
+'enable-quit':()=>{enableQuit()},
+'enable-cloud-toggle':(el)=>{state.enableCloud=!!el.checked},
+'enable-go':async()=>{await finishEnable()},
 'contact-save':async()=>{await relayContactSave()},
 'contact-clear':async()=>{await relayContactClear()},
-'relay-find-store':()=>{if(relayEnded()){relayGateNotice('service_ended');return}if(!termsCurrent()){openTermsWindow();return}
+'relay-find-store':()=>{if(serverState()==='local'){clickActions['enable-start']();return}// LF-1: 이 기기에서만 쓰는 가게는 켜는 절차로
+if(relayEnded()){relayGateNotice('service_ended');return}if(!termsCurrent()){openTermsWindow();return}
 // 1.0(I2, §3.7): '이 기기에서만 쓰는 가게'가 등록하러 오면 가게 이름과 지역(구·군 + 동)을 미리 채운다 — 처음 설정에서 적은 값이다.
 const pre=serverState()==='local'?{q:str(state.data.meta.shopName),region:regionHintFromAddr(state.data.meta.shopAddr)}:{};state.modal={type:'store-search',...pre};render()},
 'inbox-check-now':async()=>{await inboxCheckByTap()},
@@ -5711,52 +5714,33 @@ try{await navigator.clipboard.writeText(u);toast('네이버 지도 링크를 복
 'toggle-auto-cloud':async()=>{await toggleAutoCloud()},
 'cloud-backup-restore':async()=>{await relayRestoreFromCloud()},
 'change-pin':()=>{state.pinMode='change';state.pinLocked=true;state.pinInput='';state.pinSetup1='';state.pinMsg='';clearPinGuard();render()},
-// 1/3 → 2/3. 고른 가게(검색·직접입력 공통)를 meta에 확정하고 주소로 담당 공공기관을 앞당겨 골라 둔다.
+// 1/3 → 2/3. 고른 가게를 메모리에 두고 주소로 담당 공공기관을 앞당겨 골라 둔다.
 'setup-next':async()=>{if(!setupAbsorbStore()){toast('우리 가게를 먼저 고르세요.');return}
-state.setupMode='reg';
 if(!state.agencyData){setBusy('공공기관 목록을 불러오는 중이에요.');try{await loadAgencyData(false)}catch(e){console.error('agency data',e)}clearBusy()}
 const matched=matchAgencyByRegion(state.setupSelected.addr);
 if(matched){state.regionSelected=matched.region.code;state.agencySelected=matched.agency.id;await ensureDeptsForRegion(matched.region.code)}
 // 구청까지는 못 찾아도 시·도만이라도 맞춰 두면 2/3의 기관 고르기가 헛돌지 않는다(세종처럼 구가 없는 시도 등).
 else{const r=detectRegionFromText(str(state.setupSelected.addr));if(r){state.regionSelected=r.code;state.agencySelected='';await ensureDeptsForRegion(r.code)}}
 state.setupStep=2;render()},
-// 탈출구(검색 0건·오프라인) — 주소는 **필수**다. 담당자 웹의 '관할 음식점' 목록은 이 주소에서 뽑은 district로만 찾아진다.
-'setup-manual-save':()=>{var mn=str(qs('setupManualName')&&qs('setupManualName').value);var ma=str(qs('setupManualAddr')&&qs('setupManualAddr').value);var mt=str(qs('setupManualTel')&&qs('setupManualTel').value);
-state.setupManualDraft={name:mn,addr:ma,tel:mt};
-if(!mn){toast('가게 이름을 입력하세요.');return}
-if(!ma){toast('주소를 입력하세요. (예: 서울특별시 광진구 구의동)');return}
-if(state.agencyData&&!matchAgencyByRegion(ma)&&!detectRegionFromText(ma)){toast('주소에서 지역을 찾지 못했어요. 시·도와 시·군·구를 넣어 주세요. (예: 서울특별시 광진구)');return}
-state.setupPickedStore=null;state.setupSelected={idx:-1,name:mn,addr:ma,tel:mt,type:'직접입력'};render()},
-'setup-manual-toggle':()=>{state.setupManualMode=!state.setupManualMode;render()},
-'setup-store-again':()=>{state.setupSelected=null;state.setupPickedStore=null;state.setupManualMode=false;state.setupTelOpen=false;render()},
+'setup-store-again':()=>{state.setupSelected=null;state.setupPickedStore=null;state.setupTelOpen=false;render()},
 // 1.0(I3, §3.11 ②): 접어 둔 가게 전화번호 칸을 편다 — 펴는 것은 사장님이 번호를 적으려는 뜻이라 칸에 초점을 준다.
 'setup-tel-open':()=>{state.setupTelOpen=true;render();const el=qs('setupStoreTel');if(el){try{el.focus()}catch(e){}}},
 'setup-back':()=>{state.setupStep=1;render()},
 'setup-to-contact':()=>{state.setupStep=3;render()},
-// MF-3: 마지막 화면의 [이전]은 온 길로 — 가게 이름 화면(MF-3) 또는 가게 확인 화면(MF-2의 '이 기기에서만 쓰기로' 글씨로 왔을 때).
-// 약관 동의 체크(state.setupTermsAgreed)는 **갈래가 바뀔 때** 푼다 — 한 갈래에서 한 동의가 다른 갈래의 동의 칸에 미리 체크돼 있지 않게(V 참고 5). 같은 갈래 안의 [이전]/[다음] 왕복에서는 유지.
-'setup-back2':()=>{if(setupModeNow()==='local'){if(state.setupLocalFrom==='confirm'){state.setupMode='reg';state.setupLocalFrom='';state.setupTermsAgreed=false}state.setupStep=1}else state.setupStep=2;render()},
-// MF-1: 방식 고르기. 고른 방식은 메모리에만(state.setupMode) — 저장은 설정을 마칠 때 지금과 같은 값으로 한 번.
-'setup-mode-reg':()=>{if(state.data.meta.setupComplete)return;state.setupMode='reg';state.setupTermsAgreed=false;state.setupStep=1;render()},
-'setup-mode-local':()=>{if(state.data.meta.setupComplete)return;state.setupMode='local';state.setupLocalFrom='';state.setupTermsAgreed=false;state.setupStep=1;render()},
-// MF-2·MF-3: 방식 다시 고르기(→ MF-1). 적어 둔 검색어·결과·가게 이름은 state에 남는다. 서버 기능이 끝났으면 고를 것이 없다(무동작).
-'setup-mode-back':()=>{if(state.data.meta.setupComplete||relayEnded())return;state.setupMode='';state.setupLocalFrom='';state.setupTermsAgreed=false;state.setupStep=1;render()},
-// MF-3: 가게 이름 → 마지막 화면. 주소·전화는 빈 값(가게 찾기를 거치지 않았다 — 앞서 다른 갈래에서 고른 값이 남아 있어도 지운다).
+// 마지막 화면의 [이전] — 처음 설정에서는 가게 이름 화면으로, 켜는 절차 3/3에서는 2/3(부서)로.
+'setup-back2':()=>{state.setupStep=state.enableFlow?2:1;render()},
+// 가게 이름 → 마지막 화면(약관). 주소·전화는 빈 값(가게 찾기를 거치지 않았다).
 //   V F1: 설정을 마친 뒤에는 처음 설정 동작이 아무 일도 하지 않는다(메모리에 남은 이름으로 저장을 다시 쓰지 않게 — 종료 상태 포함).
 'setup-local-name-next':()=>{if(state.data.meta.setupComplete)return;const el=qs('setupLocalName');if(el)state.setupLocalName=el.value||'';const nm=str(state.setupLocalName);if(!nm){toast('가게 이름을 입력하세요.');return}
 const m=state.data.meta;m.shopName=nm;m.shopAddr='';m.shopTel='';state.setupSelected=null;state.setupPickedStore=null;state.setupDepts=[].concat(COMMON_DEPTS);
-state.setupMode='local';state.setupLocalFrom='name';state.setupStep=3;render()},
-// 1.0(I3, §3.2): [등록 없이 이 기기에서만 쓰기] — 고른 가게를 메모리에 반영하고 곧장 '등록 없이' 마지막 화면으로. 기관 자료·관할 매칭·서버 호출 없음.
-'setup-local':()=>{if(!setupAbsorbStore()){toast('우리 가게를 먼저 고르세요.');return}state.setupMode='local';state.setupLocalFrom='confirm';state.setupTermsAgreed=false;state.setupStep=3;render()},
-'setup-local-complete':async()=>{if(state.data.meta.setupComplete)return;if(setupModeNow()!=='local')return;state.setupMode='local';if(!state.setupTermsAgreed){showTermsNeeded('setupTermsChk');return}await finishSetup('','','local')},
-// 1/3 우리 가게 찾기 — 고르기만 하고 서버 전송은 없음(약관 동의 후 finishSetup에서 등록)
+state.setupStep=3;render()},
+'setup-local-complete':async()=>{if(state.data.meta.setupComplete)return;if(!state.setupTermsAgreed){showTermsNeeded('setupTermsChk');return}await finishSetupLocal()},
+// 켜는 절차 1/3 우리 가게 찾기 — 고르기만 하고 서버 전송은 없음([켜기]에서 등록)
 'setup-store-search':async()=>{await setupSearchStores()},
 // 남의 가게 오선택 방지 — 이름만으로는 구분이 안 되므로 주소를 함께 보여주고 확인받는다.
-'setup-store-pick':(el)=>{const id=str(el.dataset.id),name=str(el.dataset.name),addr=str(el.dataset.addr),tel=str(el.dataset.tel);if(!window.confirm('우리 가게가 맞나요?\n\n'+name+'\n'+(addr||'(주소 정보 없음)')+'\n\n주소가 우리 가게 주소와 같은지 꼭 확인하세요.'))return;if(!confirmStoreTaken('setup',id))return;state.setupPickedStore={id,name,addr,tel,fromIdx:!!(state.setupIdx&&state.setupIdx.status==='done')};state.setupSelected={idx:-1,name,addr,tel,type:'검색'};state.setupManualMode=false;render()},
+'setup-store-pick':(el)=>{const id=str(el.dataset.id),name=str(el.dataset.name),addr=str(el.dataset.addr),tel=str(el.dataset.tel);if(!window.confirm('우리 가게가 맞나요?\n\n'+name+'\n'+(addr||'(주소 정보 없음)')+'\n\n주소가 우리 가게 주소와 같은지 꼭 확인하세요.'))return;if(!confirmStoreTaken('setup',id))return;state.setupPickedStore={id,name,addr,tel,fromIdx:!!(state.setupIdx&&state.setupIdx.status==='done')};state.setupSelected={idx:-1,name,addr,tel,type:'검색'};render()},
 'setup-add-dept':()=>{var inp=qs('setupNewDept');var v=str(inp&&inp.value);if(!v){toast('부서명을 입력하세요.');return}if(state.setupDepts.indexOf(v)>=0){toast('이미 추가된 부서입니다.');return}state.setupDepts.push(v);render()},
 'setup-remove-dept':(el)=>{var ri=Number(el.dataset.idx);if(ri>=0&&ri<state.setupDepts.length){state.setupDepts.splice(ri,1);render()}},
-'setup-complete':async()=>{if(!state.setupTermsAgreed){showTermsNeeded('setupTermsChk');return}const kakao=contactKakaoValue('setupContactKakao');const email=str(qs('setupContactEmail')&&qs('setupContactEmail').value);await finishSetup(kakao,email)},
-'setup-contact-skip':async()=>{if(!state.setupTermsAgreed){showTermsNeeded('setupTermsChk');return}await finishSetup('','')},
 // 약관 동의 체크박스: 재렌더 없이 다음/완료 버튼만 토글해 입력값(연락처) 보존
 'setup-terms-toggle':(el)=>{state.setupTermsAgreed=!!el.checked;if(state.setupTermsAgreed)clearTermsNeeded('setupTermsChk')},
 'terms-toggle':(el)=>{if(state.modal&&state.modal.type==='terms')state.modal.chk=!!el.checked;if(el.checked)clearTermsNeeded('termsChk')},
@@ -5771,10 +5755,12 @@ const act=relayActive();toast(act?'동의해 주셔서 감사합니다. 명단 �
 'full-reset':async()=>{await fullReset()},
 'guide-add-employee':()=>{state.setupGuide=false;state.screen='settings';state.modal={type:'employee',mode:'add'};render()},
 // 자동 등록 카드는 접혀 있으면 DOM에 없다(beta.27 규약) — 카드로 데려가는 딥링크는 반드시 펼쳐서 연다(beta.29).
-'guide-start-agency':()=>{state.setupGuide=false;state.screen='settings';state.settingsOpen['enroll-auto']=true;if(!relayRegistered())state.modal={type:'store-search'};render()},
+'guide-start-agency':()=>{if(serverState()==='local'){clickActions['enable-start']();return}// LF-1: 완료 화면은 그대로 두고 그 위에 켜는 절차(그만두면 완료 화면으로)
+state.setupGuide=false;state.screen='settings';state.settingsOpen['enroll-auto']=true;if(!relayRegistered())state.modal={type:'store-search'};render()},
 // beta.49: 막힌 상태(다른 기기에 등록됨)에서는 검색 모달을 열지 않는다 — 같은 가게를 다시 고르면 같은 실패로
 //   되돌아온다. 대신 자동 등록 카드를 펼쳐 해결 3갈래와 [다시 등록해 보기]를 보여준다.
-'go-register-store':()=>{const blocked=storeBlocked();state.screen='settings';state.settingsOpen['enroll-auto']=true;if(!blocked)state.modal={type:'store-search'};render();if(blocked){const fh=document.querySelector('.fold-head[data-card="enroll-auto"]');if(fh)fh.scrollIntoView({block:'start'})}},
+'go-register-store':()=>{if(serverState()==='local'){clickActions['enable-start']();return}// LF-1
+const blocked=storeBlocked();state.screen='settings';state.settingsOpen['enroll-auto']=true;if(!blocked)state.modal={type:'store-search'};render();if(blocked){const fh=document.querySelector('.fold-head[data-card="enroll-auto"]');if(fh)fh.scrollIntoView({block:'start'})}},
 // 선점 신고 — 자동 등록 카드의 인라인 안내에서도 부를 수 있게 액션으로 뺀다(alert 뒤 confirm과 같은 동작).
 // [신고하기]는 진짜 <a href="mailto:"> 링크라 여기서 할 일이 없다(기본 이동을 막지 않는다). 복사는 탭 직후라 클립보드 활성 문제가 없다.
 'report-copy':async()=>{const t=takeoverReportTarget();const text=takeoverReportText(t.name,t.rid);
@@ -5941,6 +5927,12 @@ blurActiveInput();render()}
 //   choice-pick은 '이미 열린 선택창'이 없으면 아무 일도 하지 않고, 잠금으로 넘어갈 때(lockToCustomer·손님 화면 복귀) 열린 창은 취소로 닫힌다.
 // beta.60: pin-recover-pass(① 백업 암호로 비밀번호 다시 정하기)·pin-newpin-cancel(새 비밀번호 정하기 그만두기)을 더했다. 둘 다 원장을 쓰지 않는다 —
 //   ①은 백업 암호가 맞을 때만 '새 비밀번호 정하기' 화면(메모리 상태)으로 넘어가고, 그만두기는 그 상태를 버릴 뿐이다.
+// LF-1: 처음 설정용·켜는 절차용 동작의 문. 동작 이름만 남아 있어도(화면에 버튼이 없어도) 설정을 마친 뒤에는 무동작이어야 한다 — 강제로 불러도 저장·요청이 바뀌지 않는다(하니스가 모든 서버 상태에서 불러 본다).
+//   setup-* : 처음 설정 중이거나 켜는 절차 중일 때만 / 처음 설정에만 있는 것(이름·약관·인사)은 설정 전에만 / enable-*(시작 빼고) : 켜는 절차 중일 때만.
+const SETUP_FIRSTRUN_ONLY=new Set(['setup-local-name-next','setup-local-complete','setup-welcome-start','setup-terms-toggle','setup-back2-first']);
+Object.keys(clickActions).forEach(function(k){const f=clickActions[k];
+if(/^setup-/.test(k)){clickActions[k]=function(){const done=!!state.data.meta.setupComplete;if(done&&(SETUP_FIRSTRUN_ONLY.has(k)||!state.enableFlow))return;return f.apply(this,arguments)}}
+else if(/^enable-/.test(k)&&k!=='enable-start'){clickActions[k]=function(){if(!state.enableFlow||!state.data.meta.setupComplete||state.pinLocked)return;return f.apply(this,arguments)}}});
 const LOCK_ALLOWED=new Set(['pin-key','pin-reset','pin-forgot','pin-forgot-cancel','pin-forgot-restore','pin-recover-pass','pin-newpin-cancel','lock-to-pin','pin-to-cust','cust-pick','cust-confirm','cust-cancel','cust-clear','cust-back','cust-call-owner','cust-request','cust-history','cust-amt-quick','cust-sign-clear','cust-sign-submit','pass-ok','pass-cancel','pass-toggle','choice-pick',
 // 1.0(PN): 손님 화면의 임시 저장 세 가지 — 쓸 수 있는 것은 meta.holdQueue에 한 건 더하기와 meta.holdFails 갱신뿐이다(holdLockedWrite가 두 키 밖을 거절한다).
 //   거래·직원·다른 meta에 닿는 줄은 없다(하니스 hold.e2e가 전 액션 스윕·바이트 비교로 고정). 판이 열려 있지 않으면 셋 다 아무 일도 하지 않는다.
@@ -5976,7 +5968,7 @@ if(e.target&&FORM_DRAFT_IDS.includes(e.target.id)&&state.screen==='settings'){st
 if(e.target.id==='setupStoreName'||e.target.id==='setupStoreRegion'){const v=e.target.value||'';if(e.target.id==='setupStoreName')state.setupStoreQ=v;else state.setupStoreRegion=v;return}
 if(state.modal&&state.modal.type==='store-search'&&(e.target.id==='storeName'||e.target.id==='storeRegion')){const v=e.target.value||'';if(e.target.id==='storeName')state.modal.q=v;else state.modal.region=v;return}
 if(e.target.id==='setupLocalName'){state.setupLocalName=e.target.value||'';return}
-if(e.target.id==='setupManualName'||e.target.id==='setupManualAddr'||e.target.id==='setupManualTel'){const k=e.target.id==='setupManualName'?'name':(e.target.id==='setupManualAddr'?'addr':'tel');state.setupManualDraft=Object.assign({name:'',addr:'',tel:''},state.setupManualDraft,{[k]:e.target.value||''});return}
+if(e.target.id==='setupContactEmail'&&state.enableFlow){state.enableEmail=e.target.value||'';return}
 // 1.0(I3): 가게 확인 화면의 전화번호 칸도 같다 — 방식 고르기 화면이 다시 그려져도(온라인 신호·토스트) 적던 번호가 되돌아가지 않게.
 if(e.target.id==='setupStoreTel'&&state.setupSelected){const t=e.target.value||'';state.setupTelOpen=true;state.setupSelected.tel=t;if(state.setupPickedStore)state.setupPickedStore.tel=t;return}
 if(e.target.id==='searchInput'&&e.type!=='change'){state.search=e.target.value||'';if(!composing)render()}if(e.target.id==='deptFilterSelect'){state.deptFilter=e.target.value||'';render()}if(e.target.id==='historyFilter'){state.historyEmployeeId=e.target.value||'';render()}if(e.target.id==='regionSelectSetup'||e.target.id==='regionSelectSettings'){const isSettings=e.target.id==='regionSelectSettings';state.regionSelected=e.target.value||'';state.agencySelected='';if(!state.deptCache[state.regionSelected]){setBusy('부서 목록을 불러오는 중입니다.');await ensureDeptsForRegion(state.regionSelected);clearBusy()}if(isSettings){try{await saveSelectedAgencyName()}catch(err){console.error(err)}}render();return}
@@ -6305,7 +6297,7 @@ try{await repo.replaceAll(data);state.data=data;
 stopPinDelayTick();clearPinGuard();try{await ensureKeyPair()}catch(ke){console.error('keygen after restore:',ke)}if(keyPlan){__fpFor='';refreshKeyFingerprint()}state.screen='home';state.search='';state.historyEmployeeId='';
 // 복원으로 가게(restaurantId)가 바뀔 수 있으니 이전 기기의 신청 건수 배지는 버리고 새로 조회한다(S10).
 state.inboxCount=null;serverRegReset();refreshInboxCount();
-state.setupMode='';// 1.0(I3): 처음 설정 도중에 되찾았으면 고르던 방식(메모리)은 버린다
+state.enableFlow=null;// LF-1: 켜는 절차 도중에 되찾았으면 절차(메모리)는 버린다
 clearBusy();render();
 const done=[`직원 <b>${ec}명</b> · 거래 <b>${tc}건</b>으로 되돌렸어요.`];
 if(snap==='locked'||snap==='pass')done.push(`되돌리기 전 장부는 <b>${snap==='pass'?'암호 건':'잠긴'} 안전 사본 파일</b>로 내려받았어요(다운로드 폴더).`+(snap==='locked'&&keyPlan?' 이 사본은 <b>바꾸기 전의 가게 열쇠</b>로 잠겨 있어 그 열쇠가 든 백업 파일이 있어야 열려요.':''));
@@ -6488,9 +6480,9 @@ await repo.apply({employees:renamePatches.concat(emps,movePatches),transactions:
 // 1.0(I1): 서버 기능 종료 표지(serverEnded)는 넘겨받는다 — 장부가 아니라 서버에 대한 사실이다(약관 판·백업 알림 기록은 지운다: 새로 설정할 때 다시 동의).
 function emptyAppData(){const se=(typeof state!=='undefined'&&state.data)?endedMeta():null;return{employees:[],transactions:[],meta:{lastBackupAt:null,orgName:DEFAULT_ORG,shopName:'',departments:[],setupComplete:false,welcomeSeen:true,...(se?{serverEnded:se}:{})}}}
 async function clearAppCachesAndWorker(){if('caches' in window){try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){console.warn('cache clear:',e)}}if('serviceWorker' in navigator){try{const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()))}catch(e){console.warn('sw unregister:',e)}}}
-function resetUiAfterWipe(emptyData){state.data=emptyData;state.pinLocked=true;state.pinInput='';state.pinSetup1='';state.pinMode='';state.pinFails=0;state.pinMsg='';state.pinDelayUntil=0;state.lockView='customer';state.pinContext='';leaveRecovery();stopPinDelayTick();resetCustomerState();state.screen='home';state.search='';state.deptFilter='';state.historyEmployeeId='';state.historyMonth=null;state.modal=null;state.choiceDialog=null;state.expandedDepts={};state.expandedEmps={};state.homeExpanded={};state.homeFilterClosed={};state.homeFilterSig='';state.settingsOpen={};state.setupStep=1;state.setupMode='';state.setupLocalName='';state.setupLocalFrom='';state.setupTelOpen=false;state.installGatePassed=false;state.setupSelected=null;state.setupDepts=[];state.setupGuide=false;
+function resetUiAfterWipe(emptyData){state.data=emptyData;state.pinLocked=true;state.pinInput='';state.pinSetup1='';state.pinMode='';state.pinFails=0;state.pinMsg='';state.pinDelayUntil=0;state.lockView='customer';state.pinContext='';leaveRecovery();stopPinDelayTick();resetCustomerState();state.screen='home';state.search='';state.deptFilter='';state.historyEmployeeId='';state.historyMonth=null;state.modal=null;state.choiceDialog=null;state.expandedDepts={};state.expandedEmps={};state.homeExpanded={};state.homeFilterClosed={};state.homeFilterSig='';state.settingsOpen={};state.setupStep=1;state.enableFlow=null;state.guideEnabled=false;state.setupLocalName='';state.setupTelOpen=false;state.installGatePassed=false;state.setupSelected=null;state.setupDepts=[];state.setupGuide=false;
 // 초기화 후 온보딩/수신 상태 누수 방지(S4) — 이전 사용자의 가게 선택·검색 결과·동의·신청 건수가 남으면 안 된다.
-state.setupPickedStore=null;state.setupManualMode=false;state.setupManualDraft={name:'',addr:'',tel:''};state.setupStoreQ='';state.setupStoreRegion='';state.setupStoreResults=[];state.setupStoreRegisteredIds=[];state.setupStoreSearching=false;state.setupStoreTry=0;state.setupStoreStopReady=false;state.setupSearchSeq=num(state.setupSearchSeq)+1;state.setupStoreSearched=false;state.setupStoreErr='';state.setupStoreFilteredOut=false;state.setupStoreUsedZip=false;state.setupIdx=null;state.setupStoreIdxBusy=false;state.inboxCount=null;state.setupTermsAgreed=false;state.storeBannerDismissed=false;state.keyBackupBannerDismissed=false;state.backupReminderDismissed=false;state.guardBannerDismissed=false;state.passDialog=null;state.textDialog=null}
+state.setupPickedStore=null;state.setupStoreQ='';state.setupStoreRegion='';state.setupStoreResults=[];state.setupStoreRegisteredIds=[];state.setupStoreSearching=false;state.setupStoreTry=0;state.setupStoreStopReady=false;state.setupSearchSeq=num(state.setupSearchSeq)+1;state.setupStoreSearched=false;state.setupStoreErr='';state.setupStoreFilteredOut=false;state.setupStoreUsedZip=false;state.setupIdx=null;state.setupStoreIdxBusy=false;state.inboxCount=null;state.setupTermsAgreed=false;state.storeBannerDismissed=false;state.keyBackupBannerDismissed=false;state.backupReminderDismissed=false;state.guardBannerDismissed=false;state.passDialog=null;state.textDialog=null}
 async function wipeLocalData(){const empty=emptyAppData();await repo.replaceAll(empty);await clearAppCachesAndWorker();resetUiAfterWipe(empty);return empty}
 // 전체 초기화 확인 절차(스펙 §수정6): 개발자용 문자 입력 대신 안내창 2회 확인으로 단순화.
 // 1차 confirm → 자동 최종 백업 다운로드(실패해도 진행 여부는 2차 confirm에서 사용자가 선택) → 2차 confirm → 실행.
@@ -6811,7 +6803,7 @@ ${relayCustomNote()}`)}
 else if(sst==='local'){
 // §3.5 local: 등록하지 않고 이 기기에서만 쓴다고 고른 가게 — 등록하는 길은 남기되 진한 버튼으로 재촉하지 않는다.
 autoCard=foldCard('enroll-auto',autoTitle,esc(sstT.card),`${endNoticeLine()}<div class="meta" style="line-height:1.7">지금은 우리 가게를 등록하지 않고 이 기기에서만 장부를 써요. 공공기관에서 온라인으로 명단을 받거나 암호화된 서버 백업을 쓰려면 우리 가게를 등록해 주세요. 장부는 그대로예요 — 등록한 뒤 [지금 백업하기]를 한 번 더 해 주세요(백업 파일에 가게 열쇠가 함께 들어가요).</div>
-<div class="section-actions" style="margin-top:10px"><button class="btn-secondary action-btn" data-a="relay-find-store"><span class="action-icon">🔍</span><div><strong>공공기관 명단 받기로 바꾸기</strong><span>가게 이름으로 찾아서 등록해요</span></div></button></div>
+<div class="section-actions" style="margin-top:10px"><button class="btn-secondary action-btn" data-a="enable-start"><span class="action-icon">🔍</span><div><strong>공공기관 명단 받기 켜기</strong><span>가게 이름으로 찾아서 등록해요</span></div></button></div>
 ${moneyNotice}`)}
 else autoCard=foldCard('enroll-auto',autoTitle,esc(sstT.card),
 blockedStore?`${endNoticeLine()}${registerTakenHtml(blockedStore.name)}

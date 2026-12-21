@@ -56,8 +56,8 @@ try {
     const moved = await page.waitForFunction(() => !document.querySelector('[data-a="setup-welcome-start"]')
       && (document.querySelector('#app .setup') || {}).innerText?.length > 20, null, { timeout: 10000 }).then(() => true, () => false);
     ck(moved, '[시작하기] → 처음 설정 다음 화면으로 넘어감');
-    // MF-1(2026-12-19 시험 구현): 환영 다음은 쓰는 방식 고르기 — 두 갈래 버튼이 있다.
-    ck((await page.locator('[data-a="setup-mode-reg"]').count()) === 1 && (await page.locator('[data-a="setup-mode-local"]').count()) === 1, '다음 화면은 방식 고르기(공공기관 명단 받기 / 이 기기에서만 쓰기)');
+    // LF-1(L1): 환영 다음은 곧장 가게 이름(방식을 묻지 않는다) — 이름 칸·[다음]·되찾기 글씨가 있고 방식 고르기 버튼은 없다.
+    ck((await page.locator('#setupLocalName').count()) === 1 && (await page.locator('[data-a="setup-local-name-next"]').count()) === 1 && (await page.locator('[data-a="welcome-restore"]').count()) === 1 && (await page.locator('[data-a="setup-mode-reg"], [data-a="setup-mode-local"]').count()) === 0, '다음 화면은 가게 이름(방식 고르기 없음·되찾기 글씨 있음)');
   }
   await page.waitForTimeout(800); // 늦게 뜨는 비동기 오류(서비스워커 등록 등)까지 기다린다
   ck(errors.length === 0, `콘솔 오류·페이지 예외 0건${errors.length ? ' — ' + errors.join(' | ').slice(0, 600) : ''}`);
