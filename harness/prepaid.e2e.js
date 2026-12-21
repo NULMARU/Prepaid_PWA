@@ -6847,8 +6847,11 @@ async function nagBlock(name, fn) { const prev = NAG.block; NAG.block = name; tr
 //   runV1I1    : 백업 암호 없는 장부(마지막 백업 어제 — 서버 상태 변형마다) 4번
 //   runSecAp   : 백업 암호 없는 장부(마지막 백업 어제) 1번
 //   main       : 40일 된 백업+새 기록 5건(보내기 진한 창) 1번 + 서버 실패 + 열쇠/암호 경고 3번
-const ASK_EXPECT = { runBeta55: 3, runBeta55b: 3, runBeta55c: 4, runBeta60a: 1, runBeta60c: 3, runBeta61a: 1, runV1I1: 4, runSecAp: 1, main: 4 };
-function askCheck() { const names = new Set([...Object.keys(ASK_EXPECT), ...Object.keys(ASK.hits)]); return [...names].filter(n => (ASK.hits[n] || 0) !== (ASK_EXPECT[n] || 0)).map(n => `${n}: 주 1회 창 ${ASK.hits[n] || 0}번 ≠ 기대 ${ASK_EXPECT[n] || 0}번`); }
+//   runSecurityHardening : 0 또는 1 — 등록 가게 + 모든 /api 500 + 백업 파일 없음. 잠금을 푼 뒤 서버 백업 실패가 끝나는 것과 하니스의 다음 조작 가운데
+//                          어느 쪽이 먼저냐에 따라 갈린다(하니스가 먼저 화면을 누르거나 새로 고치거나 잠그면 창이 뜰 틈이 없다 — 계약서 §4.1, 둘 다 옳은 동작. 2026-12-22 전체 실행 5번 중 1번이 1). 한 번 뜨면 하루 미뤄지므로 2번 이상은 결함이다.
+//   값이 [최소, 최대]면 그 사이, 숫자면 정확히 그 횟수.
+const ASK_EXPECT = { runSecurityHardening: [0, 1], runBeta55: 3, runBeta55b: 3, runBeta55c: 4, runBeta60a: 1, runBeta60c: 3, runBeta61a: 1, runV1I1: 4, runSecAp: 1, main: 4 };
+function askCheck() { const names = new Set([...Object.keys(ASK_EXPECT), ...Object.keys(ASK.hits)]); const span = n => { const e = ASK_EXPECT[n]; return Array.isArray(e) ? e : [e || 0, e || 0]; }; return [...names].filter(n => { const h = ASK.hits[n] || 0, [lo, hi] = span(n); return h < lo || h > hi; }).map(n => { const [lo, hi] = span(n); return `${n}: 주 1회 창 ${ASK.hits[n] || 0}번 ≠ 기대 ${lo === hi ? lo : lo + '~' + hi}번`; }); }
 function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); console.log('weekly backup window auto-closed per block: ' + JSON.stringify(ASK.hits)); console.log('weekly window texts: ' + JSON.stringify(ASK.texts)); return bad; }
 async function main() {
   await fsp.mkdir(path.join(root, 'harness', 'screenshots'), { recursive: true }).catch(() => {});
