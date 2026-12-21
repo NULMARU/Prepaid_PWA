@@ -5929,7 +5929,7 @@ blurActiveInput();render()}
 //   ①은 백업 암호가 맞을 때만 '새 비밀번호 정하기' 화면(메모리 상태)으로 넘어가고, 그만두기는 그 상태를 버릴 뿐이다.
 // LF-1: 처음 설정용·켜는 절차용 동작의 문. 동작 이름만 남아 있어도(화면에 버튼이 없어도) 설정을 마친 뒤에는 무동작이어야 한다 — 강제로 불러도 저장·요청이 바뀌지 않는다(하니스가 모든 서버 상태에서 불러 본다).
 //   setup-* : 처음 설정 중이거나 켜는 절차 중일 때만 / 처음 설정에만 있는 것(이름·약관·인사)은 설정 전에만 / enable-*(시작 빼고) : 켜는 절차 중일 때만.
-const SETUP_FIRSTRUN_ONLY=new Set(['setup-local-name-next','setup-local-complete','setup-welcome-start','setup-terms-toggle','setup-back2-first']);
+const SETUP_FIRSTRUN_ONLY=new Set(['setup-local-name-next','setup-local-complete','setup-welcome-start','setup-terms-toggle']);
 Object.keys(clickActions).forEach(function(k){const f=clickActions[k];
 if(/^setup-/.test(k)){clickActions[k]=function(){const done=!!state.data.meta.setupComplete;if(done&&(SETUP_FIRSTRUN_ONLY.has(k)||!state.enableFlow))return;return f.apply(this,arguments)}}
 else if(/^enable-/.test(k)&&k!=='enable-start'){clickActions[k]=function(){if(!state.enableFlow||!state.data.meta.setupComplete||state.pinLocked)return;return f.apply(this,arguments)}}});
