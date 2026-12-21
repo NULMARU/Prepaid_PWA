@@ -202,7 +202,7 @@ if (!process.argv.includes('--no-v1')) {
   ok(tvApp === STAGE.termsVer && tvAg === STAGE.termsVer && tvDoc === STAGE.termsVer,
     `(f) TERMS_VER: 앱(${tvApp ?? '없음'}) = 담당자 웹(${tvAg ?? '없음'}) = docs/terms.html .ver(${tvDoc ?? '없음'}) = 기준(${STAGE.termsVer})`);
   // (g)
-  const NEW_KEYS = ['termsAgreedVer', 'serverEnded', 'termsLaterVer', 'backupNag', 'holdFails']; // 1.0(PN): 임시 저장의 '오늘 틀린 횟수'도 기기 전용
+  const NEW_KEYS = ['termsAgreedVer', 'serverEnded', 'termsLaterVer', 'backupNag', 'holdFails', 'deviceMove']; // 1.0(PN): 임시 저장의 '오늘 틀린 횟수'도 기기 전용 · LF-4(L4): 다른 기기로 옮기는 중 표지도 기기 전용
   const arrIn = (name) => { const i = app.indexOf(`const ${name}=[`); if (i < 0) return null; const open = app.indexOf('[', i); return [...app.slice(open + 1, matchClose(app, open)).matchAll(/'([^']+)'/g)].map(m => m[1]); };
   const mk = arrIn('META_KEYS') || [], md = arrIn('META_DEVICE_KEYS') || [];
   const bc = app.match(/function backupCore\(\)\{const\{([^}]*)\}=state\.data\.meta/);
