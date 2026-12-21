@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { makeRelay } from './lib/mock-relay.mjs';
 import * as F from './lib/v1-fixtures.mjs';
+import { lf3Map } from './lib/lf3-terms.mjs';
 
 const APP_HTML = process.env.APP_HTML || '';
 const OLD_HTML = process.env.OLD_HTML || (F.ROOT + '/.claude/snapshots/2026-12-15-AP-done/files/index.html');
@@ -118,7 +119,8 @@ async function snapScreens(page, b, { feature } = {}) {
   await F.goHome(page); await sleep(500); out.home = await appHtml(page);
   await F.goSettings(page); for (const k of ['employees', 'basic', 'pin']) await F.openCard(page, k).catch(() => {});
   await sleep(300);
-  out.settings = await H(page, () => { const a = document.querySelector('#app').cloneNode(true); const h = a.querySelector('.fold-head[data-card="hold"]'); if (h) h.closest('.settings-card').remove(); return a.innerHTML; });
+  // L3: 설정 화면의 묶음·카드 배치가 바뀌었다(수정 전 앱과 통째로 비교할 수 없다) — 임시 저장이 꺼진 가게에서 "그대로여야 하는 것"은 이 세 카드(손님 목록·가게 정보·비밀번호)의 펼친 모습이다.
+  out.settings = await H(page, () => [...document.querySelectorAll('.settings-card')].filter(c => { const h = c.querySelector('.fold-head[data-card]'); return h && ['employees', 'basic', 'pin'].includes(h.dataset.card); }).map(c => c.outerHTML).join('\n'));
   out.hasHoldCard = await page.locator('.fold-head[data-card="hold"]').count();
   await toCompose(page, '홍길동'); out.compose = await appHtml(page);
   await page.locator('[data-a="cust-history"]').click(); await page.waitForSelector('.cust-detail'); out.self = await appHtml(page);
@@ -136,7 +138,7 @@ await R.scenario('OFF', async () => {
   const { page } = d;
   const oldS = await snapScreens(page, baseOld);
   const newS = await snapScreens(page, base);
-  for (const k of ['compose', 'self', 'home', 'settings']) ok(sameHtml(oldS[k], newS[k]), `① 켜지 않은 가게 — ${k} 화면이 수정 전 앱과 바이트까지 같다${sameHtml(oldS[k], newS[k]) ? '' : ' — ' + firstDiff(oldS[k], newS[k])}`);
+  for (const k of ['compose', 'self', 'home', 'settings']) { const o = k === 'settings' ? lf3Map(oldS[k]) : oldS[k]; ok(sameHtml(o, newS[k]), `① 켜지 않은 가게 — ${k === 'settings' ? '설정의 손님 목록·가게 정보·비밀번호 카드(펼친 모습, §6 낱말 치환만 거침)' : k + ' 화면'}가 수정 전 앱과 바이트까지 같다${sameHtml(o, newS[k]) ? '' : ' — ' + firstDiff(o, newS[k])}`); }
   ok(newS.hasHoldCard === 1 && oldS.hasHoldCard === 0, `① 설정에는 [바쁠 때 임시 저장] 카드 한 장만 더 있다(켜는 자리) — 새 ${newS.hasHoldCard} · 예전 ${oldS.hasHoldCard}`);
   const db = await F.readDb(page);
   ok(!('holdEnabled' in db.meta) && !('holdQueue' in db.meta) && db.employees.every(e => !('code' in e)), '① 화면을 둘러봐도 새 저장 값이 생기지 않는다');
@@ -528,7 +530,7 @@ await R.scenario('FEAT0', async () => {
   await F.putMeta(page, { holdQueue: [] });
   const oldS = await snapScreens(page, baseOld);
   const newS = await snapScreens(page, base, { feature: false });
-  for (const k of ['compose', 'self', 'home', 'settings']) ok(sameHtml(oldS[k], newS[k]), `① HOLD_FEATURE=false — ${k} 화면이 수정 전 앱과 바이트까지 같다(켠 가게·대기 0건)${sameHtml(oldS[k], newS[k]) ? '' : ' — ' + firstDiff(oldS[k], newS[k])}`);
+  for (const k of ['compose', 'self', 'home', 'settings']) { const o = k === 'settings' ? lf3Map(oldS[k]) : oldS[k]; ok(sameHtml(o, newS[k]), `① HOLD_FEATURE=false — ${k === 'settings' ? '설정의 손님 목록·가게 정보·비밀번호 카드(§6 낱말 치환만 거침)' : k + ' 화면'}가 수정 전 앱과 바이트까지 같다(켠 가게·대기 0건)${sameHtml(o, newS[k]) ? '' : ' — ' + firstDiff(o, newS[k])}`); }
   ok(newS.hasHoldCard === 0, '① HOLD_FEATURE=false — 설정에 카드도 없다');
   // V2(F-2): 스위치는 '새로 만들기'만 끈다 — 이미 큐에 있는 건은 배너·목록·확인이 그대로
   await F.putMeta(page, { holdQueue: q1 });
@@ -562,8 +564,8 @@ await R.scenario('BACKUP', async () => {
   const head = d.relay.st.head.get(F.RID);
   ok(!!head, '⑥ 서버 백업 머리가 올라갔다(목)');
   await F.putMeta(page, { holdQueue: [] }); await F.reloadUnlock(page);
-  await F.goSettings(page); await F.openCard(page, 'ledger');
-  await page.locator('[data-a="guard-restore"]').click(); await page.waitForSelector('.choice-modal'); await F.pickVal(page, 'cloud');
+  await F.goSettings(page); await F.openCard(page, 'cloud');
+  await page.locator('[data-a="cloud-restore"]').click();
   await page.waitForSelector('.choice-modal [data-val="go"]', { timeout: 20000 });
   const cmp = await F.choiceText(page);
   ok(cmp.includes('확인 기다리는 사용: 지금 0건 → 백업 1건'), `⑥ 되찾기 비교 창: 거래 건수와 따로 "확인 기다리는 사용" 한 줄 — ${cmp.slice(0, 260)}`);
@@ -574,8 +576,8 @@ await R.scenario('BACKUP', async () => {
   ok(back.meta.holdFails && back.meta.holdFails.n[ids['이철수']] === 2, '⑥ 같은 기기의 holdFails(기기 전용)는 되찾기 뒤에도 이 기기 값 그대로');
   // V2(F-3): 지금 큐에 백업에 없는 건이 있으면(= 되찾으면 사라진다) 거래가 줄 때와 같은 위험 — 진한 버튼 = [취소]
   await F.putMeta(page, { holdQueue: [...back.meta.holdQueue, { ...back.meta.holdQueue[0], id: 'pn-extra', amount: 700, at: Date.now() }] }); await F.reloadUnlock(page);
-  await F.goSettings(page); await F.openCard(page, 'ledger');
-  await page.locator('[data-a="guard-restore"]').click(); await page.waitForSelector('.choice-modal'); await F.pickVal(page, 'cloud');
+  await F.goSettings(page); await F.openCard(page, 'cloud');
+  await page.locator('[data-a="cloud-restore"]').click();
   await page.waitForSelector('.choice-modal [data-val="go"]', { timeout: 20000 });
   const cmp2 = await F.choiceText(page), prim2 = await page.$$eval('.choice-modal [data-a="choice-pick"].btn-primary', bs => bs.map(x => x.dataset.val));
   ok(cmp2.includes('확인 기다리는 사용이 사라지는 백업이에요') && cmp2.includes('확인 기다리는 사용 1건이 사라져요(되찾는 백업에는 1건)') && JSON.stringify(prim2) === '["cancel"]',

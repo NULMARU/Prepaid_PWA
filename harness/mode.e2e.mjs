@@ -45,11 +45,11 @@ const T = {
   enabledTitle: '공공기관 명단 받기를 켰어요',
   emailLater: '접수 이메일은 설정에서 나중에 적을 수 있어요.',
   pillLocal: '이 기기에서만 쓰는 가게',
-  sumLocal: '이 기기에서만 쓰는 가게예요 — 공공기관 명단을 받으려면 여기서 바꿔요',
+  sumLocal: '이 기기에서만 쓰는 가게예요 — 공공기관 명단을 받으려면 여기서 켜요',
   guardLocalNote: '장부는 이 기기에만 있어요 — 백업 파일이 유일한 보관 수단이에요.',
   pillPending: '공공기관 명단 받기: 등록 안 됨',
   neverBtn: '이 기기에서만 쓸게요 (이 안내 그만 보기)',
-  neverToast: '이 기기에서만 쓰는 가게로 정했어요. 필요해지면 설정 맨 위 [방식 바꾸기]로 바꿀 수 있어요.',
+  neverToast: '이 기기에서만 쓰는 가게로 정했어요. 필요해지면 설정 > 공공기관 명단 받기에서 켤 수 있어요.',
   stopTitle: '등록을 풀고 이 기기에서만 쓸까요?',
   stopLines: ['장부(직원·잔액·기록)는 그대로예요.', '공공기관 명단을 더는 받지 않고, 서버에 보관된 암호화된 백업은 30일 뒤 지워져요.'],
   stopBtnLabel: '등록 풀기',
@@ -59,16 +59,17 @@ const T = {
   firstLine1: '이 장부는 이 기기 안에만 있어요.',
   noneHead: '아직 백업이 한 번도 없어요',
   noneBannerSub: '여기를 눌러 백업 파일을 남겨 주세요.',
+  // LF-3(L3, §5-0): 설정 맨 위 상태 줄 — 라벨("쓰는 방식")·꼬리표·[방식 바꾸기]는 없다. on은 새 명단이 있을 때만 "새 명단 ○건 + [확인하기]".
   row: {
-    on: ['공공기관 명단 받기', '명단을 앱으로 받고, 장부를 서버에도 보관해요.'],
+    on: ['공공기관 명단 받는 중', '새 명단이 오면 여기에 보여요.'],
+    onInbox: n => ['공공기관 명단 받는 중', `새 명단 ${n}건`],
     terms: ['공공기관 명단 받기', '약관 동의 전 — 명단 받기·서버 백업이 멈춰 있어요.'],
-    gone: ['공공기관 명단 받기', '가게 등록이 해제되어 있어요 — 아래 [자동 등록]에서 다시 등록해요.'],
-    blocked: ['공공기관 명단 받기', '다른 기기에 등록된 가게예요 — 아래 [자동 등록]을 확인해 주세요.'],
-    pending: ['공공기관 명단 받기', '아직 가게 등록 전이에요 — 아래 [자동 등록]에서 한 번만 등록해요.'],
-    local: ['이 기기에서만 쓰기', '장부가 이 기기에만 있어요 — 주기적으로 백업 파일을 꼭 남겨 주세요.'],
-    ended: ['이 기기에서만 쓰기', '서버 기능이 끝났어요.']
-  },
-  tagReg: '(서버 백업 포함)', tagLocal: '(백업은 직접)', btnReg: '공공기관 명단 받기'
+    gone: ['공공기관 명단 받기', '가게 등록이 해제되어 있어요 — 아래 [공공기관 명단 받기]에서 다시 등록해요.'],
+    blocked: ['공공기관 명단 받기', '다른 기기에 등록된 가게예요 — 아래 [공공기관 명단 받기]를 확인해 주세요.'],
+    pending: ['공공기관 명단 받기', '아직 가게 등록 전이에요 — 아래 [공공기관 명단 받기]에서 한 번만 등록해요.'],
+    local: ['이 기기에서만 쓰는 중', '장부는 이 기기 한 대에만 있어요. 다른 기기와 함께 쓸 수 없어요.'],
+    ended: ['이 기기에서만 쓰는 중', '서버 기능이 끝났어요.']
+  }
 };
 const relays = [];
 const newRelay = (st) => { const r = makeRelay({ rows: F.ROWS }); if (st) r.importState(st); relays.push(r); return r; };
@@ -86,51 +87,39 @@ const serverPills = pills => pills.filter(p => !/^오프라인/.test(p));
 const setupText = page => page.locator('.setup').innerText().then(s => s.replace(/\s+/g, ' ')).catch(() => '');
 const snapDb = async page => JSON.stringify(await F.readDb(page));
 async function guardInfo(page) { await F.goSettings(page); const sum = await F.cardSummary(page, 'ledger'); await F.openCard(page, 'ledger'); return { sum, box: await guardBox(page), card: await ledgerCardText(page) }; }
-// 설정 맨 위 "쓰는 방식" 줄 — 위치(설정 내용의 첫 카드인가)·글자·버튼
+// 설정 맨 위 상태 줄(.card.mode-row) — 위치(첫 묶음 머리글 위인가)·글자·버튼. L3: 라벨·꼬리표·[방식 바꾸기]는 없다.
 async function modeRow(page) {
   return page.evaluate(() => {
     const r = document.querySelector('.card.mode-row'); if (!r) return null;
     const q = s => { const e = r.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; };
-    const head = [...document.querySelectorAll('.section-title')].find(e => e.innerText.includes('선금대장 등록'));
+    const head = [...document.querySelectorAll('.setting-group-head .section-title')].find(e => e.innerText.includes('손님과 선금'));
     const first = head ? !!(r.compareDocumentPosition(head) & Node.DOCUMENT_POSITION_FOLLOWING) : false;
-    const btn = r.querySelector('[data-a="mode-switch"]');
-    const tg = r.querySelector('.mode-row-name .mode-tag');
-    return { label: q('.mode-row-label'), name: q('.mode-row-name'), tag: tg ? tg.innerText.trim() : null, tagSmaller: tg ? parseFloat(getComputedStyle(tg).fontSize) < parseFloat(getComputedStyle(r.querySelector('.mode-row-name')).fontSize) : false, desc: q('.mode-row-desc'), btn: btn ? btn.innerText.trim() : null, beforeEnroll: first, fold: !!r.closest('.fold') };
+    const btns = [...r.querySelectorAll('button')].map(b => ({ a: b.dataset.a, t: b.innerText.trim(), prim: /btn-primary/.test(b.className) }));
+    return { label: q('.mode-row-label'), name: q('.mode-row-name'), tag: !!r.querySelector('.mode-tag'), desc: q('.mode-row-desc'), btns, ms: r.querySelectorAll('[data-a="mode-switch"]').length, beforeEnroll: first, fold: !!r.closest('.fold'), text: r.innerText.replace(/\s+/g, ' ').trim() };
   });
 }
-async function checkRow(page, st, label) {
+async function checkRow(page, st, label, { inbox = 0 } = {}) {
   await F.goSettings(page);
   const r = await modeRow(page);
-  const want = T.row[st];
-  const tag = want[0] === T.btnReg ? T.tagReg : T.tagLocal;
-  ok(!!r && r.tag === tag && r.tagSmaller, `${label}: 방식 이름 뒤 꼬리표 "${tag}"(이름보다 작은 글씨) — ${JSON.stringify(r && { tag: r.tag, smaller: r.tagSmaller })}`);
-  ok(!!r && r.label === '쓰는 방식' && r.name === want[0] + ' ' + tag && r.desc === want[1], `${label}: 맨 위 줄 "쓰는 방식 / ${want[0]} / ${want[1]}" — ${JSON.stringify(r)}`);
-  ok(!!r && r.beforeEnroll && !r.fold, `${label}: 줄은 「선금대장 등록」 머리 위, 접히지 않는 카드`);
-  if (st === 'ended') ok(!!r && r.btn === null, `${label}: 종료 상태에는 [방식 바꾸기]가 없다`);
-  else ok(!!r && r.btn === '방식 바꾸기', `${label}: 오른쪽 [방식 바꾸기](mode-switch)`);
+  const want = (st === 'on' && inbox > 0) ? T.row.onInbox(inbox) : T.row[st];
+  ok(!!r && r.name === want[0] && r.desc === want[1], `${label}: 맨 위 상태 줄 "${want[0]} / ${want[1]}" — ${JSON.stringify(r && { name: r.name, desc: r.desc })}`);
+  ok(!!r && r.label === '' && !r.tag && !/쓰는 방식|서버 백업 포함|백업은 직접/.test(r.text), `${label}: "쓰는 방식" 라벨·방식 꼬리표가 없다 — ${JSON.stringify(r && r.text)}`);
+  ok(!!r && r.beforeEnroll && !r.fold, `${label}: 줄은 첫 묶음 「손님과 선금」 머리 위, 접히지 않는 카드`);
+  ok(!!r && r.ms === 0 && !/방식 바꾸기/.test(r.text), `${label}: [방식 바꾸기](mode-switch)가 없다`);
+  if (st === 'on' && inbox > 0) ok(!!r && r.btns.length === 1 && r.btns[0].a === 'relay-inbox' && r.btns[0].t === '확인하기' && !r.btns[0].prim, `${label}: 새 명단이 있으면 [확인하기](relay-inbox, 진하지 않음) 하나 — ${JSON.stringify(r && r.btns)}`);
+  else ok(!!r && r.btns.length === 0, `${label}: 줄 안에 버튼이 없다 — ${JSON.stringify(r && r.btns)}`);
   return r;
 }
-const F2 = { title: '이 기기에서만 쓰기로 바꿀까요?', lines: ['가게 등록을 하지 않고 이 기기에서만 써요 — 공공기관 명단은 받지 않아요.'] };
-async function checkF2Dialog(d, st) {
-  const { page } = d;
-  for (const how of ['cancel', 'esc']) {
-    const db0 = await snapDb(page), i0 = d.api.length;
-    await tapModeSwitch(page);
-    const got = await page.waitForSelector('.choice-modal', { timeout: 4000 }).then(() => true, () => false);
-    if (how === 'cancel') {
-      const ct = await F.choiceText(page);
-      const btns = (await page.locator('.choice-modal [data-a="choice-pick"]').allInnerTexts()).map(x => x.trim());
-      ok(got && (await F.choiceTitle(page)) === F2.title && F2.lines.every(l => ct.includes(l)), `V F2 ${st} [방식 바꾸기] → 확인 창 "${F2.title}" — ${JSON.stringify(ct.slice(0, 200))}`);
-      ok(btns.join('|') === '이 기기에서만 쓰기|취소' && (await page.locator('.choice-modal .btn-primary').count()) === 0, `V F2 ${st} 창 버튼 [이 기기에서만 쓰기]·[취소] — ${JSON.stringify(btns)}`);
-      if (got) await F.pickText(page, '취소');
-    } else if (got) { await page.keyboard.press('Escape'); }
-    await F.sleep(400);
-    ok(got && (await page.locator('.choice-modal').count()) === 0 && (await snapDb(page)) === db0 && d.api.length === i0, `V F2 ${st} ${how === 'cancel' ? '[취소]' : 'Esc'} = 저장·요청 그대로`);
-  }
-  await tapModeSwitch(page); await page.waitForSelector('.choice-modal', { timeout: 4000 }).catch(() => {});
-  await F.pickText(page, '이 기기에서만 쓰기'); await F.sleep(600);
+// 상태 줄이 없앤 입구 대신 — 카드에 있는 버튼 그대로: on·terms는 빨간 [자동 등록 중단], pending·blocked는 글씨 [이 기기에서만 쓸게요], gone은 홈 배너의 글씨.
+async function tapStop(page) { await F.goSettings(page); await F.openCard(page, 'enroll-auto'); await page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="relay-stop"]').click(); await F.sleep(300); }
+async function tapGoLocalLink(page, a) { await F.goSettings(page); await F.openCard(page, 'enroll-auto'); await page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator(`[data-a="${a}"]`).click(); await F.sleep(500); }
+// pending·blocked: 글씨 "이 기기에서만 쓸게요"는 창 없이 곧장(글자가 방향을 말한다). 맨 위 줄에서 확인 창을 띄우던 길은 없어졌다.
+async function checkGoLocalLink(d, st) {
+  const { page } = d; const i0 = d.api.length, c0 = d.dialogs.length;
+  await tapGoLocalLink(page, st === 'blocked' ? 'blocked-go-local' : 'store-register-never');
+  const t = await F.toastText(page);
+  ok((await page.locator('.choice-modal').count()) === 0 && d.dialogs.length === c0 && t.includes(T.neverToast) && d.api.length === i0, `L3 ${st} 글씨 [이 기기에서만 쓸게요] → 창 없이 곧장, 토스트 "${T.neverToast}", 서버 요청 0 — ${JSON.stringify(t)}`);
 }
-async function tapModeSwitch(page) { await F.goSettings(page); await page.locator('.mode-row [data-a="mode-switch"]').click(); await F.sleep(300); }
 // 화면에 없는 동작을 강제로 누른다(V F1 재현 — 설정을 마친 뒤 처음 설정·켜는 절차 동작). 누른 뒤 단추는 지운다. onClick을 거치므로 문(wrapper)까지 본다.
 async function forceAction(page, a) { await page.evaluate(x => { const b = document.createElement('button'); b.dataset.a = x; b.style.cssText = 'position:fixed;left:0;top:0'; document.querySelector('#app').appendChild(b); b.click(); setTimeout(() => b.remove(), 50); }, a); }
 // (g) 설정을 마친 뒤: setup-*·enable-* 동작을 하나도 빠짐없이 강제로 불러도(enableFlow가 꺼져 있을 때) 저장·요청·화면이 그대로다. local이 아니면 enable-start도.
@@ -253,12 +242,12 @@ await R.scenario('a', async () => {
   const pills = serverPills(await F.pillTxt(page));
   ok(pills.length === 1 && pills[0] === T.pillLocal, `홈 칩 "${T.pillLocal}"(그대로) — ${JSON.stringify(pills)}`);
   await checkRow(page, 'local', 'local');
-  ok((await F.cardSummary(page, 'enroll-auto')) === T.sumLocal, `[자동 등록] 카드 요약 "${T.sumLocal}"`);
+  ok((await F.cardSummary(page, 'enroll-auto')) === T.sumLocal, `[공공기관 명단 받기] 카드 요약 "${T.sumLocal}"`);
   await F.openCard(page, 'enroll-auto');
   const lb = page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="enable-start"]');
-  ok((await lb.count()) === 1 && (await lb.innerText()).includes(T.enableBtn) && !((await lb.getAttribute('class')) || '').includes('btn-primary'), `local 카드의 [${T.enableBtn}](enable-start, 진하지 않음)`);
+  ok((await lb.count()) === 1 && (await lb.innerText()).includes(T.enableBtn) && ((await lb.getAttribute('class')) || '').includes('btn-primary'), `local 카드의 [${T.enableBtn}](enable-start, 이 카드의 진한 버튼 하나 — L3)`);
   const g = await guardInfo(page);
-  ok(!g.box.includes('서버 자동 백업') && (await page.locator('.guard-unreg').count()) === 0 || true, 'local 장부 지키기(참고)');
+  ok(!g.box.includes('서버 자동 백업') && !g.box.includes('서버 백업 (매주)') && (await page.locator('.guard-unreg').count()) === 0, 'local 백업 파일 카드에는 서버 줄·"가게를 등록하면 서버에도…" 줄이 없다');
   ok(g.card.includes(T.guardLocalNote), `local guard-note "${T.guardLocalNote}"`);
   ok(d.api.length === 0 && d.idx.length === 0, `(a) 다시 열기·설정 화면까지 서버·색인 요청 0 — ${d.api.map(e => e.path).join(', ')}`);
   okNow(d.errors.length === 0 && d.dialogs.length === 0, '(a) 페이지 예외·기본 팝업 0' + (d.errors[0] ? ' — ' + d.errors[0] : ''));
@@ -517,9 +506,9 @@ await R.scenario('r', async () => {
   await page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="enable-start"]').click(); ok(await flowOpen(), '설정 [자동 등록] 카드의 [공공기관 명단 받기 켜기] → 켜는 절차');
   await quit();
   ok((await page.locator('.fold-head[data-card="enroll-auto"]').count()) === 1, '설정에서 들어와 그만두면 설정으로');
-  // 맨 위 줄 [방식 바꾸기]: 확인 창 없이 곧장
-  await page.locator('.mode-row [data-a="mode-switch"]').click(); ok(await flowOpen() && (await page.locator('.choice-modal').count()) === 0, '맨 위 줄 [방식 바꾸기] → 확인 창 없이 켜는 절차');
-  await quit();
+  // L3: 맨 위 줄에는 [방식 바꾸기]가 없다 — mode-switch를 강제로 불러도 아무 일이 없다(절차·창·요청·저장 0)
+  { const db0 = await snapDb(page), i0 = d.api.length; await forceAction(page, 'mode-switch'); await F.sleep(400);
+    ok(!(await flowOpen()) && (await page.locator('.choice-modal').count()) === 0 && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 0 && (await snapDb(page)) === db0 && d.api.length === i0, 'L3 맨 위 줄에 [방식 바꾸기]가 없고, mode-switch를 강제로 불러도 아무 일 없음(절차·창·요청·저장 0)'); }
   // 나머지 세 동작을 강제로(화면에 단추가 없는 자리에서도 같은 곳으로)
   for (const a of ['relay-find-store', 'go-register-store', 'guide-start-agency']) {
     await forceAction(page, a); ok(await flowOpen(), `local에서 ${a} → 켜는 절차(설정의 가게 찾기 창이 아니다)`);
@@ -561,24 +550,33 @@ await R.scenario('f-on', async () => {
   const relay = newRelay(NOWFX.relayState); relay.st.inboxCount = 2;
   const d = await dev('f-on', { relay, storageState: NOWFX.state });
   await d.page.goto(base + "?e2e=1"); await F.unlock(d.page); await F.sleep(1500);
-  await checkRow(d.page, 'on', 'on');
+  await checkRow(d.page, 'on', 'on', { inbox: 2 });
+  // L3: 상태 줄의 [확인하기]는 카드의 [새 명단 확인하기]와 같은 동작(relay-inbox) — 같은 창이 열린다
+  { await d.page.locator('.mode-row [data-a="relay-inbox"]').click(); const viaRow = await d.page.waitForSelector('.modal, .choice-modal', { timeout: 6000 }).then(() => true, () => false);
+    const t1 = viaRow ? await d.page.locator('.modal, .choice-modal').first().innerText().then(x => x.replace(/\s+/g, ' ').slice(0, 60)) : '';
+    if (viaRow) { await d.page.keyboard.press('Escape'); await F.sleep(300); if (await d.page.locator('.modal [data-a="close-modal"]').count()) await d.page.locator('.modal [data-a="close-modal"]').first().click().catch(() => {}); await F.sleep(300); }
+    await F.goSettings(d.page); await F.openCard(d.page, 'enroll-auto');
+    await d.page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="relay-inbox"]').first().click(); const viaCard = await d.page.waitForSelector('.modal, .choice-modal', { timeout: 6000 }).then(() => true, () => false);
+    const t2 = viaCard ? await d.page.locator('.modal, .choice-modal').first().innerText().then(x => x.replace(/\s+/g, ' ').slice(0, 60)) : '';
+    ok(viaRow && viaCard && t1 === t2, `L3 상태 줄의 [확인하기] = 카드의 [새 명단 확인하기](relay-inbox) — 같은 창 ${JSON.stringify([t1, t2])}`);
+    if (viaCard) { await d.page.keyboard.press('Escape'); await F.sleep(300); if (await d.page.locator('.modal [data-a="close-modal"]').count()) await d.page.locator('.modal [data-a="close-modal"]').first().click().catch(() => {}); await F.sleep(300); } }
   await checkSetupDoneInert(d, 'on');
   await F.openCard(d.page, 'enroll-auto');
   const card = await autoCardText(d.page);
   const sb = d.page.locator('[data-a="relay-stop"]');
   ok((await sb.count()) === 1 && /btn-danger/.test(await sb.getAttribute('class')) && (await sb.innerText()).includes('자동 등록 중단 (가게 등록 해제)'), 'LF-1 on 카드의 빨간 [자동 등록 중단 (가게 등록 해제)]은 글자·자리 그대로(약관 해지 조항)');
-  // 카드의 [자동 등록 중단]과 맨 위 줄의 [방식 바꾸기]가 같은 창을 연다
+  // 빨간 [자동 등록 중단 (가게 등록 해제)] → 지금의 relayStop 창(약관 해지 조항이 가리키는 길)
   await sb.click(); const viaCard = await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false);
   const cardTitle = await F.choiceTitle(d.page); if (viaCard) await F.pickText(d.page, '취소'); await F.sleep(300);
   ok(card.includes('명단 받기는 서버를 거쳐요. 서버 기능이 멈추면 명단은 담당자에게 엑셀(CSV) 파일로 받아'), 'on 카드의 그 밖의 줄은 그대로');
-  // [방식 바꾸기] → 창 → [취소]·Esc·바깥 누름·뒤로 가기 = 요청 0·저장 불변
+  // [자동 등록 중단] → 창 → [취소]·Esc·바깥 누름·뒤로 가기 = 요청 0·저장 불변
   const db0 = await snapDb(d.page);
   for (const how of ['cancel', 'esc', 'outside', 'back']) {
     const i0 = d.api.length, c0 = d.dialogs.length;
-    await tapModeSwitch(d.page);
+    await tapStop(d.page);
     const got = await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false);
     if (how === 'cancel') {
-      ok(got && (await F.choiceTitle(d.page)) === T.stopTitle && cardTitle === T.stopTitle, `LF-1 on [방식 바꾸기] → 카드의 [자동 등록 중단]과 같은 앱 안 창 "${T.stopTitle}"(relayStop 그대로) — ${JSON.stringify([await F.choiceTitle(d.page), cardTitle])}`);
+      ok(got && (await F.choiceTitle(d.page)) === T.stopTitle && cardTitle === T.stopTitle, `LF-1 on [자동 등록 중단] → 앱 안 창 "${T.stopTitle}"(relayStop 그대로) — ${JSON.stringify([await F.choiceTitle(d.page), cardTitle])}`);
       const ct = await F.choiceText(d.page);
       ok(T.stopLines.every(l => ct.includes(l)), `LF-1 창 줄(relayStop 그대로) — ${JSON.stringify(ct.slice(0, 300))}`);
       ok(/아직 받지 않은 명단 2건은 받을 수 없게 돼요/.test(ct), 'LF-1 기다리는 명단 N건 줄(지금처럼)');
@@ -596,18 +594,18 @@ await R.scenario('f-on', async () => {
   // [등록 풀기] → 해제 1회, 장부 그대로
   const before = await F.readDb(d.page);
   const i1 = d.relay.st.log.length;
-  await tapModeSwitch(d.page); await d.page.waitForSelector('.choice-modal');
+  await tapStop(d.page); await d.page.waitForSelector('.choice-modal');
   await F.pickText(d.page, T.stopBtnLabel); await F.sleep(2500);
   const after = await F.readDb(d.page);
   const dereg = d.relay.st.log.slice(i1).filter(e => e.path === '/api/deregister');
-  ok(dereg.length === 1 && dereg[0].status === 200, `B4 [방식 바꾸기] → [등록 풀기] → 해제(deregister) 1회 — ${dereg.length}`);
+  ok(dereg.length === 1 && dereg[0].status === 200, `B4 [자동 등록 중단] → [등록 풀기] → 해제(deregister) 1회 — ${dereg.length}`);
   ok(JSON.stringify(after.employees) === JSON.stringify(before.employees) && JSON.stringify(after.transactions) === JSON.stringify(before.transactions), 'B4 [등록 풀기] 뒤 직원·거래 레코드 바이트 동일');
   ok(after.meta.storeRegisterPending === false && !after.meta.restaurantId && after.meta.pubKey === before.meta.pubKey, 'B4 해제 뒤 local, 열쇠 그대로');
   await checkRow(d.page, 'local', 'on→local');
   // 다시 공공기관 명단 받기 → 켜는 절차(L1: 확인 창 없이 곧장) → 같은 열쇠로 되살아남
   const i2 = d.relay.st.log.length;
-  await tapModeSwitch(d.page);
-  ok((await d.page.locator('.choice-modal').count()) === 0 && (await d.page.locator('#setupStoreName').count()) === 1, 'LF-1 local [방식 바꾸기] → 확인 창 없이 곧장 켜는 절차');
+  await F.goSettings(d.page); await F.openCard(d.page, 'enroll-auto'); await d.page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="enable-start"]').click(); await F.sleep(300);
+  ok((await d.page.locator('.choice-modal').count()) === 0 && (await d.page.locator('#setupStoreName').count()) === 1, 'LF-1 local 카드의 [공공기관 명단 받기 켜기] → 확인 창 없이 곧장 켜는 절차');
   ok((await d.page.locator('#setupStoreName').inputValue().catch(() => '')) === before.meta.shopName, 'LF-1 켜는 절차 1/3의 가게 이름 칸 = shopName(미리 채움)');
   ok((await d.page.locator('#setupStoreRegion').inputValue()) === '광진구 구의동', 'LF-1 지역 칸은 저장된 주소에서 미리 채워진다(예: 광진구 구의동)');
   await d.page.fill('#setupStoreRegion', '');
@@ -622,7 +620,7 @@ await R.scenario('f-on', async () => {
   ok(re.meta.restaurantId === F.RID && re.meta.pubKey === before.meta.pubKey && rr && !rr.deregAt, `B4 다시 공공기관 명단 받기 = 같은 열쇠로 되살아남 — ${JSON.stringify({ rid: re.meta.restaurantId, same: re.meta.pubKey === before.meta.pubKey })}`);
   ok(d.relay.st.log.slice(i2).filter(e => e.path === '/api/register-key').length === 1, 'B4 등록 요청 1회');
   ok(JSON.stringify(re.employees) === JSON.stringify(before.employees) && JSON.stringify(re.transactions) === JSON.stringify(before.transactions), 'B4 다시 등록 뒤에도 직원·거래 레코드 바이트 동일');
-  await checkRow(d.page, 'on', 'local→on');
+  await checkRow(d.page, 'on', 'local→on', { inbox: 2 });
   // 잠금 중 무동작
   const H = await d.page.evaluate(() => window.__prepaidTestHooks.lockAllowed());
   ok(!H.includes('mode-switch') && !H.some(k => /^setup-mode|setup-local-name/.test(k)), 'MF §1 잠금 중 허용 목록에 mode-switch·setup-mode-* 없음');
@@ -641,8 +639,8 @@ await R.scenario('f-terms', async () => {
   await checkSetupDoneInert(d, 'terms');
   await F.openCard(d.page, 'enroll-auto');
   ok((await d.page.locator('[data-a="relay-stop"]').count()) === 1, 'LF-1 terms 카드의 [자동 등록 중단]은 그대로(동의 없이도 해제할 권리)');
-  await tapModeSwitch(d.page);
-  ok((await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false)) && (await F.choiceTitle(d.page)) === T.stopTitle, `LF-1 terms [방식 바꾸기] → "${T.stopTitle}"(지금의 relayStop)`);
+  await tapStop(d.page);
+  ok((await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false)) && (await F.choiceTitle(d.page)) === T.stopTitle, `LF-1 terms [자동 등록 중단] → "${T.stopTitle}"(지금의 relayStop)`);
   await F.pickText(d.page, '취소');
   await d.ctx.close();
 });
@@ -659,8 +657,8 @@ await R.scenario('f-gone', async () => {
   await checkSetupDoneInert(d, 'gone');
   const pub0 = (await F.readDb(d.page)).meta.pubKey;
   const i0 = d.relay.st.log.length;
-  await tapModeSwitch(d.page); await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).catch(() => {});
-  ok((await F.choiceTitle(d.page)) === T.goneTitle, `LF-1 gone [방식 바꾸기] → 지금의 relay-go-local 창 "${T.goneTitle}"`);
+  await F.goHome(d.page); await d.page.locator('.server-reg-gone [data-a="relay-go-local"]').first().click(); await d.page.waitForSelector('.choice-modal', { timeout: 5000 }).catch(() => {});
+  ok((await F.choiceTitle(d.page)) === T.goneTitle, `LF-1 gone 홈 배너의 글씨 → 지금의 relay-go-local 창 "${T.goneTitle}"`);
   await F.pickText(d.page, '이 기기에서만 쓰기'); await F.sleep(800);
   const m = (await F.readDb(d.page)).meta;
   ok(!m.restaurantId && !m.relayRegisteredAt && m.storeRegisterPending === false && m.pubKey === pub0, `gone → local: 등록 표시만 지움(열쇠 그대로) — ${JSON.stringify({ rid: m.restaurantId, p: m.storeRegisterPending })}`);
@@ -682,9 +680,9 @@ await R.scenario('f-blocked', async () => {
   await F.openCard(d.page, 'enroll-auto');
   const bgl = d.page.locator('[data-a="blocked-go-local"]');
   ok((await bgl.count()) === 1 && (await bgl.innerText()).trim() === T.goneLink && (await d.page.locator('[data-a="retry-blocked-register"]').count()) === 1, 'blocked 카드: 글씨 "이 기기에서만 쓸게요"·[다시 등록해 보기] 그대로');
-  await checkF2Dialog(d, 'blocked');
+  await checkGoLocalLink(d, 'blocked');
   const m = (await F.readDb(d.page)).meta;
-  ok(m.storeRegisterPending === false && !m.storeRegisterBlocked, 'blocked [방식 바꾸기] → 확인 창 [이 기기에서만 쓰기] → 지금의 blocked-go-local(local)');
+  ok(m.storeRegisterPending === false && !m.storeRegisterBlocked, 'blocked 글씨 [이 기기에서만 쓸게요] → 지금의 blocked-go-local(local)');
   await checkRow(d.page, 'local', 'blocked→local');
   await d.ctx.close();
 });
@@ -707,9 +705,9 @@ await R.scenario('f-pending', async () => {
   ok((await d.page.locator('#storeName').count()) === 1 && (await d.page.locator('#setupStoreName').count()) === 0, 'pending의 [우리 가게 등록]은 지금처럼 가게 찾기 창(켜는 절차가 아니다)');
   await d.page.keyboard.press('Escape'); await F.sleep(300); if (await d.page.locator('.modal [data-a="close-modal"]').count()) await d.page.locator('.modal [data-a="close-modal"]').first().click().catch(() => {});
   await F.goSettings(d.page); await F.openCard(d.page, 'enroll-auto');
-  await checkF2Dialog(d, 'pending');
+  await checkGoLocalLink(d, 'pending');
   const t = await F.waitToast(d.page, /정했어요/);
-  ok(t.includes(T.neverToast), `pending [방식 바꾸기] → 확인 창 → 지금의 store-register-never, 토스트 "${T.neverToast}" — ${JSON.stringify(t)}`);
+  ok(t.includes(T.neverToast), `pending 글씨 [이 기기에서만 쓸게요] → 지금의 store-register-never, 토스트 "${T.neverToast}" — ${JSON.stringify(t)}`);
   okNow((await F.readDb(d.page)).meta.storeRegisterPending === false, 'pending → local: storeRegisterPending:false');
   await checkRow(d.page, 'local', 'pending→local');
   await d.ctx.close();
@@ -728,7 +726,7 @@ await R.scenario('g-first', async () => {
     const ct = await F.choiceText(page);
     ok(ct.includes(T.firstLine1) && ct.includes('그 뒤로는 일주일에 한 번이면 돼요.'), '§2.4-4a 창 줄 두 개');
     const prim = await page.locator('.choice-modal .btn-primary').innerText().catch(() => '');
-    ok(prim.includes('지금 백업하기'), `§2.4-4a 진한 버튼 [지금 백업하기] — ${JSON.stringify(prim)}`);
+    ok(prim.includes('백업 파일 만들기'), `§2.4-4a 진한 버튼 [백업 파일 만들기] — ${JSON.stringify(prim)}`);
     await F.pickText(page, '나중에 할게요');
   }
   const m1 = (await F.readDb(page)).meta;

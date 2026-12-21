@@ -14,6 +14,7 @@
 import { chromium } from 'playwright';
 import { makeRelay } from './lib/mock-relay.mjs';
 import * as F from './lib/v1-fixtures.mjs';
+import { lf3Map, lf3MapJson } from './lib/lf3-terms.mjs';
 import { agreeTermsIfShown } from './lib/service-stage.mjs';
 
 const APP_HTML = process.env.APP_HTML || '';
@@ -73,7 +74,7 @@ async function finishFlow(d, how, { pw = F.PW, answer = 'yes' } = {}) {
     const m = page.locator('.choice-modal');
     if (await m.count()) {
       const t = (await F.choiceText(page)); last = t;
-      if (/파일이 저장됐나요|카톡·메일로 잘 보냈나요|이 기기에서는 바로 보내기가 안 돼요/.test(t)) { await F.pickVal(page, answer); break; }
+      if (/파일이 이 기기에 있나요|카톡·메일로 잘 보냈나요|이 기기에서는 바로 보내기가 안 돼요/.test(t)) { await F.pickVal(page, answer); break; }
       if (/파일이 준비됐어요/.test(t)) { await F.pickVal(page, 'send'); continue; }
     }
   }
@@ -572,7 +573,8 @@ await R.scenario('compare', async () => {
   okNow(JSON.stringify(cur.api) === JSON.stringify(old.api), `§8 잠금 해제 뒤 /api 요청 목록·순서가 ${tag}와 같다 — 지금 ${JSON.stringify(cur.api)} / 기준 ${JSON.stringify(old.api)}`);
   okNow(cur.home === old.home && JSON.stringify(cur.banners) === JSON.stringify(old.banners), `§8 홈 글자·홈 알림 줄이 같다 — ${JSON.stringify([cur.banners, old.banners])}`);
   okNow(cur.cust === old.cust, '§8 손님 화면 글자가 같다');
-  okNow(JSON.stringify(cur.gs) === JSON.stringify(old.gs) && cur.box === old.box && cur.summary === old.summary, `§8 장부 지키기 상태 상자(제목·줄·요약·판정)가 같다(L3 전) — ${JSON.stringify([cur.box, old.box])}`);
+  // L3: 달라도 되는 것은 §6 낱말 치환뿐 — 옛 글자를 표(lib/lf3-terms.mjs)로 바꾼 뒤 정확히 같은지 본다(서버 줄 이름 '서버 자동 백업'→'서버 백업', '내 보관 백업'→'백업 파일' 등)
+  okNow(JSON.stringify(cur.gs) === JSON.stringify(lf3MapJson(old.gs)) && cur.box === lf3Map(old.box) && cur.summary === lf3Map(old.summary), `§8 백업 파일 카드 상태 상자(제목·줄·요약·판정)가 같다 — 옛 글자는 §6 낱말 치환표를 거친 뒤 비교 — ${JSON.stringify([cur.box, lf3Map(old.box)])}`);
   ok(JSON.stringify(cur.pick.prim) === '["share"]' && JSON.stringify(old.pick.prim) === '["share"]' && cur.pick.order.join() === old.pick.order.join(), `§8 [지금 백업하기] 고르기 창: 진한 버튼 = 보내기, 순서 같음 — ${JSON.stringify([cur.pick, old.pick])}`);
   okNow(!cur.hasEveryRow, '§4.3 서버 백업이 정상인 등록 가게의 카드에는 "백업 알림" 줄이 없다');
   const added = cur.dbKeys.filter(k => !old.dbKeys.includes(k)), removed = old.dbKeys.filter(k => !cur.dbKeys.includes(k));
@@ -604,8 +606,8 @@ await R.scenario('multi', async () => {
   const multiSeen = [];
   const open = async (set, { pass = true } = {}) => {
     await F.goSettings(page); await F.openCard(page, 'ledger');
-    await page.locator('[data-a="guard-restore"]').click(); await page.waitForSelector('.choice-modal [data-val="file"]');
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), F.pickVal(page, 'file')]);
+    // L3: [백업 파일로 되찾기]는 "어디에서 되찾을까요?" 창 없이 곧장 파일 고르기
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.locator('[data-a="guard-restore"]').click()]);
     multiSeen.push(chooser.isMultiple());
     await chooser.setFiles(set);
     if (pass && await page.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false)) { await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]'); }

@@ -158,14 +158,14 @@ await R.scenario('later', async () => {
   ok((await pill.count()) === 1 && (await pill.getAttribute('data-a')) === 'terms-open' && /pill-alert-soft/.test((await pill.getAttribute('class')) || ''), `§2.2 홈 칩 "${T.chip}"(terms-open, pill-alert-soft, 닫기 없음)`);
   await F.goSettings(page);
   const sumA = await F.cardSummary(page, 'enroll-auto');
-  ok(sumA === T.chip, `§2.2 [자동 등록] 카드 요약 = "${T.chip}" — ${JSON.stringify(sumA)}`);
+  ok(sumA === T.chip, `§2.2 [공공기관 명단 받기] 카드 요약 = "${T.chip}" — ${JSON.stringify(sumA)}`);
   const sumG = await F.cardSummary(page, 'ledger');
-  ok(sumG.includes(T.guardSum) || /⚠/.test(sumG), `§2.4-10 장부 지키기 접힌 요약 "${T.guardSum} · 내 보관 …" — ${JSON.stringify(sumG)}`);
+  ok(sumG.includes(T.guardSum) || /⚠/.test(sumG), `§2.4-10 백업 파일 카드 접힌 요약 "${T.guardSum} · 백업 파일 …" — ${JSON.stringify(sumG)}`);
   await F.openCard(page, 'ledger');
   const box = await page.locator('#guardState').innerText().then(s => s.replace(/\s+/g, ' ')).catch(() => '');
   ok(box.includes(T.guardRow) && !/서버 백업이 \d+일째/.test(box), `§2.4-9 서버 줄 "${T.guardRow}", 서버 실패 경고 없음 — ${JSON.stringify(box.slice(0, 140))}`);
   const b = await F.backupNowFile(d, F.PW);
-  ok(b.serverText.includes(T.backupTerms), `§3.8 [지금 백업하기]: "${T.backupTerms}" — ${JSON.stringify(b.serverText.slice(0, 160))}`);
+  ok(b.serverText.includes(T.backupTerms), `§3.8 [백업 파일 만들기]: "${T.backupTerms}" — ${JSON.stringify(b.serverText.slice(0, 160))}`);
   okNow(!!b.file, '§6 동의 전에도 백업 파일은 만들어진다');
   const cl = await F.custLookupMs(page).catch(() => -1);
   ok(cl >= 0 && cl <= 1500, `B-1 동의 전에도 손님 셀프 조회(손님 화면에서 이름 찾기) — ${cl}ms`);
@@ -186,7 +186,7 @@ await R.scenario('later', async () => {
   const cb = page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="terms-open"]');
   ok((await cb.count()) === 1 && (await cb.innerText()).includes(T.cardBtn) && /btn-primary/.test((await cb.getAttribute('class')) || ''), `§3.5 진한 버튼 [${T.cardBtn}](terms-open)`);
   okNow((await page.locator('[data-a="relay-stop"]').count()) === 1, '§3.5 terms 카드에도 [자동 등록 중단](동의 없이도 해제할 권리)');
-  ok((await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, 'MF-4 terms: 설정 맨 위 [방식 바꾸기]도 있다(같은 해제 길로 가는 입구 하나 더)');
+  ok((await page.locator('.mode-row [data-a="mode-switch"]').count()) === 0 && (await page.locator('.mode-row').count()) === 1, 'L3 terms: 설정 맨 위 줄에 [방식 바꾸기]는 없다(해제는 카드의 [자동 등록 중단] 하나)');
   if (await cb.count()) { await cb.click(); ok(await waitTerms(page, 2000), '§6 카드의 [약관 확인하고 동의하기]가 창을 연다'); await termsWin(page).locator('[data-a="terms-later"]').click().catch(() => {}); await F.sleep(300); }
   // 서버가 필요한 버튼(가게 연락처 저장) → 창
   await F.openCard(page, 'contact');

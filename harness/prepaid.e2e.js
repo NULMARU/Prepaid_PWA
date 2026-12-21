@@ -184,8 +184,8 @@ async function resealChain(page) {
   });
 }
 
-// beta.55(A2): 이력 화면 [백업]·[지금 백업하기]는 선택창 → [이 기기에 저장] → 암호 창이다. 이 헬퍼는 '암호 없이'(평문 schemaVersion 3)를 고른다.
-//   (서버 단계가 있으면 그 결과와 상관없이 같은 선택창이 뜬다.) 다운로드 뒤의 "파일이 저장됐나요?"는 호출부가 답한다.
+// beta.55(A2): 이력 화면 [백업]·[백업 파일 만들기]는 선택창 → [이 기기에 저장] → 암호 창이다. 이 헬퍼는 '암호 없이'(평문 schemaVersion 3)를 고른다.
+//   (서버 단계가 있으면 그 결과와 상관없이 같은 선택창이 뜬다.) 다운로드 뒤의 "파일이 이 기기에 있나요?"는 호출부가 답한다.
 async function ownPlainBackupFromDialog(page) {
   await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="save"]', { timeout: 20000 });
   await page.locator('.choice-modal [data-a="choice-pick"][data-val="save"]').click();
@@ -273,6 +273,13 @@ async function storeSearchNameOnly(page, kind = 'setup') {
   await page.locator(old).click();
 }
 
+// LF-3(L3): [서버 백업에서 되찾기] — 설정의 [서버 백업] 카드에서 곧장 서버 갈래(예전 [되찾기] > [서버에서 되찾기]). 누르면 비교 창이 첫 창으로 뜬다.
+async function restoreFromCloudBtn(page) {
+  const tab = page.locator('[data-a="screen"][data-screen="settings"]');
+  if (await tab.count()) await tab.click().catch(() => {});
+  await openSettingsCard(page, 'cloud');
+  await page.locator('[data-a="cloud-restore"]').click();
+}
 // beta.27: 설정 화면의 카드 아코디언. 자주 쓰는 카드(등록·직원 목록)만 펼쳐져 있고 나머지는 접혀 있으며,
 //   접힌 카드의 본문은 **DOM에 없다**. 그래서 기존 시나리오가 접힌 카드 안의 버튼을 누르려면
 //   먼저 그 카드를 펼쳐야 한다 — 단언을 무르게 고치지 않고 조작 단계를 하나 더 밟는다.
@@ -538,14 +545,14 @@ async function runSearchOnboarding(browser, url, cors) {
     await assert(settingsText.includes('관할 지역: 서울특별시 광진구'), 'the settings auto-enrollment card should show the jurisdiction that was sent');
     await assert(await page.locator('[data-a="relay-find-store"]', { hasText: '우리 가게 등록' }).count() === 0, 'no duplicate "우리 가게 등록 (처음 한 번)" button may appear once onboarding registered the store');
     await assert(await page.locator('[data-a="relay-find-store"]', { hasText: '변경' }).count() === 1, 'the registered card should still offer a [변경] path');
-    // beta.40: [신청 확인하기] → [온라인 자동 등록]. 이 시점의 inbox-count 목은 404(구서버 호환) → 0건 취급.
+    // beta.40: [신청 확인하기] → [새 명단 확인하기]. 이 시점의 inbox-count 목은 404(구서버 호환) → 0건 취급.
     //   0건이면 흐린 모습(btn-idle)이되 **탭은 가능**해야 한다(폴링이 놓친 신청을 사장님이 직접 확인하는 탈출구 — 완전 disabled 금지).
     {
       const inboxBtn = page.locator('[data-a="relay-inbox"]');
-      await assert(await inboxBtn.count() === 1, 'the registered auto card must hold exactly one 온라인 자동 등록 button');
-      await assert((await inboxBtn.innerText()).includes('온라인 자동 등록'), 'the inbox button must be labeled 온라인 자동 등록 (구 신청 확인하기)');
-      await assert(((await inboxBtn.getAttribute('class')) || '').includes('btn-idle'), 'with zero pending requests the 온라인 자동 등록 button must look idle (btn-idle)');
-      await assert(await inboxBtn.isEnabled(), 'the idle 온라인 자동 등록 button must stay tappable (never hard-disabled)');
+      await assert(await inboxBtn.count() === 1, 'the registered auto card must hold exactly one 새 명단 확인하기 button');
+      await assert((await inboxBtn.innerText()).includes('새 명단 확인하기'), 'the inbox button must be labeled 새 명단 확인하기 (구 신청 확인하기)');
+      await assert(((await inboxBtn.getAttribute('class')) || '').includes('btn-idle'), 'with zero pending requests the 새 명단 확인하기 button must look idle (btn-idle)');
+      await assert(await inboxBtn.isEnabled(), 'the idle 새 명단 확인하기 button must stay tappable (never hard-disabled)');
     }
 
     // 재부팅: 이미 동기화된 기기는 자동 치유가 다시 돌지 않는다(register-key 추가 호출 0).
@@ -985,15 +992,15 @@ async function runSecurityHardening(browser, url, cors) {
       return !!(card && !card.querySelector('[data-a="export-key"]') && card.querySelector('[data-a="go-guard"]') && card.querySelector('.key-guard-line'));
     }), 'next to the fingerprint there must be a one-line pointer to 장부 지키기 (no separate key-backup button any more)');
     await assert(await count(page, '[data-a="export-key"]') === 0, 'no separate [내 열쇠 백업] button may remain anywhere (beta.55)');
-    // 접힌 채로도 "아직 안 함"이 읽혀야 한다 — 안내 줄의 ⚠️ 배지와 카드 요약은 **같은 사실**(암호 건 내 보관 백업을 한 적 없음)을 말한다.
+    // 접힌 채로도 "아직 안 함"이 읽혀야 한다 — 안내 줄의 ⚠️ 배지와 카드 요약은 **같은 사실**(암호 건 백업 파일을 한 적 없음)을 말한다.
     const keyWarnSync = await page.evaluate(() => {
       const line = document.querySelector('.key-guard-line');
       const head = document.querySelector('.fold-head[data-card="enroll-auto"] .section-kicker');
-      return { badge: !!(line && line.querySelector('.badge-count')), kicker: (head ? head.innerText : '').includes('내 보관 백업') };
+      return { badge: !!(line && line.querySelector('.badge-count')), kicker: (head ? head.innerText : '').includes('백업 파일') };
     });
     await assert(keyWarnSync.badge === keyWarnSync.kicker, `the ⚠️ badge on the key pointer and the collapsed 자동 등록 summary must agree (${JSON.stringify(keyWarnSync)})`);
     // ── beta.45(현장 지시 7 — "간단명료"): 카드는 위에서부터 **오늘 할 일 → 참고 → 위험** 순이다 ──
-    //   예전에는 열쇠 지문(참고 정보)이 맨 위였고, 매일 누르는 [온라인 자동 등록]이 그 아래였다.
+    //   예전에는 열쇠 지문(참고 정보)이 맨 위였고, 매일 누르는 [새 명단 확인하기]이 그 아래였다.
     //   앱이 익숙하지 않은 사장님은 화면 맨 위를 "지금 해야 하는 일"로 읽는다.
     const autoOrder = await page.evaluate(() => {
       const card = document.querySelector('.card.settings-card:has(.fold-head[data-card="enroll-auto"])');
@@ -1001,7 +1008,7 @@ async function runSecurityHardening(browser, url, cors) {
       return { store: y('.agency-current'), inbox: y('[data-a="relay-inbox"]'), fp: y('#keyFp'), stop: y('[data-a="relay-stop"]') };
     });
     await assert(autoOrder.store < autoOrder.inbox && autoOrder.inbox < autoOrder.fp && autoOrder.fp < autoOrder.stop,
-      `자동 등록 카드 order must read 등록된 가게 → 온라인 자동 등록 → 열쇠 지문 → 자동 등록 중단 (got ${JSON.stringify(autoOrder)})`);
+      `자동 등록 카드 order must read 등록된 가게 → 새 명단 확인하기 → 열쇠 지문 → 자동 등록 중단 (got ${JSON.stringify(autoOrder)})`);
 
     // ── ⑭ 잠금 중에는 개인키를 쓰는 자동 백업이 돌지 않는다 ──────────────────
     await page.locator('[data-a="screen"][data-screen="home"]').click();
@@ -1084,7 +1091,7 @@ async function runSecurityHardening(browser, url, cors) {
 
     await page.locator('[data-a="screen"][data-screen="settings"]').click();
     await openSettingsCard(page, 'enroll-auto');
-    await page.locator('[data-a="relay-inbox"]').click();
+    await page.locator('.settings-card [data-a="relay-inbox"]').click();
     await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
     const inboxHeaders = await page.evaluate(() => window.__inboxHeaders);
     await assert(inboxHeaders.length === 1 && inboxHeaders[0] === 'SECTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
@@ -1103,7 +1110,7 @@ async function runSecurityHardening(browser, url, cors) {
     await page.evaluate(() => { window.__inboxItems[0].summary.total_amount = 30000; window.__inboxItems[0].summary_id = 'sid-ok'; });
     await page.locator('.modal-actions [data-a="close-modal"]').click();
     await page.waitForTimeout(150);
-    await page.locator('[data-a="relay-inbox"]').click();
+    await page.locator('.settings-card [data-a="relay-inbox"]').click();
     await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
     await page.locator('[data-a="relay-approve"]').click();
     for (let i = 0; i < 60 && (await readDb(page)).employees.length <= empsBefore; i += 1) await page.waitForTimeout(200);
@@ -1122,7 +1129,7 @@ async function runSecurityHardening(browser, url, cors) {
       window.__inboxItems = [{ summary_id: 'sid-health', summary: { institution: '보안기관보건소', department: '총무과', restaurant_id: 'rid-sec-1', restaurant_name: '보안식당', year_month: '2026-09', total_amount: 30000, member_count: 2 },
         ciphertext: await window.__sealBlob([{ name: '보안가', dept: '총무과', amount: 10000 }, { name: '보안나', dept: '총무과', amount: 20000 }]), status: 'PENDING' }];
     });
-    await page.locator('[data-a="relay-inbox"]').click();
+    await page.locator('.settings-card [data-a="relay-inbox"]').click();
     await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
     await page.locator('[data-a="relay-approve"]').click();
     await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="rename"]', { timeout: 10000 });
@@ -1304,7 +1311,7 @@ async function runBeta52(browser, url, cors) {
     await page.locator('#enableGoBtn').click();   // LF-1: 처음 설정(약관·비밀번호)은 이미 끝났다 — 켜는 절차의 [켜기]
     await page.waitForSelector('[data-a="guide-dismiss"]');
 
-    // ── ① 가입 직후 안내 화면에서 [지금 백업하기] — 이 분기는 모달을 그리지 않는다 ──
+    // ── ① 가입 직후 안내 화면에서 [백업 파일 만들기] — 이 분기는 모달을 그리지 않는다 ──
     //   beta.55(A2): 열쇠를 따로 백업하는 버튼은 없다. 가게 열쇠는 '백업 암호'로 잠근 내 보관 파일에 장부와 함께 들어간다.
     //   beta.52의 암호 창 계약(오버레이·8자 사전 표시·두 번 입력·창 안 사유·비동기 렌더에도 값 유지·보기 토글·끝 공백)은 그대로 이 창이 진다.
     const dlgFrom = dialogs.length;
@@ -1367,7 +1374,7 @@ async function runBeta52(browser, url, cors) {
     const keyFile = JSON.parse(await fsp.readFile(keyPath, 'utf8'));
     await assert(keyFile.type === 'prepaid-pass-backup' && keyFile.kdf && keyFile.kdf.it === 600000, 'the downloaded file must be a password-locked backup (PBKDF2 600k)');
     await page.waitForSelector('#choiceTitle', { timeout: 8000 });
-    await assert((await page.locator('#choiceTitle').innerText()).trim() === '파일이 저장됐나요?', 'the app must ask whether the file is visible instead of claiming it was saved');
+    await assert((await page.locator('#choiceTitle').innerText()).trim() === '파일이 이 기기에 있나요?', 'the app must ask whether the file is visible instead of claiming it was saved');
     await page.locator('.choice-modal [data-a="choice-pick"][data-val="yes"]').click();
     await page.waitForTimeout(200);
     await assert(await count(page, '.pass-back') === 0, 'the passphrase box must close after saving');
@@ -1459,8 +1466,8 @@ async function runBeta52(browser, url, cors) {
     await assert(inboxCalls.length > beforeSettings, 'entering the settings screen must re-check the inbox count right away');
     await openSettingsCard(page, 'enroll-auto');
     {
-      const cls = (await page.locator('[data-a="relay-inbox"]').getAttribute('class')) || '';
-      await assert(cls.includes('btn-primary') && !cls.includes('btn-idle'), `with pending requests the 온라인 자동 등록 button must light up (got class ${JSON.stringify(cls)})`);
+      const cls = (await page.locator('.settings-card [data-a="relay-inbox"]').getAttribute('class')) || '';
+      await assert(cls.includes('btn-primary') && !cls.includes('btn-idle'), `with pending requests the 새 명단 확인하기 button must light up (got class ${JSON.stringify(cls)})`);
     }
     // 손님 화면에서는 알림을 미루고, 잠금을 풀 때 알린다
     inboxCount = 4;
@@ -2527,7 +2534,7 @@ async function runBeta55b(browser, url, cors) {
   return { passed, fails };
 }
 
-// ── beta.55 A2: 장부 지키기 — 서버 백업 v2(조각)·내 보관 백업(암호 건 파일)·되찾기 ───────────────────────────────
+// ── beta.55 A2: 장부 지키기 — 서버 백업 v2(조각)·백업 파일(암호 건 파일)·되찾기 ───────────────────────────────
 //   목 중계 서버는 계약(PROTOCOL §4.13)을 **강제**한다: 소유 증명 토큰 1회용(재사용 → 401·집계), gen 형식, seg_no 정수 0..999,
 //   조각 blob ≤ 400,000자, 머리 blob ≤ 1,000,000자, 머리(gen 포함)가 오면 다른 gen 조각을 같은 자리에서 지움, 구서버 모드(조각 API 404).
 //   예전 형식 파일은 수정 전 앱(beta.54 + A1a·A1b)의 실제 UI로 만든 harness/fixtures/beta54-*.json을 쓴다.
@@ -2828,7 +2835,7 @@ async function runBeta55c(browser, url, cors) {
       relay.st.log.length = 0; const ch0 = relay.st.challenges;
       await page.locator('[data-a="backup-now"]').first().click();
       const title = await choiceTitle(page);
-      await check(title === '백업했어요. 내 보관용도 남길까요?', `after a successful server backup the dialog must ask about an own copy (got ${JSON.stringify(title)})`);
+      await check(title === '백업했어요. 백업 파일도 남길까요?', `after a successful server backup the dialog must ask about an own copy (got ${JSON.stringify(title)})`);
       const opts = await page.$$eval('.choice-modal [data-a="choice-pick"]', bs => bs.map(b => ({ v: b.dataset.val, t: b.innerText.replace(/\s+/g, ' ').trim(), primary: b.classList.contains('btn-primary') })));
       await check(opts.length === 3 && opts[0].v === 'share' && opts[0].primary && opts[1].v === 'save' && opts[2].v === 'none' && opts[2].t.includes('서버 백업만 할게요') && opts.filter(o => o.primary).length === 1,
         `the dialog must offer ① 카톡·메일로 보내기(primary) ② 이 기기에 저장 ③ 서버 백업만 할게요 (got ${JSON.stringify(opts)})`);
@@ -2848,7 +2855,7 @@ async function runBeta55c(browser, url, cors) {
       const box = await page.locator('#guardState').innerText();
       // beta.60(가-1): 이 가게는 아직 백업 암호를 정하지 않았다 — 서버 경고가 걷힌 자리에는 "백업 암호를 아직 정하지 않았어요"(사실)가 선다.
       //   서버 쪽은 조용해야 한다: 서버 실패·멈춤 문장이 없고 '오늘'이 보인다. 백업 암호를 정한 뒤(⑫ 이후)의 '✓ 안전' 문장은 아래 단계가 본다.
-      await check(!box.includes('서버 백업이') && box.includes('서버 자동 백업 (매주)') && box.includes('오늘') && (box.includes('장부가 안전하게 보관돼 있어요') || box.startsWith('⚠ 백업 암호를 아직 정하지 않았어요')), `after success the server part of the status box must be calm and say 오늘 (got ${JSON.stringify(box)})`);
+      await check(!box.includes('서버 백업이') && box.includes('서버 백업 (매주)') && box.includes('오늘') && (box.includes('장부가 안전하게 보관돼 있어요') || box.startsWith('⚠ 백업 암호를 아직 정하지 않았어요')), `after success the server part of the status box must be calm and say 오늘 (got ${JSON.stringify(box)})`);
       await shot(page, 'card-normal-390');
       await page.locator('[data-a="screen"][data-screen="home"]').click();
       await check((await page.locator('.guard-banner').count()) === 0 || !(await page.locator('.guard-banner').innerText()).includes('서버 백업'), 'the server-backup home banner must go away after a successful backup');
@@ -2878,10 +2885,10 @@ async function runBeta55c(browser, url, cors) {
       await resealChain(page);
       await reloadUnlock(page);
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click();
-      await choiceTitle(page);
-      await check((await page.locator('.choice-modal [data-val="cloud"]').count()) === 1 && (await page.locator('.choice-modal [data-val="file"]').count()) === 1, 'a registered shop must be offered 서버에서 / 파일에서 되찾기');
-      await pick(page, 'cloud');
+      // LF-3(L3): [되찾기] 선택창이 둘로 나뉘었다 — 서버 갈래는 [서버 백업] 카드의 [서버 백업에서 되찾기], 파일 갈래는 [백업 파일로 되찾기](창 없이 곧장 파일 고르기)
+      await check((await page.locator('[data-a="guard-restore"]').count()) === 1, 'the ledger card offers [백업 파일로 되찾기]');
+      await restoreFromCloudBtn(page);
+      await check((await page.locator('.choice-modal [data-val="cloud"]').count()) === 0, 'a registered shop reaches the server backup from its own [서버 백업에서 되찾기] button (no "어디에서 되찾을까요?" window)');
       let t = await choiceTitle(page); let txt = await choiceText(page);
       const prim = await page.$$eval('.choice-modal [data-a="choice-pick"].btn-primary', bs => bs.map(b => b.dataset.val));
       await check(t.includes('거래가 적은 백업') && txt.includes('지금 10건') && txt.includes('백업 9건') && txt.includes('지금 3명') && txt.includes('백업 3명') && txt.includes('백업 시각') && JSON.stringify(prim) === '["cancel"]',
@@ -2890,7 +2897,7 @@ async function runBeta55c(browser, url, cors) {
       await pick(page, 'cancel');
       await check((await readDb(page)).transactions.length === 10, 'cancelling the restore must leave the ledger untouched');
       const dl0 = A.downloads.length;
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       t = await choiceTitle(page); await pick(page, 'go');
       t = await choiceTitle(page);
       txt = await choiceText(page);
@@ -2952,7 +2959,7 @@ async function runBeta55c(browser, url, cors) {
       await goGuard(page);
       await page.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(page);
-      await check(t === '백업했어요. 내 보관용도 남길까요?' && relay.st.rate429 === 0 && relay.st.log.some(e => e.t === 'head'), `two 429 rate_limited answers must be waited out and the backup must still finish (title ${JSON.stringify(t)}, left ${relay.st.rate429})`);
+      await check(t === '백업했어요. 백업 파일도 남길까요?' && relay.st.rate429 === 0 && relay.st.log.some(e => e.t === 'head'), `two 429 rate_limited answers must be waited out and the backup must still finish (title ${JSON.stringify(t)}, left ${relay.st.rate429})`);
       await pick(page, 'none');
     });
 
@@ -2969,8 +2976,8 @@ async function runBeta55c(browser, url, cors) {
       await check(st.failSince > 0 && st.lastError === 'internal', `the failure must be recorded (got ${JSON.stringify(st)})`);
       await check((await page.locator('#guardState.warn').count()) === 1, 'the status box must show the failure');
       const cur = await metaOf(page); const old = Date.now() - 10 * DAY;
-      // 1.0(I2, §2.4-2·5): 내 보관 백업이 서버 성공보다 새것이고 아직 7일 안이면 장부는 파일로 지켜지고 있어 홈 배너가 서지 않는다 —
-      //   "서버도 파일도 10일 넘게 못 남긴" 가게로 만든다(내 보관 백업 시각도 10일 전으로).
+      // 1.0(I2, §2.4-2·5): 백업 파일이 서버 성공보다 새것이고 아직 7일 안이면 장부는 파일로 지켜지고 있어 홈 배너가 서지 않는다 —
+      //   "서버도 파일도 10일 넘게 못 남긴" 가게로 만든다(백업 파일 시각도 10일 전으로).
       //   또 "그 뒤 새 기록"이 있어야 백업 알림 대상이다(7일 규칙 — 이 블록의 씨앗 거래는 20일 전) → 5일 전 충전 한 건을 더한다.
       await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState, { lastOkAt: old, failSince: old, lastTryAt: Date.now() }), lastCloudBackupAt: old, lastBackupAt: old - 60000 },
         transactions: [tx('c-tfd', 'c-e2', 'topup', 1000, 0, { createdAt: Date.now() - 5 * DAY, reason: '추가 선입금' })] });
@@ -2990,13 +2997,13 @@ async function runBeta55c(browser, url, cors) {
       const before = await readDb(page);
       await page.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(page);
-      await check(t === '백업했어요. 내 보관용도 남길까요?', `an old server must still get a backup (got ${JSON.stringify(t)})`);
+      await check(t === '백업했어요. 백업 파일도 남길까요?', `an old server must still get a backup (got ${JSON.stringify(t)})`);
       await pick(page, 'none');
       const head = relay.st.log.find(e => e.t === 'head');
       await check(!!head && head.gen === null && !relay.st.log.some(e => e.t === 'seg'), `on an old server the app must fall back to one v1 blob without gen (got ${JSON.stringify(relay.st.log)})`);
       const m = await metaOf(page);
       await check(m.cloudBackupState && m.cloudBackupState.mode === 'v1' && !m.cloudBackupState.failSince, 'the v1 fallback must be recorded as a success');
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       const t2 = await choiceTitle(page);
       await check(t2 === '이 백업으로 되돌릴까요?', `restoring the same-size v1 backup asks normally (got ${JSON.stringify(t2)})`);
       await pick(page, 'go'); await choiceTitle(page); await pick(page, 'ok');
@@ -3006,14 +3013,14 @@ async function runBeta55c(browser, url, cors) {
       relay.st.mode = 'v2';
     });
 
-    // ── ⑧ 내 보관 백업 — 처음엔 백업 암호를 두 번 정한다(8자·불일치는 창 안에서 거절) → 암호 건 파일(600k·gzip·열쇠 포함) ──
+    // ── ⑧ 백업 파일 — 처음엔 백업 암호를 두 번 정한다(8자·불일치는 창 안에서 거절) → 암호 건 파일(600k·gzip·열쇠 포함) ──
     await guard('own-save-first', async () => {
       await goGuard(page);
       await page.locator('[data-a="backup-now"]').click();
       await choiceTitle(page); await pick(page, 'save');
       await page.waitForSelector('#keyPass1', { timeout: 8000 });
       const title = (await page.locator('#keyPassTitle').innerText()).trim();
-      await check(title.includes('백업 암호 정하기') && (await page.locator('#keyPass2').count()) === 1 && (await page.locator('#keyPassPlain').count()) === 1 && (await page.locator('#keyPassOk').innerText()).includes('잠가서 저장하기'),
+      await check(title.includes('백업 암호 정하기') && (await page.locator('#keyPass2').count()) === 1 && (await page.locator('#keyPassPlain').count()) === 1 && (await page.locator('#keyPassOk').innerText()).includes('잠가서 두기'),
         `the first own backup must ask to SET the backup password twice with a "암호 없이" option (title ${JSON.stringify(title)})`);
       await shot(page, 'pass-dialog-390');
       await page.locator('#keyPass1').fill('short'); await page.locator('#keyPass2').fill('short');
@@ -3031,7 +3038,7 @@ async function runBeta55c(browser, url, cors) {
         `right after setting the backup password the app must show it and ask the owner to write it down before making the file (got ${JSON.stringify(tw)})`);
       await pick(page, 'ok');
       const t = await choiceTitle(page);
-      await check(t === '파일이 저장됐나요?' && (await choiceText(page)).includes('이 파일은 백업 암호로 열려요'), `after downloading, the app must ask whether the file is visible (with the written-password reminder) instead of claiming it was saved (got ${JSON.stringify(t)})`);
+      await check(t === '파일이 이 기기에 있나요?' && (await choiceText(page)).includes('이 파일은 백업 암호로 열려요'), `after downloading, the app must ask whether the file is visible (with the written-password reminder) instead of claiming it was saved (got ${JSON.stringify(t)})`);
       const d = A.downloads[dl0];
       passFileName1 = d && d.suggestedFilename();
       await check(/^밥장부백업_\d{4}-\d{2}-\d{2}\.json$/.test(passFileName1 || ''), `the own backup file name (got ${passFileName1})`);
@@ -3047,7 +3054,7 @@ async function runBeta55c(browser, url, cors) {
         'confirming the file must stamp lastBackupAt and myKeyBackedUpAt; the device keeps a verifier and (beta.59) a device-key-locked copy of the password — never the plain text');
       await check((await page.locator('#guardPassNote').innerText()).includes('백업 암호는 종이에 적어 보관하세요'), 'once a backup password exists the guard card must keep reminding the owner to keep it written down');
       const bk = await page.locator('#guardState').innerText();
-      await check(bk.includes('내 보관 백업') && bk.includes('오늘'), `the status box must show 내 보관 백업 오늘 (got ${JSON.stringify(bk)})`);
+      await check(bk.includes('백업 파일') && bk.includes('오늘'), `the status box must show 백업 파일 오늘 (got ${JSON.stringify(bk)})`);
     });
 
     // ── ⑨ 두 번째부터는 묻지 않는다(beta.59 — 기기가 암호를 기억). 예전 기기(검증자만 있음)의 "한 번만 넣기"·틀린 암호는
@@ -3059,7 +3066,7 @@ async function runBeta55c(browser, url, cors) {
       await check((await choiceText(page)).includes('암호 없이 파일 만들기') && (await page.locator('.choice-modal .choice-actions [data-a="choice-pick"]').count()) === 3, 'once the password is remembered the choice must still be three buttons, with the no-password path as a text link below');
       await pick(page, 'save');
       const t = await choiceTitle(page);
-      await check(t === '파일이 저장됐나요?' && (await page.locator('#keyPass1').count()) === 0 && A.downloads.length === dl0 + 1, `once set, the backup password must not be asked again — the file is made straight away (got ${JSON.stringify(t)})`);
+      await check(t === '파일이 이 기기에 있나요?' && (await page.locator('#keyPass1').count()) === 0 && A.downloads.length === dl0 + 1, `once set, the backup password must not be asked again — the file is made straight away (got ${JSON.stringify(t)})`);
       const f = JSON.parse(await fsp.readFile(await A.downloads[dl0].path(), 'utf8'));
       await check(f.type === 'prepaid-pass-backup', 'the unasked backup must still be a password-locked file');
       await pick(page, 'yes');
@@ -3193,7 +3200,7 @@ async function runBeta55c(browser, url, cors) {
       const r1 = await runCloud();
       relay.st.failHead = false;
       await check(!!r1.err && relay.st.log.some(e => e.t === 'seg') && relay.st.log.some(e => e.t === 'headfail'), `A3-1 setup: the open segment must be re-uploaded and then the head must fail (got ${JSON.stringify({ r1, log: relay.st.log.map(e => e.t) })})`);
-      await goGuard(page); await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await goGuard(page); await restoreFromCloudBtn(page);
       const t = await choiceTitle(page); const txt = await choiceText(page);
       await check(!/되찾지 못했어요/.test(t) && txt.includes(`백업 ${n0}건`), `A3-1 an interrupted incremental backup must leave the previous server backup restorable (${n0}건), never refuse it as corrupt (got ${JSON.stringify(t + ' / ' + txt.replace(/\s+/g, ' ').slice(0, 160))})`);
       await pick(page, /되찾지 못했어요/.test(t) ? 'ok' : 'cancel');
@@ -3211,7 +3218,7 @@ async function runBeta55c(browser, url, cors) {
       const head = relay.st.log.filter(e => e.t === 'head').pop();
       await check(ok.ok && head && head.gen === gens[0] && !(await page.evaluate(() => window.__prepaidTestHooks.cloudState())).pendingGen, `A3-2 the next successful run must finish that same gen and forget it (got ${JSON.stringify({ ok, head })})`);
     });
-    // ── A3-3 등록된 가게인데 암호 건 내 보관 백업(열쇠 포함)을 한 번도 안 했으면 서버 백업이 '오늘'이어도 ✓가 아니다 — 상자·접힌 요약·홈 배너가 같은 문장 ──
+    // ── A3-3 등록된 가게인데 암호 건 백업 파일(열쇠 포함)을 한 번도 안 했으면 서버 백업이 '오늘'이어도 ✓가 아니다 — 상자·접힌 요약·홈 배너가 같은 문장 ──
     await guard('a3-key-honesty', async () => {
       const keep = (await metaOf(page)).myKeyBackedUpAt;
       await putAll(page, { meta: { myKeyBackedUpAt: null } }); await reloadUnlock(page);
@@ -3226,10 +3233,10 @@ async function runBeta55c(browser, url, cors) {
         `A3-3 server-only + key never saved: box, folded summary and home banner must say the same key warning (box ${JSON.stringify(boxHead)}, kicker ${JSON.stringify(kicker)}, banner ${JSON.stringify(bHead)})`);
       await putAll(page, { meta: { myKeyBackedUpAt: keep || Date.now() } }); await reloadUnlock(page);
     });
-    // ── A3-4 서버 자동 백업이 켜져 있는데 8일 넘게 못 올라갔으면(오프라인이라 실패 기록조차 없어도) ✓가 아니다 ──
+    // ── A3-4 서버 백업이 켜져 있는데 8일 넘게 못 올라갔으면(오프라인이라 실패 기록조차 없어도) ✓가 아니다 ──
     await guard('a3-cloud-stale', async () => {
       const cur = await metaOf(page); const fp = await page.evaluate(() => window.__prepaidTestHooks.ledgerFp()); const old = Date.now() - 25 * DAY;
-      // 1.0(I2, §2.4-2): 내 보관 백업이 7일 안이면 장부는 파일로 지켜져 홈 배너가 서지 않는다 — "서버도 파일도 오래된" 가게로 본다(상자 = 배너 계약 그대로).
+      // 1.0(I2, §2.4-2): 백업 파일이 7일 안이면 장부는 파일로 지켜져 홈 배너가 서지 않는다 — "서버도 파일도 오래된" 가게로 본다(상자 = 배너 계약 그대로).
       const ownKeep = cur.lastBackupAt;
       await putAll(page, { meta: { cloudBackupState: Object.assign({}, cur.cloudBackupState || {}, { lastOkAt: old, fp, failSince: 0, lastTryAt: 0 }), lastCloudBackupAt: old, lastBackupAt: old - 60000 } });
       relay.st.log.length = 0; await reloadUnlock(page); await page.waitForTimeout(600);
@@ -3258,7 +3265,7 @@ async function runBeta55c(browser, url, cors) {
       await pick(page, 'save'); await page.waitForSelector('#keyPass1'); await shot(page, 'pass-dialog-1024');
       await page.locator('[data-a="pass-cancel"]').click();
       await putAll(page, { transactions: [tx('c-t11', 'c-e1', 'topup', 500, 11)] }); await resealChain(page); await reloadUnlock(page);
-      await goGuard(page); await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud'); await choiceTitle(page); await shot(page, 'restore-fewer-1024');
+      await goGuard(page); await restoreFromCloudBtn(page); await choiceTitle(page); await shot(page, 'restore-fewer-1024');
       await pick(page, 'cancel');
       await page.setViewportSize({ width: 390, height: 844 });
     }
@@ -3305,7 +3312,7 @@ async function runBeta55c(browser, url, cors) {
       await check(ch.ok && ch.broken === 0, `the restored ledger must verify on the new tablet (got ${JSON.stringify(ch)})`);
       // 가져온 열쇠로 서버 백업을 실제로 열 수 있다(소유 증명 + 복호)
       await goGuard(B.page);
-      await B.page.locator('[data-a="guard-restore"]').click(); await choiceTitle(B.page); await pick(B.page, 'cloud');
+      await restoreFromCloudBtn(B.page);
       const t3 = await choiceTitle(B.page);
       await check(t3 === '이 백업으로 되돌릴까요?' || t3.includes('거래가 적은'), `the imported key must open the server backup on the new tablet (got ${JSON.stringify(t3)})`);
       await pick(B.page, 'cancel');
@@ -3404,17 +3411,16 @@ async function runBeta55c(browser, url, cors) {
       relay.st.log.length = 0;
       await goGuard(p);
       const box = await p.locator('#guardState').innerText();
-      await check(!box.includes('서버 자동 백업') && box.includes('가게를 등록하면 서버에도 자동 보관돼요') && (await p.locator('[data-a="toggle-auto-cloud"]').count()) === 0 && (await p.locator('[data-a="cloud-backup-delete"]').count()) === 0 && (await p.locator('.settings-card [disabled]').count()) === 0,
+      await check(!box.includes('서버 백업') && !box.includes('가게를 등록하면 서버에도') && (await p.locator('[data-a="toggle-auto-cloud"]').count()) === 0 && (await p.locator('[data-a="cloud-backup-delete"]').count()) === 0 && (await p.locator('.settings-card [disabled]').count()) === 0,
         `an unregistered shop must see one reason line instead of the server row, no server links and no grey disabled buttons (got ${JSON.stringify(box)})`);
       await shot(p, 'card-unregistered-390');
       await p.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(p);
       const vals = await p.$$eval('.choice-modal [data-a="choice-pick"]', bs => bs.map(b => b.dataset.val + ':' + b.innerText.replace(/\s+/g, ' ').trim()));
-      await check(t === '내 보관용 백업을 남겨요' && vals.length === 3 && vals[2] === 'none:취소' && relay.st.log.length === 0, `an unregistered shop gets only the two own-copy choices and no server call (got ${JSON.stringify({ t, vals, log: relay.st.log })})`);
+      await check(t === '백업 파일을 남겨요' && vals.length === 3 && vals[2] === 'none:취소' && relay.st.log.length === 0, `an unregistered shop gets only the two own-copy choices and no server call (got ${JSON.stringify({ t, vals, log: relay.st.log })})`);
       await pick(p, 'none');
-      await p.locator('[data-a="guard-restore"]').click(); await choiceTitle(p);
-      await check((await p.locator('.choice-modal [data-val="cloud"]').count()) === 0, 'an unregistered shop is not offered 서버에서 되찾기');
-      await pick(p, 'cancel');
+      // LF-3(L3): 등록하지 않은 가게에는 [서버 백업] 카드 자체가 없다 — [백업 파일로 되찾기]는 창 없이 곧장 파일 고르기
+      await check((await p.locator('.fold-head[data-card="cloud"]').count()) === 0 && (await p.locator('[data-a="cloud-restore"]').count()) === 0, 'an unregistered shop has no [서버 백업] card (no 서버 백업에서 되찾기)');
       // 예전 '내 열쇠 백업' 파일(12만 회) — 다른 열쇠가 이미 있고 거래가 있으므로 묻는다
       await p.locator('#restoreFile').setInputFiles({ name: 'beta54-key.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(keyFx), 'utf8') });
       await p.waitForSelector('#keyPass1', { timeout: 8000 });
@@ -3458,7 +3464,7 @@ async function runBeta55c(browser, url, cors) {
         req.onsuccess = () => { const tx = req.result.transaction(['meta'], 'readwrite'); tx.objectStore('meta').put({ key: 'lastCloudBackupAt', value: t }); tx.oncomplete = () => resolve(true); tx.onerror = () => reject(tx.error); }; }), Date.now());
       await p.reload({ waitUntil: 'load' }); await unlockPin(p); await awaitUnlocked(p);
       await goGuard(p);
-      await p.locator('[data-a="guard-restore"]').click(); await choiceTitle(p); await pick(p, 'cloud');
+      await restoreFromCloudBtn(p);
       await choiceTitle(p); await pick(p, 'go'); await choiceTitle(p); await pick(p, 'ok');
       db = await readDb(p);
       d = diffRecs(plainFx.payload.transactions, db.transactions, []);
@@ -3604,7 +3610,7 @@ async function runBeta62(browser, url, cors) {
   };
   const restoreFromServer = async (page) => {
     await goGuard(page);
-    await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+    await restoreFromCloudBtn(page);
     const askTitle = await choiceTitle(page); const ask = await choiceText(page);
     await pick(page, 'go');
     const doneTitle = await choiceTitle(page); const done = await choiceText(page);
@@ -3656,7 +3662,7 @@ async function runBeta62(browser, url, cors) {
       await goGuard(page);
       await page.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(page); const txt = await choiceText(page);
-      await check(t === '백업했어요. 내 보관용도 남길까요?' && txt.includes('서명 그림 포함'), `the backup dialog must say the server copy now includes signature images (got ${JSON.stringify(t + ' / ' + txt.slice(0, 200))})`);
+      await check(t === '백업했어요. 백업 파일도 남길까요?' && txt.includes('서명 그림 포함'), `the backup dialog must say the server copy now includes signature images (got ${JSON.stringify(t + ' / ' + txt.slice(0, 200))})`);
       await pick(page, 'none');
       const log = segLog();
       const sigUp = relay.st.log.filter(e => e.t === 'seg' && e.n >= 500);
@@ -3722,7 +3728,7 @@ async function runBeta62(browser, url, cors) {
         relay.st.log.length = 0;
         await goGuard(page); await page.locator('[data-a="backup-now"]').click();
         const t = await choiceTitle(page); const txt = await choiceText(page);
-        await check(t === '백업했어요. 내 보관용도 남길까요?' && txt.includes('서명 그림 1건은 아직 서버에 못 올렸어요'), `${mode}: a failing signature upload must not fail the ledger backup, and the dialog must say one signature is not on the server yet (got ${JSON.stringify(t + ' / ' + txt.slice(0, 260))})`);
+        await check(t === '백업했어요. 백업 파일도 남길까요?' && txt.includes('서명 그림 1건은 아직 서버에 못 올렸어요'), `${mode}: a failing signature upload must not fail the ledger backup, and the dialog must say one signature is not on the server yet (got ${JSON.stringify(t + ' / ' + txt.slice(0, 260))})`);
         await pick(page, 'none');
         const hobj = await openBlob(page, relay.st.head.get(RID).blob);
         const last = (hobj.sigSegs || []).find(s => s.n === lastSig);
@@ -3892,7 +3898,7 @@ async function runBeta62(browser, url, cors) {
         `the new app's next backup puts every signature segment back (got ${JSON.stringify(segLog())})`);
     });
 
-    // ── ⑨ 내 보관 백업(암호 없이 = schemaVersion 3) 파일은 예전 그대로 — 서명 그림 포함, 같은 키·같은 거래 바이트 ──
+    // ── ⑨ 백업 파일(암호 없이 = schemaVersion 3) 파일은 예전 그대로 — 서명 그림 포함, 같은 키·같은 거래 바이트 ──
     await guard('own-file-unchanged', async () => {
       const ref = await readDb(page);
       await goGuard(page);
@@ -3937,7 +3943,7 @@ async function runBeta62(browser, url, cors) {
       relay.st.log.length = 0;
       await goGuard(p); await p.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(p); const txt = await choiceText(p);
-      await check(t === '백업했어요. 내 보관용도 남길까요?' && txt.includes('서명 그림 일부는 서버에 못 올렸어요 — 내 보관 백업을 해 주세요.'), `when the server says "quota full" on a signature segment the ledger backup still finishes and says so (got ${JSON.stringify(t + ' / ' + txt.slice(0, 260))})`);
+      await check(t === '백업했어요. 백업 파일도 남길까요?' && txt.includes('서명 그림 일부는 서버에 못 올렸어요 — 백업 파일을 만들어 주세요.'), `when the server says "quota full" on a signature segment the ledger backup still finishes and says so (got ${JSON.stringify(t + ' / ' + txt.slice(0, 260))})`);
       await pick(p, 'none');
       const st = await p.evaluate(() => window.__prepaidTestHooks.cloudState());
       const hobj = await openBlob(p, relay.st.head.get(RQ).blob);
@@ -3947,7 +3953,7 @@ async function runBeta62(browser, url, cors) {
         `the learned cap is remembered and the head lists only signature segments that really hold data (got ${JSON.stringify({ why: st.sigWhy, cap: st.sigCap, left: st.sigLeft, list: hobj.sigSegs })})`);
       await check(totalChars <= Math.floor(st.sigCap / 2) + ledChars && segsNow.filter(x => x.n >= 500 && !(hobj.sigSegs || []).some(s => s.n === x.n)).every(x => x.size < 100),
         `signature segments beyond the half-of-cap budget are overwritten by tiny placeholders so the ledger keeps room (total ${totalChars}, sizes ${JSON.stringify(segsNow.map(x => x.n + ':' + x.size))})`);
-      await check((await p.locator('#guardSigNote').innerText()).includes('서명 그림 일부는 서버에 못 올렸어요 — 내 보관 백업을 해 주세요.'), 'the status box says some signature images could not go to the server — make an own backup');
+      await check((await p.locator('#guardSigNote').innerText()).includes('서명 그림 일부는 서버에 못 올렸어요 — 백업 파일을 만들어 주세요.'), 'the status box says some signature images could not go to the server — make an own backup');
       // 장부가 자라서 장부 조각이 상한에 닿는 경우: 서명 조각을 먼저 비우고 장부를 올린다(장부 백업은 성공).
       const st2 = await p.evaluate(() => window.__prepaidTestHooks.cloudState());
       await putAll(p, { meta: { cloudBackupState: Object.assign({}, st2, { sigCap: 0 }) } });
@@ -3966,7 +3972,7 @@ async function runBeta62(browser, url, cors) {
       const firstQuota = lg.findIndex(x => /^segquota\d+$/.test(x) && Number(x.slice(8)) < 500);
       const trimAt = relay.st.log.findIndex((e, i) => i > firstQuota && e.t === 'seg' && e.n >= 500 && e.size < 100);
       const ledOk = relay.st.log.findIndex((e, i) => i > trimAt && e.t === 'seg' && e.n < 500 && e.size > 100);
-      await check(t2 === '백업했어요. 내 보관용도 남길까요?' && firstQuota >= 0 && trimAt > firstQuota && ledOk > trimAt && relay.st.log.some(e => e.t === 'head'),
+      await check(t2 === '백업했어요. 백업 파일도 남길까요?' && firstQuota >= 0 && trimAt > firstQuota && ledOk > trimAt && relay.st.log.some(e => e.t === 'head'),
         `a ledger segment blocked by "quota full" must free the signature segments first and then go up — the ledger backup succeeds (title ${JSON.stringify(t2)}, log ${JSON.stringify(lg)})`);
       await pick(p, 'none');
       const hq = await openBlob(p, relay.st.head.get(RQ).blob);
@@ -4297,10 +4303,10 @@ async function runBeta60a(browser, url, cors) {
       await q.locator('[data-a="pin-forgot-cancel"]').click();
       await setTimers(q, { recoveryGate: 60000 });
     });
-    // 가-1: 자료가 있는데 백업 암호를 정한 적 없으면 상자·홈 배너가 같은 문장으로 알리고 [지금 백업하기]로 이어진다.
+    // 가-1: 자료가 있는데 백업 암호를 정한 적 없으면 상자·홈 배너가 같은 문장으로 알리고 [백업 파일 만들기]로 이어진다.
     await guard('nopass-banner', async () => {
       // 1.0(I2, §2.4-4·§9.2): 백업이 한 번도 없는 가게는 '⚠ 아직 백업이 한 번도 없어요'가 먼저이고 홈 배너는 첫 기록 7일 뒤부터다(이 씨앗은 5일 전).
-      //   이 단언은 "백업 암호 없음" 문장을 보므로, 암호 없이 남긴 내 보관 백업이 하루 전에 한 번 있었던 가게로 만든다.
+      //   이 단언은 "백업 암호 없음" 문장을 보므로, 암호 없이 남긴 백업 파일이 하루 전에 한 번 있었던 가게로 만든다.
       await putAll(q, { meta: { lastBackupAt: Date.now() - DAY } });
       await q.reload({ waitUntil: 'load' });
       await unlockPin(q);
@@ -4309,7 +4315,7 @@ async function runBeta60a(browser, url, cors) {
       const head = (await q.locator('.guard-banner strong').innerText()).trim();
       const bt = await q.locator('.guard-banner').innerText();
       await check(head === '⚠ 백업 암호를 아직 정하지 않았어요' && bt.includes('화면잠금 비밀번호를 잊으면 장부를 되찾을 수 없어요') && (await q.locator('.guard-banner[data-a="backup-now"]').count()) === 1,
-        `the home banner must warn about the missing backup password and lead to [지금 백업하기] (got ${JSON.stringify(bt)})`);
+        `the home banner must warn about the missing backup password and lead to [백업 파일 만들기] (got ${JSON.stringify(bt)})`);
       await q.locator('[data-a="screen"][data-screen="settings"]').click();
       await openSettingsCard(q, 'ledger');
       const box = (await q.locator('#guardState > b').innerText()).trim();
@@ -4317,7 +4323,7 @@ async function runBeta60a(browser, url, cors) {
       await q.locator('[data-a="screen"][data-screen="home"]').click();
       await q.locator('.guard-banner').click({ position: { x: 30, y: 30 } });
       const t = await choiceTitle(q);
-      await check(t.includes('내 보관용 백업을 남겨요'), `tapping the banner must open the [지금 백업하기] choice (got ${JSON.stringify(t)})`);
+      await check(t.includes('백업 파일을 남겨요'), `tapping the banner must open the [백업 파일 만들기] choice (got ${JSON.stringify(t)})`);
       await pick(q, 'none');
       await q.locator('[data-a="screen"][data-screen="settings"]').click();
       await openSettingsCard(q, 'ledger');
@@ -4573,7 +4579,7 @@ async function runBeta60b(browser, url, cors) {
       }, { sid2: sid, dept2: dept, items2: items, rid: RID, org: ORG });
       await goSettings();
       await openSettingsCard(page, 'enroll-auto');
-      await page.locator('[data-a="relay-inbox"]').click();
+      await page.locator('.settings-card [data-a="relay-inbox"]').click();
       await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
       const before = dialogs.length;
       const n0 = (await readDb(page)).transactions.length;
@@ -4751,7 +4757,7 @@ async function runBeta60c(browser, url, cors) {
     // ── (A) 서버에서 되찾기: 같은 기기는 가게 전화를 지키고, 전화가 없는 기기는 빈 칸(오류 없음) ──
     await guard('shoptel-restore', async () => {
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       let t = await choiceTitle(page); await pick(page, 'go');
       t = await choiceTitle(page);
       await check(t === '되찾기를 마쳤어요', `a same-device server restore must finish (got ${JSON.stringify(t)})`);
@@ -4760,7 +4766,7 @@ async function runBeta60c(browser, url, cors) {
       await putAll(page, { delMeta: ['shopTel'] });
       await reloadUnlock(page);
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       await choiceTitle(page); await pick(page, 'go');
       t = await choiceTitle(page);
       await check(t === '되찾기를 마쳤어요' && A.problems.length === 0, `a device without a shop phone must restore without error (got ${JSON.stringify(t)}, errors ${JSON.stringify(A.problems)})`);
@@ -4817,7 +4823,7 @@ async function runBeta60c(browser, url, cors) {
       await goGuard(page);
       await page.locator('[data-a="backup-now"]').click();
       const t = await choiceTitle(page); const txt = await choiceText(page);
-      await check(t.startsWith('서버에는 올리지 못했어요') && txt.includes('서버 백업 자리가 가득 찼어요') && txt.includes('내 보관용 파일'), `backup_quota_exceeded must be explained (got ${JSON.stringify(txt.replace(/\s+/g, ' ').slice(0, 200))})`);
+      await check(t.startsWith('서버에는 올리지 못했어요') && txt.includes('서버 백업 자리가 가득 찼어요') && txt.includes('파일을 꼭 남겨'), `backup_quota_exceeded must be explained (got ${JSON.stringify(txt.replace(/\s+/g, ' ').slice(0, 200))})`);
       await pick(page, 'none');
       const box = await page.locator('#guardState').innerText();
       await check(box.includes('서버 백업 자리가 가득 찼어요'), `the box must keep the quota reason (got ${JSON.stringify(box.slice(0, 200))})`);
@@ -4834,7 +4840,7 @@ async function runBeta60c(browser, url, cors) {
       await page.waitForFunction(() => true, null);
       const t0 = Date.now(); while (!relay.st.log.some(e => e.t === 'segstart') && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 50));
       await check(relay.st.log.some(e => e.t === 'segstart'), 'setup: an upload must be in flight');
-      await goGuard(page);
+      await goGuard(page); await openSettingsCard(page, 'cloud');   // LF-3: 서버 백업 지우기는 [서버 백업] 카드에 있다
       await page.locator('[data-a="cloud-backup-delete"]').click();
       await choiceTitle(page); await pick(page, 'del');
       const t1 = Date.now(); while (!relay.st.log.some(e => e.t === 'delete') && Date.now() - t1 < 20000) await new Promise(r => setTimeout(r, 50));
@@ -4859,7 +4865,7 @@ async function runBeta60c(browser, url, cors) {
       await page.evaluate(() => { window.__cloudDeleteWaitMs = 2000; window.__relayTimeoutMs = 600000; window.__b60hang = window.__prepaidTestHooks.relayBackupSilent(); });
       const t0 = Date.now(); while (!relay.st.log.some(e => e.t === 'seghang') && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 50));
       await check(relay.st.log.some(e => e.t === 'seghang'), `setup: an upload whose response never arrives must be in flight (log ${JSON.stringify(relay.st.log.map(e => e.t))})`);
-      await goGuard(page);
+      await goGuard(page); await openSettingsCard(page, 'cloud');   // LF-3: 서버 백업 지우기는 [서버 백업] 카드에 있다
       await page.locator('[data-a="cloud-backup-delete"]').click();
       await choiceTitle(page); await pick(page, 'del');
       const t1 = Date.now(); while (!relay.st.log.some(e => e.t === 'delete') && Date.now() - t1 < 15000) await new Promise(r => setTimeout(r, 50));
@@ -4948,7 +4954,7 @@ async function runBeta60c(browser, url, cors) {
       const reg0 = relay.st.registers.length;
       relay.st.log.length = 0;
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       let t = await choiceTitle(page);
       await check(t === '이 백업으로 되돌릴까요?', `a key-swapped shop must reach the normal restore confirmation from the archive (got ${JSON.stringify(t)})`);
       await pick(page, 'go');
@@ -4966,7 +4972,7 @@ async function runBeta60c(browser, url, cors) {
       // 보관 칸에 없으면 사람 말로
       relay.st.archive.delete(RID + '|' + pubA);
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page); await pick(page, 'cloud');
+      await restoreFromCloudBtn(page);
       t = await choiceTitle(page); const t2 = await choiceText(page);
       await check(t === '서버에 남은 예전 백업이 없어요' && t2.includes('30일'), `no archive → "서버에 남은 예전 백업이 없어요(30일…)" (got ${JSON.stringify(t + ' / ' + t2.replace(/\s+/g, ' ').slice(0, 160))})`);
       await pick(page, 'ok');
@@ -4978,9 +4984,9 @@ async function runBeta60c(browser, url, cors) {
       await putAll(page, { meta: { restaurantId: '', relayRegisteredAt: null, relayStoreName: '', storeRegisterBlocked: { id: RID, name: '전화식당', addr: '', at: Date.now() } } });
       await reloadUnlock(page);
       await goGuard(page);
-      await page.locator('[data-a="guard-restore"]').click(); await choiceTitle(page);
-      await check((await page.locator('.choice-modal [data-val="cloud"]').count()) === 1, 'a blocked device that once uploaded a server backup must be offered 서버에서 되찾기');
-      await pick(page, 'cloud');
+      // LF-3(L3): 막힌 기기(보관 칸 후보)는 [서버 백업] 카드의 [서버 백업에서 되찾기]만 — 스위치·지우기는 없다
+      await check((await page.locator('.fold-head[data-card="cloud"]').count()) === 1, 'a blocked device that once uploaded a server backup must be offered the [서버 백업] card');
+      await restoreFromCloudBtn(page);
       let t = await choiceTitle(page); await pick(page, 'go');
       t = await choiceTitle(page);
       await check(t === '되찾기를 마쳤어요', `the blocked device must restore from the archive (got ${JSON.stringify(t)})`);
@@ -5872,7 +5878,7 @@ async function runBeta61b(browser, url, cors) {
       }, { sid2: sid, dept2: dept, items2: items, rid: RID, org: ORG });
       await goSettings();
       await openSettingsCard(page, 'enroll-auto');
-      await page.locator('[data-a="relay-inbox"]').click();
+      await page.locator('.settings-card [data-a="relay-inbox"]').click();
       await page.waitForSelector('[data-a="relay-approve"]', { timeout: 10000 });
     };
     const reviewAfter = before => dialogs.slice(before).find(d => d.type === 'confirm' && d.message.includes('받으실 금액'));
@@ -6291,7 +6297,7 @@ async function runV1I1(browser, url, cors) {
         await step('boot', async () => { await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(3000); });
         await step('unlock', async () => { await unlock(D.page); await D.page.waitForTimeout(2500); });
         await step('settings', async () => { await goSettings(D.page); await D.page.waitForTimeout(2000); });
-        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
+        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('.settings-card [data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
         await step('relock', async () => { await goHome(D.page); await D.page.locator('[data-a="hand-to-customer"]').first().click(); await D.page.waitForSelector('.cust-screen', { timeout: 8000 }); await D.page.waitForTimeout(600); await unlock(D.page); await D.page.waitForTimeout(2500); });
         const m = await metaOf(D.page);
         if (m.inboxCountCache && typeof m.inboxCountCache === 'object') m.inboxCountCache = m.inboxCountCache.n;   // 1.0(I2, §12-5 e): {n, at} — 건수만 비교
@@ -6337,7 +6343,7 @@ async function runV1I1(browser, url, cors) {
         await step('boot', async () => { await D.page.reload({ waitUntil: 'load' }); await D.page.waitForTimeout(3000); });
         await step('unlock', async () => { await unlock(D.page); await D.page.waitForTimeout(2500); });
         await step('settings', async () => { await goSettings(D.page); await D.page.waitForTimeout(2000); });
-        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
+        await step('inbox', async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('.settings-card [data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500); });
         await step('relock-later', async () => { await D.page.waitForTimeout(16000); await goHome(D.page); await D.page.locator('[data-a="hand-to-customer"]').first().click(); await D.page.waitForSelector('.cust-screen', { timeout: 8000 }); await D.page.waitForTimeout(600); await unlock(D.page); await D.page.waitForTimeout(2500); });
         const m = await metaOf(D.page);
         if (m.inboxCountCache && typeof m.inboxCountCache === 'object') m.inboxCountCache = m.inboxCountCache.n;   // I2는 {n,at}, I1은 숫자 — 건수만 비교
@@ -6382,14 +6388,14 @@ async function runV1I1(browser, url, cors) {
       await unlock(page); await page.waitForTimeout(1500);
       await goSettings(page); await page.waitForTimeout(800);
       await openSettingsCard(page, 'enroll-auto');
-      if (await page.locator('[data-a="relay-inbox"]').count()) { await page.locator('[data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
-      // [지금 백업하기]: 서버 몫은 건너뛰고 파일은 만든다
+      if (await page.locator('.settings-card [data-a="relay-inbox"]').count()) { await page.locator('.settings-card [data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
+      // [백업 파일 만들기]: 서버 몫은 건너뛰고 파일은 만든다
       await openSettingsCard(page, 'ledger');
       const dl0 = D.downloads.length;
       await page.locator('[data-a="backup-now"]').first().click();
       await ownPlainBackupFromDialog(page);
       await answerSaved(page);
-      await check(D.downloads.length === dl0 + 1, `G: [지금 백업하기] still makes the backup file after the end (downloads ${D.downloads.length - dl0})`);
+      await check(D.downloads.length === dl0 + 1, `G: [백업 파일 만들기] still makes the backup file after the end (downloads ${D.downloads.length - dl0})`);
       const ms = await useOnce(page);
       const db = await readDb(page);
       await check(balanceOf(db) === 27000 && db.transactions.length === 2, `G: a 사용 등록 still saves after the end (balance ${balanceOf(db)}, ${db.transactions.length} rows)`);
@@ -6428,7 +6434,7 @@ async function runV1I1(browser, url, cors) {
       await check(await H(page, 'serverState') === 'ended' && await H(page, 'serverEndNotice') === null, `C: a past constant end date means serverState() 'ended' (got ${await H(page, 'serverState')})`);
       await unlock(page); await page.waitForTimeout(1200);
       await goSettings(page); await openSettingsCard(page, 'enroll-auto');
-      if (await page.locator('[data-a="relay-inbox"]').count()) { await page.locator('[data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
+      if (await page.locator('.settings-card [data-a="relay-inbox"]').count()) { await page.locator('.settings-card [data-a="relay-inbox"]').click(); await page.waitForTimeout(800); }
       await openSettingsCard(page, 'ledger');
       await page.locator('[data-a="backup-now"]').first().click();
       await page.waitForSelector('.choice-modal', { timeout: 15000 });
@@ -6542,7 +6548,7 @@ async function runV1I1(browser, url, cors) {
       // 손으로 고친 백업(네 키에 엉뚱한 값)을 같은 기기에서 되찾아도 이 기기 값이 이긴다
       file.payload.meta.termsAgreedVer = '1999-01'; file.payload.meta.termsLaterVer = '1999-02'; file.payload.meta.backupNag = { told: false };
       file.payload.meta.serverEnded = { at: Date.now(), on: '2026-01-01', checkedAt: Date.now() }; delete file.checksum;
-      // 1.0(I2, §2.4-5a): 백업을 하면 미뤄 둔 백업 알림 기한(snoozeUntil)은 비운다 — 방금 [지금 백업하기]로 파일을 남겼으니 이 기기 값은 {told:true}.
+      // 1.0(I2, §2.4-5a): 백업을 하면 미뤄 둔 백업 알림 기한(snoozeUntil)은 비운다 — 방금 [백업 파일 만들기]로 파일을 남겼으니 이 기기 값은 {told:true}.
       const devNag = (await metaOf(page)).backupNag;
       await check(JSON.stringify(devNag) === JSON.stringify({ told: true }), `K: a backup clears the snoozed backup reminder (backupNag ${JSON.stringify(devNag)})`);
       await page.waitForSelector('#restoreFile', { state: 'attached' });
@@ -6743,7 +6749,7 @@ async function runSecAp(browser, url, cors) {
     await openSettingsCard(D.page, 'enroll-auto');
     const before = D.api.length;
     D.tokenMode = 'TESTTOKEN';                                   // 서버 토큰 모양이 아니다
-    await D.page.locator('[data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500);
+    await D.page.locator('.settings-card [data-a="relay-inbox"]').click(); await D.page.waitForTimeout(2500);
     const after = D.api.slice(before);
     const leaked = after.filter(x => x.p !== '/api/challenge' && (JSON.stringify(x.h).includes('TESTTOKEN') || x.body.includes('TESTTOKEN') || x.q.includes('TESTTOKEN')));
     await check(after.some(x => x.p === '/api/challenge') && !after.some(x => x.p === '/api/inbox') && leaked.length === 0,
@@ -6753,7 +6759,7 @@ async function runSecAp(browser, url, cors) {
     await D.page.waitForTimeout(400);
     const before2 = D.api.length;
     D.tokenMode = 'good';
-    await D.page.locator('[data-a="relay-inbox"]').click({ timeout: 5000 }).catch(async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('[data-a="relay-inbox"]').click(); });
+    await D.page.locator('.settings-card [data-a="relay-inbox"]').click({ timeout: 5000 }).catch(async () => { await openSettingsCard(D.page, 'enroll-auto'); await D.page.locator('.settings-card [data-a="relay-inbox"]').click(); });
     await D.page.waitForTimeout(2500);
     const inbox = D.api.slice(before2).filter(x => x.p === '/api/inbox' && x.m === 'GET');
     await check(inbox.length === 1 && inbox[0].h['x-auth-token'] === D.token && /^[A-Za-z0-9+/]{43}=$/.test(D.token), `C: a real server-shaped token is still sent (got ${JSON.stringify(inbox.map(x => x.h['x-auth-token']))} vs ${D.token})`);
@@ -7154,12 +7160,12 @@ async function main() {
     const foldedKeys = (await page.locator('.fold-head').evaluateAll(els => els.map(e => e.dataset.card)));
     // beta.55(A2): [장부 안전 저장·복원·검사]와 [폰을 잃어버려도 장부 되찾기]는 [장부 지키기] 카드 하나(data-card='ledger')로 합쳤다.
     // 1.0(PN): 가게 기본설정 맨 아래(PIN 다음)에 [바쁠 때 임시 저장] 카드(data-card='hold') — 켜지 않은 가게에도 켜는 자리로 보인다(HOLD_FEATURE).
-    await assert(JSON.stringify(foldedKeys) === JSON.stringify(['enroll-auto', 'enroll-manual', 'employees', 'depts', 'ledger', 'basic', 'pin', 'hold', 'info']),
-      `the collapsible settings cards must be exactly [자동·수동·직원 목록·부서·장부 지키기·가게 정보·PIN·임시 저장·앱 정보] in order (got ${JSON.stringify(foldedKeys)})`);
+    await assert(JSON.stringify(foldedKeys) === JSON.stringify(['enroll-manual', 'employees', 'depts', 'ledger', 'enroll-auto', 'basic', 'pin', 'hold', 'info']),
+      `the collapsible settings cards must be exactly [손님 등록·손님 목록·부서 목록·백업 파일·공공기관 명단 받기·가게 정보·PIN·임시 저장·앱 정보] in order (LF-3 L3 — 미등록이라 서버 백업·가게 연락처 카드는 없다) (got ${JSON.stringify(foldedKeys)})`);
     // 위계 시각화(beta.30): 하위 카드 제목은 섹션 헤더(주항목)보다 15% 작아야 한다(20px → 17px).
     const titleSizes = await page.evaluate(() => {
       const px = el => parseFloat(getComputedStyle(el).fontSize);
-      const groupHead = [...document.querySelectorAll('.section-head:not(.fold-head) .section-title')].find(t => t.textContent.includes('손님 선금대장 등록'));
+      const groupHead = [...document.querySelectorAll('.section-head:not(.fold-head) .section-title')].find(t => t.textContent.includes('손님과 선금'));
       const cardTitle = document.querySelector('.fold-head[data-card="enroll-auto"] .section-title');
       return { group: groupHead ? px(groupHead) : 0, card: cardTitle ? px(cardTitle) : 0 };
     });
@@ -7169,13 +7175,13 @@ async function main() {
     await assert(foldedOpen.every(v => v === 'false'), `every collapsible settings card must start collapsed (got ${JSON.stringify(foldedOpen)})`);
     // 그룹 제목(섹션 헤더)은 접히지 않고 항상 보인다 — 접힘은 카드 1단까지만.
     const settingsAppText = await page.locator('.app').innerText();
-    for (const groupTitle of ['손님 선금대장 등록', '장부 지키기', '가게 기본설정']) {
+    for (const groupTitle of ['손님과 선금', '백업 파일', '공공기관 명단 받기 · 서버 백업 (선택)', '가게 기본설정']) {
       await assert(settingsAppText.includes(groupTitle), `the group header "${groupTitle}" must stay visible while its cards are collapsed`);
     }
     // 접힌 수동 등록의 본문은 DOM에 없고, 펼치면 빠른 등록 폼이 그대로 나타난다.
-    await assert(await count(page, '[data-a="quick-add-employee"]') === 0, 'the collapsed 수동 등록 card must not leave its quick-add form in the DOM');
+    await assert(await count(page, '[data-a="quick-add-employee"]') === 0, 'the collapsed 손님 등록 card must not leave its quick-add form in the DOM');
     await openSettingsCard(page, 'enroll-manual');
-    await assert(await count(page, '[data-a="quick-add-employee"]') === 1, 'expanding 수동 등록 must reveal the quick-add form');
+    await assert(await count(page, '[data-a="quick-add-employee"]') === 1, 'expanding 손님 등록 must reveal the quick-add form');
     // 접힌 카드도 제목 + 한 줄 요약을 읽을 수 있어야 한다.
     const foldSummaries = await page.locator('.fold-head').evaluateAll(els => els.map(e => ({
       title: e.querySelector('.section-title').innerText.trim(),
@@ -7189,7 +7195,7 @@ async function main() {
     // beta.55(A2): 장부 지키기 카드의 접힌 요약은 상태 상자와 **같은 함수**(guardStatus)에서 나온다.
     {
       const gs = await page.evaluate(() => window.__prepaidTestHooks.guardStatus());
-      const gk = foldSummaries.find(f => f.title === '장부 지키기');
+      const gk = foldSummaries.find(f => f.title === '백업 파일 만들기 · 되찾기');
       await assert(!!gk && gk.kicker === gs.summary, `the 장부 지키기 summary must be the status function's sentence (got ${JSON.stringify(gk)} vs ${JSON.stringify(gs.summary)})`);
       await assert(!gs.reg && gk.kicker.includes('가게를 등록하면 서버에도'), 'an unregistered store\'s 장부 지키기 summary must not pretend a server backup exists');
     }
@@ -7197,7 +7203,7 @@ async function main() {
     // 접힌 상태에서는 본문이 DOM에 없다(숨김이 아니라 미렌더) → 펼치면 그 자리에 그대로 나타난다.
     await assert(await count(page, '.settings-card [data-a="backup-now"]') === 0, 'a collapsed card must not leave its actions in the DOM');
     await openSettingsCard(page, 'ledger');
-    await assert(await count(page, '.settings-card [data-a="backup-now"]') === 1 && await count(page, '.settings-card [data-a="backup-now"].btn-primary') === 1, 'the single primary [지금 백업하기] must be reachable once 장부 지키기 is expanded');
+    await assert(await count(page, '.settings-card [data-a="backup-now"]') === 1 && await count(page, '.settings-card [data-a="backup-now"].btn-primary') === 1, 'the single primary [백업 파일 만들기] must be reachable once 장부 지키기 is expanded');
     await assert(await count(page, '[data-a="export-key"]') === 0 && await count(page, '[data-a="verify-integrity"]') === 1 && await count(page, '[data-a="guard-restore"]') === 1 && await count(page, '[data-a="backup-pass"]') === 1, 'expanding 장부 지키기 must reveal [되찾기][백업 암호][장부 검사] (no separate key backup)');
     await assert(await count(page, '.card.settings-card:has(.fold-head[data-card="ledger"]) .btn-primary') === 1, 'the 장부 지키기 card must hold exactly one primary button');
     // 토글은 양방향이다(다시 누르면 접힌다).
@@ -7257,10 +7263,10 @@ async function main() {
     await assert(await count(page, '[data-a="quick-add-employee"]') === 1, 'inline quick-add form should replace the standalone employee-registration section');
     await assert(await count(page, '.section-title:has-text("직원 등록")') === 0, 'the old standalone "직원 등록" section must be removed');
     await assert((await page.locator('.section-title', { hasText: '손님 목록 관리' }).count()) === 1, '직원 관리 section should be renamed to 손님 목록 관리');
-    // 용어 체계: 상위 그룹 "손님 선금대장 등록" 아래 [자동 등록]·[수동 등록] 두 카드
-    await assert((await page.locator('.section-title', { hasText: '손님 선금대장 등록' }).count()) === 1, 'settings should group enrollment under a single 손님 선금대장 등록 heading');
-    await assert((await page.locator('.section-title', { hasText: '자동 등록 — 공공기관에서 보낸 명단 받기' }).count()) === 1, 'the relay card should be titled 자동 등록 — 공공기관에서 보낸 명단 받기');
-    await assert((await page.locator('.section-title', { hasText: '수동 등록' }).count()) === 1, 'a 수동 등록 card should hold the manual enrollment actions (beta.40: 제목에서 "— 직접 입력하기" 제거)');
+    // 용어 체계(LF-3 L3): 네 묶음 — 손님과 선금 > [손님 등록] / 백업 파일 / 공공기관 명단 받기 · 서버 백업 (선택) > [공공기관 명단 받기] / 가게 기본설정
+    await assert((await page.locator('.section-title', { hasText: '손님과 선금' }).count()) === 1, 'settings should group enrollment under a single 손님과 선금 heading');
+    await assert((await page.locator('.fold-head .section-title', { hasText: '공공기관 명단 받기' }).count()) === 1 && (await page.locator('.section-title', { hasText: '공공기관 명단 받기 · 서버 백업 (선택)' }).count()) === 1, 'the relay card should be titled 공공기관 명단 받기 (and its group 공공기관 명단 받기 · 서버 백업 (선택))');
+    await assert((await page.locator('.section-title', { hasText: '손님 등록' }).count()) === 1, 'a 손님 등록 card should hold the manual enrollment actions (beta.40: 제목에서 "— 직접 입력하기" 제거)');
     // 돈 오해 차단 문구는 자동 등록 카드 본문에 있다 — beta.29부터 접혀 있으므로 펼쳐서 확인한다.
     await openSettingsCard(page, 'enroll-auto');
     const settingsText = await page.locator('.app').innerText();
@@ -7282,12 +7288,15 @@ async function main() {
     await openSettingsCard(page, 'ledger');
     {
       const box = await page.locator('#guardState').innerText();
-      await assert(!box.includes('서버 자동 백업') && box.includes('가게를 등록하면 서버에도 자동 보관돼요'), `an unregistered store must see one reason line instead of a server row (got ${JSON.stringify(box)})`);
-      await assert(await count(page, `${guardScope} input[type="checkbox"]`) === 0 && await count(page, `${guardScope} [data-a="toggle-auto-cloud"]`) === 0 && await count(page, `${guardScope} [data-a="cloud-backup-delete"]`) === 0 && await count(page, `${guardScope} [disabled]`) === 0,
-        'the unregistered 장부 지키기 card must not offer server toggles/links nor grey disabled buttons');
+      // LF-3(L3): "가게를 등록하면 서버에도 자동 보관돼요" 줄과 [우리 가게 등록하기]는 이 카드에서 빠졌다 — 서버 이야기는 [공공기관 명단 받기]·[서버 백업] 카드로.
+      await assert(!box.includes('서버 백업') && !box.includes('가게를 등록하면 서버에도'), `an unregistered store sees no server row and no register line in the backup file card (got ${JSON.stringify(box)})`);
+      await assert(await count(page, `${guardScope} input[type="checkbox"]`) === 0 && await count(page, `${guardScope} [data-a="toggle-auto-cloud"]`) === 0 && await count(page, `${guardScope} [data-a="cloud-backup-delete"]`) === 0 && await count(page, `${guardScope} [data-a="go-register-store"]`) === 0 && await count(page, `${guardScope} [disabled]`) === 0,
+        'the unregistered 백업 파일 카드 must not offer server toggles/links/register button nor grey disabled buttons');
+      await assert(await count(page, '.fold-head[data-card="cloud"]') === 0, 'an unregistered store has no [서버 백업] card');
     }
-    // 이유 줄의 [우리 가게 등록하기]는 막힌 상태가 아니면 검색 모달을 연다(go-register-store 재사용) — 막다른 길이 아니다.
-    await page.locator(`${guardScope} [data-a="go-register-store"]`).click();
+    // 가게를 등록하는 길은 [공공기관 명단 받기] 카드의 진한 버튼 하나다(막다른 길이 아니다) — 검색 모달을 연다.
+    await openSettingsCard(page, 'enroll-auto');
+    await page.locator('.card.settings-card:has(.fold-head[data-card="enroll-auto"]) [data-a="relay-find-store"]').first().click();
     await page.waitForSelector('#storeName', { timeout: 8000 });
     await page.locator('[data-a="close-modal"]').click();
     await page.waitForTimeout(120);
@@ -7297,29 +7306,29 @@ async function main() {
     // ── beta.40: 메뉴 재배치(사용자 지시) — 전달파일·QR 진입점은 자동 등록 카드가 아니라
     //    수동 등록 카드 하단("공공기관 담당자에게 직접 받기")에 있다. 이 시점은 미등록 상태지만
     //    수동 등록 카드 본문은 등록 여부와 무관하므로 여기서 구조를 고정한다.
-    //    (온라인 자동 등록 버튼의 idle/활성 모습은 등록 상태 구간에서 별도 단언)
+    //    (새 명단 확인하기 버튼의 idle/활성 모습은 등록 상태 구간에서 별도 단언)
     const autoCardScope = '.card.settings-card:has(.fold-head[data-card="enroll-auto"])';
     const manualCardScope = '.card.settings-card:has(.fold-head[data-card="enroll-manual"])';
     await assert(await count(page, `${autoCardScope} [data-a="direct-transfer-open"]`) === 0 && await count(page, `${autoCardScope} [data-a="qr-scan-open"]`) === 0,
-      'the auto card must no longer contain the file/QR entry points (moved to 수동 등록)');
+      'before the store is registered the 공공기관 명단 받기 card must not offer the file/QR buttons either (LF-3: they moved there from 손님 등록 and stay locked until registration)');
     // ── beta.49(e): 전달받기 구역도 등록 전에는 잠긴다 ──────────────────────────────
     //   담당자가 보낸 파일은 **우리 가게 번호로 잠긴 암호문**이라 등록 전에는 애초에 열리지 않는다.
     //   버튼만 살려 두면 눌러 봐야 안 되는 것을 알게 된다 — 그 자리에 이유 한 줄과 되게 하는 버튼을 둔다.
     await assert(await count(page, `${manualCardScope} [data-a="direct-transfer-open"]`) === 0 && await count(page, `${manualCardScope} [data-a="qr-scan-open"]`) === 0,
       'before the store is registered the 전달받기 buttons must be removed (not left tappable-but-broken)');
-    const manualCardTextUnreg = await page.locator(manualCardScope).innerText();
-    await assert(manualCardTextUnreg.includes('공공기관 담당자에게 전달받기'), 'the 전달받기 section heading must stay even while it is locked');
-    await assert(manualCardTextUnreg.includes('담당자가 보낸 파일은 우리 가게 번호로 잠겨 있어요 — 가게를 등록하면 열 수 있어요'),
-      `the locked 전달받기 section must state the one-line reason (got ${JSON.stringify(manualCardTextUnreg.slice(0, 400))})`);
-    await assert(await count(page, `${manualCardScope} [data-a="go-register-store"]`) === 1,
-      'the locked 전달받기 section must offer exactly one way out ([우리 가게 등록하기])');
+    const autoCardTextUnreg = await page.locator(autoCardScope).innerText();
+    await assert(!(await page.locator(manualCardScope).innerText()).includes('공공기관 담당자에게 전달받기'), 'the 손님 등록 card no longer holds the 전달받기 section (LF-3 moved it)');
+    await assert(autoCardTextUnreg.includes('공공기관 담당자에게 전달받기'), 'the 전달받기 section heading must stay even while it is locked (now in 공공기관 명단 받기)');
+    await assert(autoCardTextUnreg.includes('담당자가 보낸 파일은 우리 가게 번호로 잠겨 있어요 — 가게를 등록하면 열 수 있어요'),
+      `the locked 전달받기 section must state the one-line reason (got ${JSON.stringify(autoCardTextUnreg.slice(0, 400))})`);
+    await assert(await count(page, `${autoCardScope} [data-a="go-register-store"]`) === 0 && await count(page, `${manualCardScope} [data-a="go-register-store"]`) === 0,
+      'the locked 전달받기 line has no extra register button — the card\'s own [우리 가게 등록] button is the one way out (LF-3)');
     // 카드 안의 진한 버튼은 하나뿐이다 — 여럿이면 "무엇부터"가 사라진다(잠금 안내 버튼도 진하면 안 된다).
     const manualPrimaryUnreg = await page.evaluate(scope => ({
       primary: document.querySelectorAll(scope + ' .btn-primary.action-btn').length,
       lockBtnClass: (document.querySelector(scope + ' [data-a="go-register-store"]') || {}).className || ''
     }), manualCardScope);
     await assert(manualPrimaryUnreg.primary === 1, `the 수동 등록 card must keep exactly one primary action button while locked (got ${manualPrimaryUnreg.primary})`);
-    await assert(!manualPrimaryUnreg.lockBtnClass.includes('btn-primary'), `the lock-notice button must not be a second 진한 버튼 (got ${JSON.stringify(manualPrimaryUnreg.lockBtnClass)})`);
     await page.locator('#quickAddDept').fill('Dept Q');
     await page.locator('#quickAddName').fill('User Q');
     await page.locator('#quickAddOpen').fill('12000');
@@ -7700,7 +7709,7 @@ async function main() {
       await unlock();
       await page.waitForSelector('[data-a="quick-find-emp"]', { timeout: 15000 });
     };
-    // (1) 내 보관 백업 파일명: 암호 없이 = 밥장부백업_암호없음_YYYY-MM-DD.json(beta.55), 최종백업은 날짜까지 유지
+    // (1) 백업 파일 파일명: 암호 없이 = 밥장부백업_암호없음_YYYY-MM-DD.json(beta.55), 최종백업은 날짜까지 유지
     await assert(/^밥장부백업_암호없음_\d{4}-\d{2}-\d{2}\.json$/.test(jsonDownload.name), `an unpassworded own backup should be named 밥장부백업_암호없음_YYYY-MM-DD.json, got ${jsonDownload.name}`);
     const finalFn = await page.evaluate(() => window.__prepaidTestHooks.backupFileName(true));
     await assert(/^밥장부백업_최종_\d{4}-\d{2}-\d{2}\.json$/.test(finalFn), `final backup file name should keep the day (밥장부백업_최종_YYYY-MM-DD.json), got ${finalFn}`);
@@ -7754,7 +7763,7 @@ async function main() {
     await assert(await count(page, '.mgr-summary') === 1, 'the expanded employees card must show its summary right away');
     await page.locator('[data-a="screen"][data-screen="home"]').click();
     await page.waitForTimeout(150);
-    // 백업 배너(beta.55: 장부 지키기 상태 하나): 방금 내 보관 백업을 했으므로 '오래됨' 조건은 미충족.
+    // 백업 배너(beta.55: 장부 지키기 상태 하나): 방금 백업 파일을 했으므로 '오래됨' 조건은 미충족.
     // beta.60(가-1): 그런데 그 백업은 '암호 없이'였다 — 백업 암호를 정한 적이 없으니 비밀번호를 잊으면 장부를 되찾을 길이 없다 → 그 안내만 선다.
     await assert(await count(page, '.guard-banner') === 1 && (await page.locator('.guard-banner strong').innerText()).trim() === '⚠ 백업 암호를 아직 정하지 않았어요' && !(await page.locator('.guard-banner').innerText()).includes('오래됐어요'),
       'right after a plain backup only the "no backup password yet" banner may show (not the stale one)');
@@ -7795,7 +7804,7 @@ async function main() {
     await page.reload({ waitUntil: 'load' });
     await unlock();
     await page.waitForSelector('.guard-banner', { timeout: 8000 });
-    // 배너 본문을 누르면 [지금 백업하기]와 같은 길 → 내 보관 파일 저장 → 저장 도장으로 배너가 스스로 내려간다.
+    // 배너 본문을 누르면 [백업 파일 만들기]와 같은 길 → 내 보관 파일 저장 → 저장 도장으로 배너가 스스로 내려간다.
     const savedByBanner = [];
     const onBannerDownload = d => savedByBanner.push(d);
     page.on('download', onBannerDownload);
@@ -7814,7 +7823,7 @@ async function main() {
     await page.waitForTimeout(300);
     await assert(await count(page, '.guard-banner') === 0, 'a confirmed own backup must clear the banner without a reload');
 
-    // (4) 서버 자동 백업 끄기·켜기(글씨 링크): 기본 켜짐 → 끄면 앱 안 확인창을 거쳐 저장·재시작 후 유지 → 다시 켠다.
+    // (4) 서버 백업 끄기·켜기(글씨 링크): 기본 켜짐 → 끄면 앱 안 확인창을 거쳐 저장·재시작 후 유지 → 다시 켠다.
     // beta.49: 이 조작은 **등록된 가게에만** 있다. 그래서 이 구간은 등록 상태를 먼저 심는다 — 아래 (6) 자동 서버 백업도 같은 상태를 쓴다.
     await page.evaluate(() => new Promise((resolve, reject) => {
       const req = indexedDB.open('prepaid-ledger-db');
@@ -7831,7 +7840,7 @@ async function main() {
     await page.reload({ waitUntil: 'load' });
     await unlock();
     await page.locator('[data-a="screen"][data-screen="settings"]').click();
-    await openSettingsCard(page, 'ledger');
+    await openSettingsCard(page, 'ledger'); await openSettingsCard(page, 'cloud');   // LF-3: 서버 백업 끄기·켜기는 [서버 백업] 카드에 있다(꺼짐 표시는 백업 파일 카드의 상태 상자에도)
     await page.waitForSelector('[data-a="toggle-auto-cloud"]');
     await assert((await page.locator('[data-a="toggle-auto-cloud"]').innerText()).includes('끄기'), 'server auto backup should default to ON (the link offers 끄기)');
     await page.locator('[data-a="toggle-auto-cloud"]').scrollIntoViewIfNeeded().catch(() => {});
@@ -7846,7 +7855,7 @@ async function main() {
     await page.reload({ waitUntil: 'load' });
     await unlock();
     await page.locator('[data-a="screen"][data-screen="settings"]').click();
-    await openSettingsCard(page, 'ledger');
+    await openSettingsCard(page, 'ledger'); await openSettingsCard(page, 'cloud');   // LF-3: 서버 백업 끄기·켜기는 [서버 백업] 카드에 있다(꺼짐 표시는 백업 파일 카드의 상태 상자에도)
     await page.waitForSelector('[data-a="toggle-auto-cloud"]');
     await assert((await page.locator('[data-a="toggle-auto-cloud"]').innerText()).includes('켜기') && (await page.locator('#guardState').innerText()).includes('꺼져 있어요'), 'the off state should survive a reload and be visible in the status box');
     await page.locator('[data-a="toggle-auto-cloud"]').click();
@@ -8238,40 +8247,44 @@ async function main() {
     const settingsAfterReg = await page.locator('.app').innerText();
     await assert(settingsAfterReg.includes('공공기관 명단 받는 중'), 'the settings auto-enrollment card should label the registered store 공공기관 명단 받는 중');
     await assert(settingsAfterReg.includes('아직 안 함'), 'the key pointer should carry a ⚠️ badge while no locked own backup (with the key) has been made (B3)');
-    // beta.40: 새 신청이 있으면(count=2) 설정의 [온라인 자동 등록] 버튼은 흐린 모습을 벗고 활성(btn-primary)+숫자 배지가 된다.
+    // beta.40: 새 신청이 있으면(count=2) 설정의 [새 명단 확인하기] 버튼은 흐린 모습을 벗고 활성(btn-primary)+숫자 배지가 된다.
     {
       const activeInbox = page.locator('.card.settings-card:has(.fold-head[data-card="enroll-auto"]) [data-a="relay-inbox"]');
-      await assert(await activeInbox.count() === 1, 'the expanded auto card must show the 온라인 자동 등록 button after registration (go-register-store deep-link keeps it open)');
+      await assert(await activeInbox.count() === 1, 'the expanded auto card must show the 새 명단 확인하기 button after registration (go-register-store deep-link keeps it open)');
       const cls = (await activeInbox.getAttribute('class')) || '';
-      await assert(cls.includes('btn-primary') && !cls.includes('btn-idle'), `with pending requests the 온라인 자동 등록 button must be active btn-primary (got ${JSON.stringify(cls)})`);
-      await assert((await activeInbox.innerText()).includes('2'), 'the active 온라인 자동 등록 button must carry the pending-count badge');
+      await assert(cls.includes('btn-primary') && !cls.includes('btn-idle'), `with pending requests the 새 명단 확인하기 button must be active btn-primary (got ${JSON.stringify(cls)})`);
+      await assert((await activeInbox.innerText()).includes('2'), 'the active 새 명단 확인하기 button must carry the pending-count badge');
     }
     // ── beta.49(e 원복): 등록되면 잠겼던 두 곳이 원래 모습으로 돌아온다 ──────────────────────
     {
-      // beta.55(A2): 장부 지키기 카드에 서버 줄·글씨 링크(자동 백업 끄기·서버 백업 지우기)가 돌아온다.
+      // LF-3(L3): 서버 줄은 백업 파일 카드의 상태 상자에 남고, 글씨 링크(서버 백업 끄기·서버 백업 지우기)는 새 [서버 백업] 카드가 맡는다.
       await openSettingsCard(page, 'ledger');
-      await assert(await count(page, `${guardScope} [data-a="toggle-auto-cloud"]`) === 1 && await count(page, `${guardScope} [data-a="cloud-backup-delete"]`) === 1,
-        'the 장부 지키기 card must get its server links back once the store is registered');
-      await assert((await page.locator('#guardState').innerText()).includes('서버 자동 백업 (매주)') && !(await page.locator('#guardState').innerText()).includes('가게를 등록하면'),
+      await openSettingsCard(page, 'cloud');
+      await assert(await count(page, '.card.settings-card:has(.fold-head[data-card="cloud"]) [data-a="toggle-auto-cloud"]') === 1 && await count(page, '.card.settings-card:has(.fold-head[data-card="cloud"]) [data-a="cloud-backup-delete"]') === 1 && await count(page, `${guardScope} [data-a="toggle-auto-cloud"]`) === 0,
+        'the 서버 백업 card must get the server links once the store is registered (and the 백업 파일 card has none)');
+      await assert((await page.locator('#guardState').innerText()).includes('서버 백업 (매주)') && !(await page.locator('#guardState').innerText()).includes('가게를 등록하면'),
         'the status box must show the server row (not the registration reason) once the store is registered');
       await openSettingsCard(page, 'enroll-manual');
-      await assert(await count(page, `${manualCardScope} [data-a="direct-transfer-open"]`) === 1,
-        'the 수동 등록 card must hold the 담당자에게 받은 파일 entry point once the store is registered');
-      await assert(await count(page, `${manualCardScope} [data-a="go-register-store"]`) === 0, 'the lock notice must be gone once the store is registered');
-      const manualCardText = await page.locator(manualCardScope).innerText();
+      await openSettingsCard(page, 'enroll-auto');
+      await assert(await count(page, `${autoCardScope} [data-a="direct-transfer-open"]`) === 1 && await count(page, `${manualCardScope} [data-a="direct-transfer-open"]`) === 0,
+        'the 공공기관 명단 받기 card must hold the 담당자에게 받은 파일 entry point once the store is registered (LF-3: moved from 손님 등록)');
+      await assert(await count(page, `${manualCardScope} [data-a="go-register-store"]`) === 0 && await count(page, `${autoCardScope} [data-a="go-register-store"]`) === 0, 'the lock notice must be gone once the store is registered');
+      const manualCardText = await page.locator(autoCardScope).innerText();
       // beta.45(현장 지시): 구역 이름은 '공공기관 담당자에게 전달받기'이고, 파일 버튼의 이름은 출처를 말한다
       //   ('전달파일'이라는 말은 바로 위 [엑셀 명단(CSV)]과 구별되지 않아 사장님이 둘을 헷갈렸다).
-      await assert(manualCardText.includes('공공기관 담당자에게 전달받기'), 'the 수동 등록 card must label the 전달받기 section');
+      await assert(manualCardText.includes('공공기관 담당자에게 전달받기'), 'the 공공기관 명단 받기 card must label the 전달받기 section');
       await assert(manualCardText.includes('카톡·메일로 보낸 명단 파일'), 'the file entry point must name where the file came from, so it is not confused with the CSV import');
-      await assert(manualCardText.includes('QR(사각 코드)'), 'the 수동 등록 card must hold the QR entry point (button or unsupported notice)');
-      // 순서 계약(현장 지시): ①엑셀 명단(CSV) → ②담당자에게 전달받기(파일·QR) → ③한 명씩 → ④빠른 등록.
+      await assert(manualCardText.includes('QR(사각 코드)'), 'the 공공기관 명단 받기 card must hold the QR entry point (button or unsupported notice)');
+      // 순서 계약: [손님 등록]은 ①엑셀 명단(CSV) → ②한 명씩 → ③빠른 등록(담당자 파일·QR은 [공공기관 명단 받기] 카드로 옮겼다).
       const manualOrder = await page.evaluate(scope => {
         const card = document.querySelector(scope);
         const y = sel => { const el = card.querySelector(sel); return el ? el.getBoundingClientRect().top : NaN; };
-        return { csv: y('[data-a="csv-import"]'), file: y('[data-a="direct-transfer-open"]'), one: y('[data-a="add-employee"]'), quick: y('[data-a="quick-add-employee"]') };
+        return { csv: y('[data-a="csv-import"]'), one: y('[data-a="add-employee"]'), quick: y('[data-a="quick-add-employee"]') };
       }, manualCardScope);
-      await assert(manualOrder.csv < manualOrder.file && manualOrder.file < manualOrder.one && manualOrder.one < manualOrder.quick,
-        `수동 등록 order must read CSV → 담당자 파일 → 한 명씩 → 빠른 등록 (got ${JSON.stringify(manualOrder)})`);
+      await assert(manualOrder.csv < manualOrder.one && manualOrder.one < manualOrder.quick,
+        `손님 등록 order must read CSV → 한 명씩 → 빠른 등록 (got ${JSON.stringify(manualOrder)})`);
+      { const autoOrder2 = await page.evaluate(scope => { const card = document.querySelector(scope); const y = sel => { const el = card.querySelector(sel); return el ? el.getBoundingClientRect().top : NaN; }; return { inbox: y('[data-a="relay-inbox"]'), file: y('[data-a="direct-transfer-open"]'), fp: y('#keyFp'), stop: y('[data-a="relay-stop"]') }; }, autoCardScope);
+        await assert(autoOrder2.inbox < autoOrder2.file && autoOrder2.file < autoOrder2.fp && autoOrder2.fp < autoOrder2.stop, `공공기관 명단 받기 order must read 새 명단 확인하기 → 담당자 파일·QR → 열쇠 지문 → 자동 등록 중단 (got ${JSON.stringify(autoOrder2)})`); }
       // 카드 안의 진한 버튼은 하나뿐이다 — 여럿이면 "무엇부터"가 사라진다.
       const manualPrimary = await page.evaluate(scope => document.querySelectorAll(scope + ' .btn-primary.action-btn').length, manualCardScope);
       await assert(manualPrimary === 1, `the 수동 등록 card must have exactly one primary action button (got ${manualPrimary})`);

@@ -3077,7 +3077,7 @@ auth_required:'가게 확인에 실패했어요. 설정 > 공공기관 명단 �
 unauthorized:'가게 확인에 실패했어요. 설정 > 공공기관 명단 받기에서 우리 가게 등록 상태를 확인해 주세요.',
 auth_key_mismatch:'가게 확인에 실패했어요. 이 기기의 열쇠가 서버에 등록된 열쇠와 달라요 — 설정 > 공공기관 명단 받기에서 등록 상태를 확인해 주세요.',
 no_key:'이 기기에 가게 열쇠가 없어요. 설정 > 백업 파일 > [백업 파일로 되찾기]로 암호 건 백업 파일을 가져오거나 다시 등록해 주세요.',
-backup_too_big:'장부가 너무 커서 서버에 올리지 못했어요. [백업 파일 만들기]로 백업 파일 파일을 꼭 남겨 주세요.',
+backup_too_big:'장부가 너무 커서 서버에 올리지 못했어요. [백업 파일 만들기]로 파일을 꼭 남겨 주세요.',
 backup_corrupt:'서버 백업 내용이 손상됐어요(확인값이 맞지 않아요). 백업 파일로 되찾아 주세요.',
 backup_incomplete:'서버 백업 일부가 비어 있어요. 백업 파일로 되찾아 주세요.',
 backup_key_mismatch:'서버 백업을 이 기기의 가게 열쇠로 열 수 없어요(다른 열쇠로 잠긴 백업이에요). 백업 파일로 되찾아 주세요.',
@@ -3098,7 +3098,7 @@ internal:'서버에 잠깐 문제가 있어요. 잠시 뒤 다시 해 주세요.
 invalid_public_key:'이 기기의 가게 열쇠가 올바르지 않아요. 계속 안 되면 contact@bapjangbu.com으로 알려 주세요.',
 takeover_locked:'운영자가 최근 정리한 가게라 며칠 뒤에 다시 등록할 수 있어요. 급하시면 contact@bapjangbu.com으로 알려 주세요.',
 // beta.60(S 계약 ③): 서버가 새로 주는 이유들 — 이유 한 줄 + 다음 행동.
-backup_quota_exceeded:'우리 가게 몫의 서버 백업 자리가 가득 찼어요. [백업 파일 만들기]로 백업 파일 파일을 꼭 남겨 주세요(계속되면 contact@bapjangbu.com으로 알려 주세요).',
+backup_quota_exceeded:'우리 가게 몫의 서버 백업 자리가 가득 찼어요. [백업 파일 만들기]로 파일을 꼭 남겨 주세요(계속되면 contact@bapjangbu.com으로 알려 주세요).',
 segments_missing:'서버에 올린 장부 일부가 사라져 백업을 마치지 못했어요. 잠시 뒤 [백업 파일 만들기]를 다시 눌러 주세요.',
 state_conflict:'그 사이 다른 기기에서 이 가게 등록이 바뀌었어요. 설정 > 공공기관 명단 받기에서 등록 상태를 다시 확인해 주세요.',
 takeover_conflict:'그 사이 다른 기기에서 이 가게 등록이 먼저 바뀌었어요. 설정 > 공공기관 명단 받기에서 등록 상태를 다시 확인해 주세요.',
@@ -3173,7 +3173,7 @@ return{segs,total,tooBig}}
 // 서버 백업 상태 상자·[백업 파일 만들기] 확인 창이 함께 쓰는 '서명 그림' 한 줄(같은 사실은 한 함수에서).
 const SIG_PERMANENT=['cap','quota','ledger_full','toobig'];
 function cloudSigNote(){const st=cloudState();if(st.mode!=='v2'||!num(st.lastOkAt))return '';const left=num(st.sigLeft);if(left<=0)return '';
-if(SIG_PERMANENT.includes(str(st.sigWhy)))return '서명 그림 일부는 서버에 못 올렸어요 — 백업 파일을 해 주세요.';
+if(SIG_PERMANENT.includes(str(st.sigWhy)))return '서명 그림 일부는 서버에 못 올렸어요 — 백업 파일을 만들어 주세요.';
 return `서명 그림 ${left}건은 아직 서버에 못 올렸어요 — 다음 서버 백업 때 다시 올려요.`}
 // 되찾기 확인 창(ask)·결과 창(done)의 '서명 그림' 한 줄. src: 'server'(서명 조각이 있는 새 형식) | 'server-old'(beta.55~61이 올린 형식·v1).
 function sigRestoreNote(src,missing,phase){if(!src||!(missing>0))return '';
@@ -3858,7 +3858,7 @@ return foldCard('cloud','서버 백업',esc(k+': '+v),`<div class="guard-state">
 <div class="meta" style="line-height:1.6;margin-top:8px">${esc(sst==='terms'?'바뀐 약관에 동의하면 서버 백업이 다시 이어져요.':s.autoOn?'일주일에 한 번 자동으로 올라가요. 암호화돼 운영자도 볼 수 없어요(서명 그림까지 올리고 전화번호는 빼요). 꺼도 명단은 받을 수 있어요.':'서버 백업이 꺼져 있어요 — 켜기 전에는 서버에 올라가지 않아요. 명단은 그대로 받을 수 있어요.')}</div>
 ${restore}${links}`)}
 async function toggleAutoCloud(){const on=state.data.meta.autoCloudBackup!==false;
-if(on){const v=await askChoice({title:'서버 백업을 끌까요?',lines:['끄면 매주 서버에 올리지 않아요. 폰을 잃어버렸을 때 서버에서 되찾을 수 있는 내용이 점점 오래돼요.'],buttons:[{val:'keep',label:'끄지 않기',cls:'btn-primary'},{val:'off',label:'자동 백업 끄기',cls:'btn'}]});if(v!=='off')return}
+if(on){const v=await askChoice({title:'서버 백업을 끌까요?',lines:['끄면 매주 서버에 올리지 않아요. 폰을 잃어버렸을 때 서버에서 되찾을 수 있는 내용이 점점 오래돼요.'],buttons:[{val:'keep',label:'끄지 않기',cls:'btn-primary'},{val:'off',label:'서버 백업 끄기',cls:'btn'}]});if(v!=='off')return}
 const nv=!on;state.data.meta.autoCloudBackup=nv;try{await repo.apply({meta:{autoCloudBackup:nv}})}catch(e){console.error(e)}render();toast(nv?'서버 백업을 켰어요.':'서버 백업을 껐어요.')}
 
 // ── UI ──

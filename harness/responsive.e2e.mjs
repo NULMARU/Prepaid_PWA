@@ -2143,7 +2143,7 @@ async function runHoldProfile(browser, url, w, h) {
 //   중계 서버는 전부 500(서버 백업 실패 경로 = 상태 상자가 가장 긴 경고 문구일 때를 잰다).
 const GUARD_PROFILES = [{ w: 360, h: 640 }, { w: 390, h: 844 }, { w: 768, h: 1024 }, { w: 1024, h: 768 }];
 async function runGuardProfile(browser, url, w, h) {
-  const tag = `장부 지키기 ${w}×${h}`;
+  const tag = `백업 파일 카드 ${w}×${h}`;
   const context = await browser.newContext({ viewport: { width: w, height: h }, isMobile: w <= 640, hasTouch: true, deviceScaleFactor: 2 });
   await context.route('**/api/**', route => route.fulfill({ status: 500, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"error":"internal"}' }));
   const page = await context.newPage();
@@ -2173,14 +2173,28 @@ async function runGuardProfile(browser, url, w, h) {
     });
     check(m.card.right <= m.vw + 1 && m.card.left >= -1, `${tag}: 카드가 화면 밖으로 나갔다`);
     check(m.warn, `${tag}: 서버 실패 경고 상태(가장 긴 상자)에서 재야 한다`);
-    check(m.primary.length === 1 && m.primary[0].height >= 48 && m.primary[0].text === '지금 백업하기', `${tag}: 진한 버튼은 [지금 백업하기] 하나(≥48px)여야 한다 (${JSON.stringify(m.primary.map(b => [b.text, Math.round(b.height)]))})`);
-    check(m.three.length === 3 && new Set(m.three.map(b => Math.round(b.top))).size === 1, `${tag}: [되찾기][백업 암호][장부 검사]는 한 줄이어야 한다`);
+    check(m.primary.length === 1 && m.primary[0].height >= 48 && m.primary[0].text === '백업 파일 만들기', `${tag}: 진한 버튼은 [백업 파일 만들기] 하나(≥48px)여야 한다 (${JSON.stringify(m.primary.map(b => [b.text, Math.round(b.height)]))})`);
+    check(m.three.length === 3 && new Set(m.three.map(b => Math.round(b.top))).size === 1, `${tag}: [백업 파일로 되찾기][백업 암호][장부 검사]는 한 줄이어야 한다`);
     m.three.forEach(b => {
       check(b.height >= 44, `${tag}: 작은 버튼 "${b.text}" 터치 타겟이 44px 미만 (${Math.round(b.height)}px)`);
       check(b.sw <= b.cw + 1, `${tag}: 작은 버튼 "${b.text}" 글자가 잘렸다`);
       check(b.right <= m.vw + 1, `${tag}: 작은 버튼 "${b.text}"이(가) 화면 밖`);
     });
-    check(m.links.length === 2 && m.links.every(l => l.height >= 40 && l.right <= m.vw + 1), `${tag}: 글씨 링크 2개(≥40px, 화면 안)`);
+    check(m.links.length === 0, `${tag}: L3 — 서버 스위치·지우기 글씨 링크는 백업 파일 카드에서 빠졌다(서버 백업 카드로)`);
+    // LF-3(L3): [서버 백업] 카드 — 글씨 링크 둘(끄기·지우기, ≥40px)·[서버 백업에서 되찾기](≥44px)가 화면 안, 진한 버튼 없음, 가로 넘침 0
+    {
+      const ch = page.locator('.fold-head[data-card="cloud"]'); check((await ch.count()) === 1, `${tag}: 등록 가게에는 [서버 백업] 카드가 있다`);
+      if (await ch.count()) {
+        await ch.click(); await page.waitForTimeout(200); await ch.scrollIntoViewIfNeeded();
+        await noHorizontalOverflow(page, `${tag} 서버 백업 카드`, w);
+        const cm = await page.evaluate(() => { const card = document.querySelector('.card.settings-card:has(.fold-head[data-card="cloud"])'); const r = el => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, height: b.height, sw: el.scrollWidth, cw: el.clientWidth, text: el.innerText.trim() }; };
+          return { vw: document.documentElement.clientWidth, card: r(card), primary: card.querySelectorAll('.btn-primary').length, links: [...card.querySelectorAll('.guard-links .link-btn')].map(r), restore: [...card.querySelectorAll('[data-a="cloud-restore"]')].map(r) }; });
+        check(cm.card.right <= cm.vw + 1 && cm.card.left >= -1 && cm.card.sw <= cm.card.cw + 1, `${tag}: [서버 백업] 카드가 화면 밖으로 나가거나 가로로 넘쳤다`);
+        check(cm.primary === 0, `${tag}: [서버 백업] 카드에는 진한 버튼이 없다 (${cm.primary}개)`);
+        check(cm.links.length === 2 && cm.links.every(l => l.height >= 40 && l.right <= cm.vw + 1), `${tag}: [서버 백업] 카드의 글씨 링크 2개(끄기·지우기, ≥40px, 화면 안)`);
+        check(cm.restore.length === 1 && cm.restore[0].height >= 44 && cm.restore[0].right <= cm.vw + 1 && cm.restore[0].sw <= cm.restore[0].cw + 1, `${tag}: [서버 백업에서 되찾기]는 44px 이상·글자가 잘리지 않고 화면 안 (${JSON.stringify(cm.restore.map(b => [Math.round(b.height), b.sw, b.cw]))})`);
+      }
+    }
     // 창 하나를 잰다: 창이 화면 안에 있고, 창 안 스크롤 없이 진한 버튼까지 보인다.
     const dialogFits = async (sel, label) => {
       const d = await page.evaluate(sel => {
@@ -2199,7 +2213,7 @@ async function runGuardProfile(browser, url, w, h) {
     };
     await page.locator('.settings-card [data-a="backup-now"]').click();
     await page.waitForSelector('#choiceTitle', { timeout: 20000 });
-    await dialogFits('.choice-modal', '선택창(서버 실패 + 내 보관 3갈래)');
+    await dialogFits('.choice-modal', '선택창(서버 실패 + 백업 파일 3갈래)');
     await page.screenshot({ path: path.join(root, 'harness', 'screenshots', `guard-choice-${w}x${h}.png`) }).catch(() => {});
     await page.locator('.choice-modal [data-a="choice-pick"][data-val="save"]').click();
     await page.waitForSelector('#keyPass2', { timeout: 8000 });
@@ -2496,24 +2510,33 @@ async function runStateProfile(browser, url, w, h) {
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
       const headEl = page.locator('.fold-head[data-card="enroll-auto"]');
       await headEl.waitFor({ timeout: 8000 });
-      // MF-4(방식 먼저 고르기): 설정 맨 위 "쓰는 방식" 줄 — 화면 폭 안, 가로 넘침 없음, [방식 바꾸기] 44px 이상·글자 한 줄(종료면 버튼 없음), 「선금대장 등록」 머리보다 위
-      const mr = await page.evaluate(() => { window.scrollTo(0, 0); const r = document.querySelector('.card.mode-row'); if (!r) return null; const b = r.getBoundingClientRect(), btn = r.querySelector('[data-a="mode-switch"]'), bb = btn && btn.getBoundingClientRect(); const head = [...document.querySelectorAll('.section-title')].find(e => e.innerText.includes('선금대장 등록')); return { vw: document.documentElement.clientWidth, left: b.left, right: b.right, sw: r.scrollWidth, cw: r.clientWidth, btn: bb ? { h: bb.height, left: bb.left, right: bb.right, lines: btn.getClientRects().length, wrap: Math.round(bb.height) > 60 } : null, above: !!head && b.bottom <= head.getBoundingClientRect().top + 1, tag: !!r.querySelector('.mode-row-name .mode-tag') }; });
-      check(!!mr, `${tag}: 설정 맨 위 "쓰는 방식" 줄(.card.mode-row)이 있어야 한다`);
+      // LF-3(L3, §5-0): 설정 맨 위 상태 줄 — 화면 폭 안, 가로 넘침 없음, 이름은 한 줄, 첫 묶음 머리(「손님과 선금」)보다 위, [방식 바꾸기]는 없다. 버튼이 있다면(on에 새 명단이 있을 때뿐) 44px 이상·한 줄·화면 안.
+      const mr = await page.evaluate(() => { window.scrollTo(0, 0); const r = document.querySelector('.card.mode-row'); if (!r) return null; const b = r.getBoundingClientRect(), nm = r.querySelector('.mode-row-name'), btn = r.querySelector('button'), bb = btn && btn.getBoundingClientRect(); const head = [...document.querySelectorAll('.setting-group-head .section-title')].find(e => e.innerText.includes('손님과 선금')); const lh = parseFloat(getComputedStyle(nm).lineHeight) || 22; return { vw: document.documentElement.clientWidth, left: b.left, right: b.right, sw: r.scrollWidth, cw: r.clientWidth, nameLines: Math.round(nm.getBoundingClientRect().height / lh), btn: bb ? { h: bb.height, left: bb.left, right: bb.right, wrap: Math.round(bb.height) > 60 } : null, ms: r.querySelectorAll('[data-a="mode-switch"]').length, tag: !!r.querySelector('.mode-tag') || /쓰는 방식/.test(r.innerText), above: !!head && b.bottom <= head.getBoundingClientRect().top + 1 }; });
+      check(!!mr, `${tag}: 설정 맨 위 상태 줄(.card.mode-row)이 있어야 한다`);
       if (mr) {
-        check(mr.left >= -1 && mr.right <= mr.vw + 1 && mr.sw <= mr.cw + 1, `${tag}: "쓰는 방식" 줄이 화면 밖으로 나가거나 가로로 넘쳤다 (${Math.round(mr.left)}~${Math.round(mr.right)} / ${mr.vw})`);
-        check(mr.above && mr.tag, `${tag}: "쓰는 방식" 줄은 「선금대장 등록」 머리 위, 방식 이름에 꼬리표`);
-        if (st === 'ended') check(!mr.btn, `${tag}: 종료 상태의 "쓰는 방식" 줄에는 [방식 바꾸기]가 없다`);
-        else check(!!mr.btn && mr.btn.h >= 44 && !mr.btn.wrap && mr.btn.right <= mr.vw + 1, `${tag}: [방식 바꾸기]는 44px 이상·한 줄·화면 안 (${JSON.stringify(mr.btn)})`);
+        check(mr.left >= -1 && mr.right <= mr.vw + 1 && mr.sw <= mr.cw + 1, `${tag}: 상태 줄이 화면 밖으로 나가거나 가로로 넘쳤다 (${Math.round(mr.left)}~${Math.round(mr.right)} / ${mr.vw})`);
+        check(mr.above && !mr.tag && mr.ms === 0, `${tag}: 상태 줄은 「손님과 선금」 머리 위, "쓰는 방식" 라벨·꼬리표·[방식 바꾸기] 없음`);
+        check(mr.nameLines === 1, `${tag}: 상태 줄의 이름은 한 줄이어야 한다 (${mr.nameLines}줄)`);
+        if (mr.btn) check(mr.btn.h >= 44 && !mr.btn.wrap && mr.btn.right <= mr.vw + 1, `${tag}: 상태 줄의 [확인하기]는 44px 이상·한 줄·화면 안 (${JSON.stringify(mr.btn)})`);
       }
+      // 묶음 머리글 네 개 — 화면 안·가로 넘침 없음
+      const gh = await page.evaluate(() => [...document.querySelectorAll('.setting-group-head')].map(e => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, sw: e.scrollWidth, cw: e.clientWidth, vw: document.documentElement.clientWidth, t: e.innerText.split('\n')[0] }; }));
+      check(gh.length === 4 && gh.every(g => g.left >= -1 && g.right <= g.vw + 1 && g.sw <= g.cw + 1), `${tag}: 설정 묶음 머리글 네 개가 화면 안에 들어온다 (${gh.length}개)`);
+      // [서버 백업] 카드 — on·terms·gone에만 있다(blocked는 서버 백업을 올린 적 있을 때만이라 이 시험 자료에는 없다)
+      { const hasCloud = await page.locator('.fold-head[data-card="cloud"]').count(), want = ['on', 'terms', 'gone'].includes(st);
+        check((hasCloud === 1) === want && hasCloud <= 1, `${tag}: [서버 백업] 카드는 ${want ? '있어야' : '없어야'} 한다 (${hasCloud}개)`);
+        if (hasCloud) { const ch = page.locator('.fold-head[data-card="cloud"]'); if ((await ch.getAttribute('aria-expanded')) === 'false') await ch.click(); await page.waitForTimeout(200); await ch.scrollIntoViewIfNeeded(); await noHorizontalOverflow(page, `${tag} 설정 [서버 백업] 카드`, w);
+          const cm = await page.evaluate(() => { const card = document.querySelector('.card.settings-card:has(.fold-head[data-card="cloud"])'); const b = card.getBoundingClientRect(); return { vw: document.documentElement.clientWidth, left: b.left, right: b.right, sw: card.scrollWidth, cw: card.clientWidth, primary: card.querySelectorAll('.btn-primary').length, btns: [...card.querySelectorAll('button:not(.fold-head)')].map(x => { const r = x.getBoundingClientRect(); return { right: r.right, h: r.height }; }) }; });
+          check(cm.left >= -1 && cm.right <= cm.vw + 1 && cm.sw <= cm.cw + 1 && cm.primary === 0 && cm.btns.every(x => x.right <= cm.vw + 1 && x.h >= 36), `${tag}: [서버 백업] 카드가 화면 안·가로 넘침 없음·진한 버튼 0·버튼 높이 36px 이상 (${JSON.stringify(cm)})`); } }
       if ((await headEl.getAttribute('aria-expanded')) === 'false') await headEl.click();
       await page.waitForTimeout(250);
       await headEl.scrollIntoViewIfNeeded();
-      await noHorizontalOverflow(page, `${tag} 설정 [자동 등록] 카드`, w);
+      await noHorizontalOverflow(page, `${tag} 설정 [공공기관 명단 받기] 카드`, w);
       const c = await page.evaluate(() => { const card = document.querySelector('.card.settings-card:has(.fold-head[data-card="enroll-auto"])'); if (!card) return null; const b = card.getBoundingClientRect(); return { vw: document.documentElement.clientWidth, left: b.left, right: b.right, sw: card.scrollWidth, cw: card.clientWidth, primary: card.querySelectorAll('.btn-primary').length }; });
-      check(!!c, `${tag}: 설정 [자동 등록] 카드가 있어야 한다`);
+      check(!!c, `${tag}: 설정 [공공기관 명단 받기] 카드가 있어야 한다`);
       if (c) {
-        check(c.left >= -1 && c.right <= c.vw + 1 && c.sw <= c.cw + 1, `${tag}: [자동 등록] 카드가 화면 밖으로 나가거나 가로로 넘쳤다 (${Math.round(c.left)}~${Math.round(c.right)} / ${c.vw}, ${c.sw}>${c.cw})`);
-        check(c.primary <= 1, `${tag}: [자동 등록] 카드 안 진한 버튼은 하나 이하 (${c.primary}개)`);
+        check(c.left >= -1 && c.right <= c.vw + 1 && c.sw <= c.cw + 1, `${tag}: [공공기관 명단 받기] 카드가 화면 밖으로 나가거나 가로로 넘쳤다 (${Math.round(c.left)}~${Math.round(c.right)} / ${c.vw}, ${c.sw}>${c.cw})`);
+        check(c.primary <= 1, `${tag}: [공공기관 명단 받기] 카드 안 진한 버튼은 하나 이하 (${c.primary}개)`);
       }
       if (wantShot) await page.screenshot({ path: path.join(shotDir, `state-${st}-${w}x${h}-settings.png`), fullPage: false });
     }

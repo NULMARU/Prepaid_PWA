@@ -140,7 +140,7 @@ await setupDirect(A);
   const f1 = await waitFile(1);
   await page.waitForSelector('.choice-modal');
   t = await choiceText();
-  ok(t.includes('파일이 저장됐나요') && t.includes('이 파일은 백업 암호로 열려요') && t.includes('암호를 적어 둔 종이를 잘 보관해 주세요'), '처음: "파일이 저장됐나요?" 창에 "백업 암호로 열려요 · 적어 둔 종이 보관" 한 줄');
+  ok(t.includes('파일이 이 기기에 있나요') && t.includes('이 파일은 백업 암호로 열려요') && t.includes('암호를 적어 둔 종이를 잘 보관해 주세요'), '처음: "파일이 이 기기에 있나요?" 창에 "백업 암호로 열려요 · 적어 둔 종이 보관" 한 줄');
   await pick('yes');
   const in1 = f1 && openPassFile(f1.text, PW1);
   ok(!!in1 && in1.core && Array.isArray(in1.core.payload.employees) && in1.core.payload.employees.length === 1, '처음: 내려받은 파일은 정한 암호로 열린다(직원 1명)');

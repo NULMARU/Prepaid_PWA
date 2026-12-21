@@ -123,7 +123,7 @@ async function unreachableScenario(tag, mode, { probeFail = false, init = '', ex
     const banners1 = await homeBanners(page);
     ok(!banners1.some(x => /서버 백업이/.test(x)), `⑥ 내 보관 백업(카톡·메일로 보냄)을 만든 뒤 홈의 서버 실패 배너가 사라진다 — ${JSON.stringify(banners1).slice(0, 160)}`);
     const box = await (async () => { await F.goSettings(page); await F.openCard(page, 'ledger'); return guardBox(page); })();
-    ok(/내 보관 백업은 \d+일 전이에요 — 장부는 파일로 지켜지고 있어요\./.test(box) || box.includes('장부는 파일로 지켜지고 있어요'), `⑥ 상자 안에 "내 보관 백업은 {n}일 전이에요 — 장부는 파일로 지켜지고 있어요." — ${JSON.stringify(box.slice(0, 200))}`);
+    ok(/백업 파일은 \d+일 전이에요 — 장부는 파일로 지켜지고 있어요\./.test(box) || box.includes('장부는 파일로 지켜지고 있어요'), `⑥ 상자 안에 "백업 파일은 {n}일 전이에요 — 장부는 파일로 지켜지고 있어요." — ${JSON.stringify(box.slice(0, 200))}`);
   }
   await F.goHome(page);
   okNow(serverPills(await F.pillTxt(page)).includes(T.on), '⑤ 실패한 작업 뒤에도 칩은 on 그대로');
@@ -166,14 +166,15 @@ async function assertEndedScreens(d, label, { endedBannerExpected = true } = {})
   const forbidden = ['relay-inbox', 'relay-stop', 'relay-find-store', 'relay-reregister'];
   const left = []; for (const a of forbidden) if (await page.locator(`[data-a="${a}"]`).count()) left.push(a);
   ok(left.length === 0, `${label} §3.5 종료 카드에는 등록·중단·[온라인 자동 등록]이 없다 — 남은 것 ${JSON.stringify(left)}`);
-  ok((await page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="go-guard"]').count()) === 1, `${label} §3.5 종료 카드의 [장부 지키기로 가기](go-guard)`, { v1: false });
+  ok((await page.locator('.fold-head[data-card="enroll-auto"]').locator('xpath=..').locator('[data-a="go-guard"]').count()) === 1, `${label} §3.5 종료 카드의 [백업 파일로 가기](go-guard)`, { v1: false });
   const sumGuard = await F.cardSummary(page, 'ledger');
   await F.openCard(page, 'ledger');
   const box = await guardBox(page);
   const ledgerTxt = await page.locator('.fold-head[data-card="ledger"]').locator('xpath=..').innerText().then(s => s.replace(/\s+/g, ' ')).catch(() => '');
   ok(sumGuard.includes('서버 기능 끝남') || sumGuard.includes(T.endedBanner), `${label} ④ 장부 지키기 접힌 요약이 종료를 말한다("서버 기능 끝남" 또는 종료 제목) — ${JSON.stringify(sumGuard)}`);
-  ok(!/서버 자동 백업 (켜기|끄기)/.test(ledgerTxt) && !ledgerTxt.includes('서버 백업 지우기'), `${label} ④ "서버 자동 백업 켜기/끄기"·"서버 백업 지우기" 글씨가 없다`);
-  ok(!box.includes('서버 자동 백업 (매주)') && !/서버 백업이 \d+일째/.test(box), `${label} ④ 상자에 서버 줄·서버 실패 경고가 없다 — ${JSON.stringify(box.slice(0, 160))}`);
+  ok(!/서버 (자동 )?백업 (켜기|끄기)/.test(ledgerTxt) && !ledgerTxt.includes('서버 백업 지우기') && (await page.locator('.fold-head[data-card="cloud"]').count()) === 0, `${label} ④ "서버 백업 켜기/끄기"·"서버 백업 지우기" 글씨가 없고 [서버 백업] 카드(cloud) 자체가 없다(L3)`);
+  { const g3 = await page.locator('.setting-group-head').allInnerTexts().then(a => a.map(x => x.replace(/\s+/g, ' ').trim())); const h3 = g3.find(x => x.startsWith('공공기관 명단 받기 · 서버 백업 (선택)')) || ''; ok(h3.includes(T.ended) && !h3.includes('암호화해 보관해요') && !h3.includes('켜지 않으면'), `${label} L3 ③ 묶음 설명: 종료에서는 "암호화해 보관해요" 약속 대신 종료 안내 한 문장("${T.ended}")을 쓴다 — ${JSON.stringify(h3)}`) }
+  ok(!box.includes('서버 백업 (매주)') && !/서버 백업이 \d+일째/.test(box), `${label} ④ 상자에 서버 줄·서버 실패 경고가 없다 — ${JSON.stringify(box.slice(0, 160))}`);
   ok(ledgerTxt.includes('서버 기능이 끝나 장부를 지키는 방법은 백업 파일 하나예요'), `${label} §2.4-7 종료 guard-note 문장`);
 }
 // 종료 뒤 서버 호출 0 — 배경(online·visibility·잠금 해제·설정 진입)과 버튼([지금 백업하기]·남아 있으면 [온라인 자동 등록]), 재시작까지

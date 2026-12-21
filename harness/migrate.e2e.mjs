@@ -605,7 +605,7 @@ await scenario('B', async () => {
   // 소유 증명: [온라인 자동 등록] → 챌린지 → /api/inbox(X-Auth-Token)
   await goSettings(page); await openCard(page, 'enroll-auto');
   const autoTxt = (await page.locator('.app').innerText()).replace(/\s+/g, ' ');
-  ok(autoTxt.includes('공공기관 명단 받는 중') && (await page.locator('.server-reg-gone').count()) === 0, '새 기기 설정: 자동 등록 카드가 "명단 받는 중"(배너 없음)');
+  ok(autoTxt.includes('공공기관 명단 받는 중') && (await page.locator('.server-reg-gone').count()) === 0, '새 기기 설정: 공공기관 명단 받기 카드가 "명단 받는 중"(배너 없음)');
   const ia0 = relay.st.inboxAuthOk.length;
   await page.locator('[data-a="relay-inbox"]').click();
   for (let i = 0; i < 50 && relay.st.inboxAuthOk.length === ia0; i++) await sleep(100);
@@ -673,11 +673,11 @@ await scenario('F', async () => {
   if (stopGot) { await page.locator('.choice-modal .btn-primary').click(); await sleep(400); }
   const btnSub = (await page.locator('[data-a="relay-stop"]').innerText()).replace(/\s+/g, ' ');
   ok(btnSub.includes('새 기기로 옮긴 가게는 누르지 마세요'), '[자동 등록 중단] 버튼 설명에도 같은 경고 — ' + JSON.stringify(btnSub));
-  // MF-4: 설정 맨 위 [방식 바꾸기]도 같은 창(relayStop 그대로)으로 간다 — [취소]면 아무것도 보내지 않는다.
-  await page.locator('.mode-row [data-a="mode-switch"]').click();
+  // L3: 설정 맨 위 줄의 [방식 바꾸기]는 없어졌다 — 같은 창(relayStop 그대로)은 카드의 빨간 [자동 등록 중단]이 연다. [취소]면 아무것도 보내지 않는다.
+  await page.locator('[data-a="relay-stop"]').click();
   const msGot = await page.waitForSelector('.choice-modal', { timeout: 5000 }).then(() => true, () => false);
   const msTxt = msGot ? (await page.locator('.choice-modal').innerText()).replace(/\s+/g, ' ') : '';
-  ok(msGot && msTxt.includes('등록을 풀고 이 기기에서만 쓸까요?') && msTxt.includes('새 기기로 옮기셨다면 누르지 마세요'), 'MF-4 맨 위 [방식 바꾸기]도 같은 앱 안 창 — ' + JSON.stringify(msTxt.slice(0, 120)));
+  ok(msGot && msTxt.includes('등록을 풀고 이 기기에서만 쓸까요?') && msTxt.includes('새 기기로 옮기셨다면 누르지 마세요'), 'L3 카드의 [자동 등록 중단] 앱 안 창 — ' + JSON.stringify(msTxt.slice(0, 120)));
   if (msGot) { await page.locator('.choice-modal .btn-primary').click(); await sleep(400); }
   ok(relay.st.log.slice(log0).filter(e => e.dev === 'new' && (e.path === '/api/deregister' || e.path === '/api/challenge')).length === 0, '[취소]면 아무것도 보내지 않는다(챌린지·해제 0회)');
   // 전체 초기화 → [취소]. (선택창이 없는 수정 전 앱이면 이어지는 '모든 장부' 확인창을 [취소]해 새 기기를 지우지 않는다)
@@ -781,9 +781,9 @@ await scenario('D', async () => {
   ok(pills.includes('공공기관 명단 받기: 등록이 해제되어 있어요') && !pills.includes('공공기관 명단 받는 중'), '알약: "공공기관 명단 받기: 등록이 해제되어 있어요" — ' + JSON.stringify(pills));
   await goSettings(page);
   const kick = (await page.locator('.fold-head[data-card="enroll-auto"]').innerText()).replace(/\s+/g, ' ');
-  ok(kick.includes('등록이 해제되어 있어요'), '설정: 접힌 자동 등록 카드 요약에 "등록이 해제되어 있어요" — ' + JSON.stringify(kick.slice(0, 120)));
+  ok(kick.includes('등록이 해제되어 있어요'), '설정: 접힌 공공기관 명단 받기 카드 요약에 "등록이 해제되어 있어요" — ' + JSON.stringify(kick.slice(0, 120)));
   await openCard(page, 'enroll-auto');
-  ok((await page.locator('.server-reg-gone').count()) === 1 && (await page.locator('.server-reg-gone [data-a="relay-reregister"]').count()) === 1, '설정: 자동 등록 카드에도 같은 배너·[다시 등록하기]');
+  ok((await page.locator('.server-reg-gone').count()) === 1 && (await page.locator('.server-reg-gone [data-a="relay-reregister"]').count()) === 1, '설정: 공공기관 명단 받기 카드에도 같은 배너·[다시 등록하기]');
   { await sleep(1500); const inboxAsked = NEW.inboxHits > 0; const tlog = await page.evaluate(() => window.__toastLog || []);
     ok(inboxAsked && !tlog.some(t => /명단 신청이/.test(t)), 'N-1 등록이 풀린 가게는 설정에 들어가 새 명단(3건)을 확인해도(확인 ' + NEW.inboxHits + '번) "📩 … 명단 신청이 N건 와 있어요" 토스트를 띄우지 않는다 — ' + JSON.stringify(tlog)); }
   ok((await page.locator('.server-reg-gone').innerText()).replace(/\s+/g, ' ').includes('이렇게 될 수 있어요.'), '배너 문장이 "이렇게 될 수 있어요."로 끝난다');
@@ -791,7 +791,7 @@ await scenario('D', async () => {
   const stale = await page.evaluate(() => (document.querySelector('[data-a="relay-inbox"]') || {}).innerText || '');
   SC = 'M';
   ok(Array.isArray(cardPrim) && cardPrim.length === 1 && cardPrim[0] === 'relay-reregister', '등록이 풀린 카드: 새 명단 개수(3)가 남아 있어도 진한 버튼은 [다시 등록하기] 하나 — ' + JSON.stringify(cardPrim) + ' / 수신함 버튼: ' + JSON.stringify(stale.replace(/\s+/g, ' ').slice(0, 40)));
-  ok(await page.evaluate(() => (document.querySelector('[data-a="relay-inbox"]') || {}).className || '').then(c => !/btn-primary/.test(c)), '[온라인 자동 등록]은 진하지 않다');
+  ok(await page.evaluate(() => (document.querySelector('[data-a="relay-inbox"]') || {}).className || '').then(c => !/btn-primary/.test(c)), '[새 명단 확인하기]는 진하지 않다');
   SC = 'D';
   // 1.0(I4, F-1): 풀림을 알아챈 기기는 같은 날 다시 열어도, 그때 등록 상태를 묻지 못해도(500) '등록이 해제되어 있어요'로 말한다(마지막으로 들은 답).
   NEW.override = async (route, p) => { if (p === '/api/registered') { await route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"internal"}' }); return true; } if (p !== '/api/inbox-count') return false; await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"count":3}' }); return true; };

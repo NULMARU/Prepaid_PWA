@@ -88,7 +88,7 @@ async function scenario(tag, offline) {
   }
   await page.locator('[data-a="backup-now"]').first().click(); await page.waitForTimeout(700);
   const choice = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
-  ok(choice.includes('내 보관용 백업을 남겨요') && choice.includes('이 기기에 두기') && !choice.includes('서버에는 올리지 못했어요'), `${tag}: [지금 백업하기]는 서버 단계 없이 곧바로 "내 보관용 백업"을 묻는다(실패 문구 없음)`);
+  ok(choice.includes('백업 파일을 남겨요') && choice.includes('이 기기에 두기') && !choice.includes('서버에는 올리지 못했어요'), `${tag}: [지금 백업하기]는 서버 단계 없이 곧바로 "백업 파일"을 묻는다(실패 문구 없음)`);
   await page.locator('[data-a="choice-pick"][data-val="none"], [data-a="choice-pick"][data-v="none"]').first().click().catch(async () => { await page.keyboard.press('Escape'); });
   await page.waitForTimeout(300);
   await page.reload(); await unlock(); await page.waitForTimeout(2000);
@@ -109,20 +109,20 @@ async function scenario(tag, offline) {
   ok((await page.locator(BANNER).count()) === 0 && (await page.locator('.modal').count()) === 0 && m1.storeRegisterPending === false && !m1.restaurantId,
     `${tag}: 누르면 배너만 사라진다(가게 찾기 창이 열리지 않음, 등록 상태 그대로) — ${JSON.stringify(m1)}`);
   t = await appText();
-  ok(t.includes('이 기기에서만 쓰는 가게') && t.includes('설정 맨 위 [방식 바꾸기]로 바꿀 수 있어요'), `${tag}: 칩은 "이 기기에서만 쓰는 가게"로 바뀌고, 어디서 바꾸는지 알려 준다(MF-4 — 설정 맨 위 [방식 바꾸기])`);
+  ok(t.includes('이 기기에서만 쓰는 가게') && t.includes('설정 > 공공기관 명단 받기에서 켤 수 있어요'), `${tag}: 칩은 "이 기기에서만 쓰는 가게"로 바뀌고, 어디서 바꾸는지 알려 준다(L3 — 설정 > 공공기관 명단 받기)`);
   await page.reload(); await unlock(); await page.waitForTimeout(1500);
   ok((await page.locator(BANNER).count()) === 0 && (await appText()).includes('이 기기에서만 쓰는 가게'), `${tag}: 앱을 다시 열어도 배너가 뜨지 않는다(칩 "이 기기에서만 쓰는 가게"는 그대로)`);
   await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head');
   const auto = page.locator('.fold-head[data-card="enroll-auto"]'); if ((await auto.getAttribute('aria-expanded')) === 'false') await auto.click();
   await page.waitForTimeout(300);
-  ok((await page.locator('.settings-card [data-a="enable-start"]').count()) === 1 && (await appText()).includes('공공기관 명단 받기 켜기') && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, `${tag}: 설정 맨 위 [방식 바꾸기]와 자동 등록 카드의 [공공기관 명단 받기 켜기]가 있다(마음이 바뀌면 언제든 등록 — MF-4)`);
+  ok((await page.locator('.settings-card [data-a="enable-start"]').count()) === 1 && (await appText()).includes('공공기관 명단 받기 켜기') && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 0 && (await page.locator('.mode-row').count()) === 1, `${tag}: [방식 바꾸기]는 없고(L3) 공공기관 명단 받기 카드의 [공공기관 명단 받기 켜기]가 있다(마음이 바뀌면 언제든 켤 수 있다)`);
   ok(api.length === 0, `${tag}: 여기까지도 서버 호출 0회 — ${api.join(', ') || '없음'}`);
 
   // ── 등록을 시도했다가 실패하면 배너가 돌아온다(사장님이 등록할 뜻을 보였으므로) ──
   if (!offline) {
     apiMode = 'store-found'; expectErrors = true;
-    // LF-1: local → [방식 바꾸기] → 곧장 켜는 절차(확인 창 없음) → 가게 찾기 → 고르기 → [켜기]
-    await page.locator('.mode-row [data-a="mode-switch"]').click(); await page.waitForSelector('#setupStoreName');
+    // LF-1·L3: local → 카드의 [공공기관 명단 받기 켜기] → 곧장 켜는 절차(확인 창 없음) → 가게 찾기 → 고르기 → [켜기]
+    await page.locator('.settings-card [data-a="enable-start"]').click(); await page.waitForSelector('#setupStoreName');
     await page.fill('#setupStoreRegion', ''); await page.fill('#setupStoreName', '수동장부식당'); await page.click('[data-a="setup-store-search"]');
     // 지역 칸이 비면 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버 호출 없음) — 그 글씨 버튼이 예전 이름 검색이다.
     await page.waitForSelector('#dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 8000 });

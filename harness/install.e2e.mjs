@@ -340,11 +340,11 @@ for (const [tag, opt, kind] of [
       await page.locator('#installBanner #installPromptBtn').click(); await page.waitForTimeout(400);
       ok((await page.evaluate(() => window.__promptCalls)) === 1 && (await page.locator('#installBanner').innerText()).includes('아이콘을 만들었어요'), `${tag}: 배너의 [홈 화면에 추가] → prompt() 1회 → "아이콘을 만들었어요"`);
     } else if (kind === 'ios') {
-      ok(b.includes('지금은 사파리 안에서 쓰고 계세요') && b.includes('[지금 백업하기]') && b.includes('[홈 화면에 추가]') && b.includes('[예전 장부가 있어요 — 백업 파일로 되찾기]') && (await page.locator('#installBanner .install-steps li').count()) === 3, `${tag}: 배너 — 백업 → 홈 화면에 추가 → 되찾기 3단계 (got ${b.replace(/\s+/g, ' ')})`);
-      ok((await page.locator('#installBanner [data-a="backup-now"]').count()) === 1 && !(await page.locator('#installBanner[data-a]').count()), `${tag}: [지금 백업하기]는 배너 안의 버튼(배너 전체를 누르는 동작은 없다)`);
+      ok(b.includes('지금은 사파리 안에서 쓰고 계세요') && b.includes('[백업 파일 만들기]') && b.includes('[홈 화면에 추가]') && b.includes('[예전 장부가 있어요 — 백업 파일로 되찾기]') && (await page.locator('#installBanner .install-steps li').count()) === 3, `${tag}: 배너 — 백업 → 홈 화면에 추가 → 되찾기 3단계 (got ${b.replace(/\s+/g, ' ')})`);
+      ok((await page.locator('#installBanner [data-a="backup-now"]').count()) === 1 && !(await page.locator('#installBanner[data-a]').count()), `${tag}: [백업 파일 만들기]는 배너 안의 버튼(배너 전체를 누르는 동작은 없다)`);
     } else {
       const href = await page.locator('#installBanner a').getAttribute('href').catch(() => '');
-      ok(b.includes('크롬으로 옮겨 쓰는 것을 권해요') && b.includes('[지금 백업하기]') && intentRe.test(href || ''), `${tag}: 배너 — 백업으로 옮기는 순서 + 진짜 크롬 링크 (got ${b.replace(/\s+/g, ' ')} / ${href})`);
+      ok(b.includes('크롬으로 옮겨 쓰는 것을 권해요') && b.includes('[백업 파일 만들기]') && intentRe.test(href || ''), `${tag}: 배너 — 백업으로 옮기는 순서 + 진짜 크롬 링크 (got ${b.replace(/\s+/g, ' ')} / ${href})`);
     }
     const g = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
     ok(g.sw <= g.cw + 1, `${tag}: 배너가 있어도 가로 넘침 없음 (${g.sw}/${g.cw})`);
@@ -410,7 +410,7 @@ for (const [tag, opt] of [['삼성 인터넷(바로가기)', { ua: UA.samsung, w
   await page.waitForSelector('[data-a="choice-pick"][data-val="ok"]', { timeout: 15000 }); await pickChoice('ok');
   await page.waitForSelector('[data-a="choice-pick"][data-val="yes"]', { timeout: 15000 });
   const ask = await choice();
-  ok(ask.includes('파일이 저장됐나요?') && ask.includes('태블릿(폰)이 고장 나거나 없어지면 이 기기에 저장한 파일도 함께 사라져요') && ask.includes('[카톡·메일로 보내기]'), `${tag}: "파일이 저장됐나요?" 창에 기기와 함께 사라진다는 안내 (got ${ask.slice(0, 300)})`);
+  ok(ask.includes('파일이 이 기기에 있나요?') && ask.includes('태블릿(폰)이 고장 나거나 없어지면 이 기기에 둔 파일도 함께 사라져요') && ask.includes('[카톡·메일로 보내기]'), `${tag}: "파일이 이 기기에 있나요?" 창에 기기와 함께 사라진다는 안내 (got ${ask.slice(0, 300)})`);
   await pickChoice('yes'); await page.waitForTimeout(300);
   await openGuard();
   let box = await page.locator('#guardState').innerText();
