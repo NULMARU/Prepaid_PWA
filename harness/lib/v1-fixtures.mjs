@@ -113,18 +113,31 @@ export async function typePin4(page) {
   await sleep(250);
 }
 export const awaitUnlocked = page => page.waitForFunction(() => { const H = window.__prepaidTestHooks; return !!H && H.lockState && H.lockState().locked === false; }, null, { timeout: 20000 });
-export async function unlock(page) {
+// LF-2(L2): 잠금을 풀면 주 1회 백업 창이 뜰 수 있다(백업이 오래된 가게). 그 창을 단언하지 않는 검사는 창이 화면을 덮어 다음 클릭을 막지 않게 [나중에]로 치운다.
+//   창을 보려는 검사만 unlock(page, { keepAsk: true })로 둔다. 창은 판정이 서야 뜨므로(서버 백업이 실패한 가게는 실패가 기록된 뒤) due를 두 번 본다.
+export const ASK_TITLE = '백업 파일을 만들 때가 됐어요';
+export const askDue = page => page.evaluate(() => { const H = window.__prepaidTestHooks; try { const n = (H && H.v1Meta && H.v1Meta().backupNag) || {}; if (n.laterUntil && n.laterUntil > Date.now()) return false; return !!(H && H.guardStatus && H.guardStatus().ask && H.guardStatus().ask.due); } catch (e) { return false; } }).catch(() => false);
+export const askOpen = page => page.evaluate(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE).catch(() => false);
+export async function dismissBackupAsk(page) {
+  let due = await askDue(page); if (!due) { await sleep(450); due = await askDue(page); }
+  if (!due && !(await askOpen(page))) return false;
+  const got = await page.waitForFunction(t => { const e = document.querySelector('.choice-modal #choiceTitle'); return !!e && e.innerText.includes(t); }, ASK_TITLE, { timeout: 3500 }).then(() => true, () => false);
+  if (!got) return false;
+  await page.locator('.choice-modal [data-a="choice-pick"][data-val="later"]').click(); await sleep(250); return true;
+}
+export async function unlock(page, opts = {}) {
   await page.waitForSelector('.cust-screen, [data-a="pin-key"]', { timeout: 20000 });
   if (await page.locator('[data-a="lock-to-pin"]').count()) { await page.locator('[data-a="lock-to-pin"]').click(); await page.waitForSelector('[data-a="pin-key"]'); }
   await typePin4(page); await awaitUnlocked(page); await sleep(300);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  if (!opts.keepAsk) await dismissBackupAsk(page);
 }
 export const isLocked = page => page.evaluate(lockStateFn).then(s => !!(s && s.locked)).catch(() => false);
 export async function lockNow(page) {
   await goHome(page);
   await page.locator('[data-a="hand-to-customer"]').first().click(); await page.waitForSelector('.cust-screen', { timeout: 8000 });
 }
-export async function reloadUnlock(page) { await page.reload({ waitUntil: 'load' }); await unlock(page); }
+export async function reloadUnlock(page, opts = {}) { await page.reload({ waitUntil: 'load' }); await unlock(page, opts); }
 export async function goHome(page) { const t = page.locator('[data-a="screen"][data-screen="home"]'); if (await t.count()) { await t.click(); await sleep(250); } }
 export async function goSettings(page) { await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head'); await sleep(150); }
 export async function openCard(page, key) { const h = page.locator(`.fold-head[data-card="${key}"]`); await h.waitFor({ timeout: 8000 }); if ((await h.getAttribute('aria-expanded')) === 'false') { await h.click(); await sleep(150); } }

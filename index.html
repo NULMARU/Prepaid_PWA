@@ -348,6 +348,10 @@ div.info-name{font-size:15px;font-weight:700;color:var(--text)}.info-name .brand
 .guard-main{width:100%;min-height:54px;font-size:17px;font-weight:800}
 .guard-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .guard-three button{min-height:48px;padding:4px 6px;font-size:14.5px;font-weight:700;white-space:normal;line-height:1.25}
+.guard-every{display:flex;align-items:center;gap:6px;margin:8px 0;font-size:14.5px;font-weight:700}
+.guard-every>span{flex:1 1 auto;min-width:0}
+.every-btn{min-height:44px;min-width:64px;padding:4px 14px;font-size:14.5px;font-weight:700;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--text)}
+.every-btn[aria-pressed="true"]{background:var(--primary-soft,#e8f0fe);border-color:var(--primary);color:var(--primary)}
 .guard-note{font-size:12.5px;line-height:1.6}
 .guard-links{text-align:center;color:var(--muted);font-size:14px}
 .pass-write{display:block;margin:6px 0 2px;padding:12px 10px;border:2px dashed var(--primary);border-radius:12px;background:#fff;color:var(--text);font-size:26px;font-weight:800;letter-spacing:.06em;text-align:center;word-break:break-all;line-height:1.3;user-select:all}
@@ -830,7 +834,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 </head>
 <body>
 <div id="app"></div>
-<input id="restoreFile" type="file" accept="application/json,.json,text/plain,.txt" hidden>
+<input id="restoreFile" type="file" accept="application/json,.json,text/plain,.txt" multiple hidden>
 <input id="csvFile" type="file" accept=".csv,.txt" hidden>
 <input id="directTransferFile" type="file" accept="application/json,.json" hidden>
 <script>
@@ -1009,7 +1013,7 @@ if(E2E_HOOKS)window.__prepaidTestHooks.hold={setFeature:v=>{holdFeatureOverride=
 state:()=>({padOpen:!!state.holdPad,padLen:state.holdPad?str(state.holdPad.input).length:0,custStage:str(state.custStage),done:!!state.holdDone,feature:holdFeatureOn(),on:holdOn()}),easy:c=>holdEasy(str(c)),
 txNote:it=>holdTxNote(it),occurredAt:it=>holdOccurredAt(it)};
 // 1.0(I1): 서버 기능 상태 모델(읽기 전용 계산 — 저장·전송 없음). 종료 표지 다시 확인은 네트워크에 닿으므로 E2E_HOOKS일 때만.
-Object.assign(window.__prepaidTestHooks,{serverState:()=>serverState(),relayEnded:()=>relayEnded(),termsCurrent:()=>termsCurrent(),serverEndNotice:()=>serverEndNotice(),kstToday:()=>kstToday(),termsVer:()=>TERMS_VER,...(E2E_HOOKS?{relayEndRecheck:()=>relayEndRecheck(),relayReachProbe:()=>relayReachProbe(),v1Meta:()=>{const m=state.data.meta;return JSON.parse(JSON.stringify({termsAgreedVer:m.termsAgreedVer,serverEnded:m.serverEnded,termsLaterVer:m.termsLaterVer,backupNag:m.backupNag}))}}:{})});
+Object.assign(window.__prepaidTestHooks,{serverState:()=>serverState(),relayEnded:()=>relayEnded(),termsCurrent:()=>termsCurrent(),serverEndNotice:()=>serverEndNotice(),kstToday:()=>kstToday(),termsVer:()=>TERMS_VER,...(E2E_HOOKS?{relayEndRecheck:()=>relayEndRecheck(),askState:()=>({ready:backupAskReady(),screen:state.screen,busy:str(state.busy),setupGuide:!!state.setupGuide,enableFlow:!!state.enableFlow,modal:!!state.modal,choice:!!state.choiceDialog,termsHold:!!state.termsHold,pinContext:str(state.pinContext),pending:str(state.pendingCustomerId),cloudDeleting:!!cloudDeleting,cloudRunning:!!cloudRunning,terms:termsAutoDue(),hold:holdQueueList().length,askBusy:backupAskBusy}),relayReachProbe:()=>relayReachProbe(),v1Meta:()=>{const m=state.data.meta;return JSON.parse(JSON.stringify({termsAgreedVer:m.termsAgreedVer,serverEnded:m.serverEnded,termsLaterVer:m.termsLaterVer,backupNag:m.backupNag}))}}:{})});
 
 // ── 유틸리티 ──
 function num(v){const n=Number(v);return Number.isFinite(n)?n:0}
@@ -1038,6 +1042,7 @@ function dt(ts){if(!ts)return '-';const d=new Date(ts),y=d.getFullYear(),m=Strin
 function sameDay(a,b){if(!a||!b)return false;const x=new Date(a),y=new Date(b);return x.getFullYear()===y.getFullYear()&&x.getMonth()===y.getMonth()&&x.getDate()===y.getDate()}
 function md(ts){if(!ts)return '';const d=new Date(ts);return `${d.getMonth()+1}/${d.getDate()}`}
 function mdhm(ts){if(!ts)return '';const d=new Date(ts);return `${md(ts)} ${String(new Date(ts).getHours()).padStart(2,'0')}:${String(new Date(ts).getMinutes()).padStart(2,'0')}`}
+function timeStamp(){const d=new Date();return `${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`}
 function dateStamp(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
 function groupBy(items,fn){const m=new Map();items.forEach(i=>{const k=fn(i);if(!m.has(k))m.set(k,[]);m.get(k).push(i)});return[...m.entries()]}
 // 소속+부서 표시 키(화면·CSV·그룹핑 공용). 신규: org='강남구청',dept='세무과' → "강남구청 세무과".
@@ -1175,7 +1180,9 @@ if(out.holdEnabled!==undefined&&typeof out.holdEnabled!=='boolean')delete out.ho
 if(out.holdQueue!==undefined){if(Array.isArray(out.holdQueue)){const seen=new Set();out.holdQueue=out.holdQueue.map(normHoldItem).filter(x=>x&&!seen.has(x.id)&&seen.add(x.id)).slice(0,HOLD_STORE_MAX)}else delete out.holdQueue}
 if(out.holdCodesUsed!==undefined){if(Array.isArray(out.holdCodesUsed))out.holdCodesUsed=[...new Set(out.holdCodesUsed.filter(holdCodeOk))];else delete out.holdCodesUsed}
 if(out.holdFails!==undefined){const f=normHoldFails(out.holdFails);if(f)out.holdFails=f;else delete out.holdFails}
-if(out.backupNag!==undefined){const b=out.backupNag;if(!b||typeof b!=='object'||Array.isArray(b))delete out.backupNag;else{const n={};if(b.told===true)n.told=true;if(Number.isFinite(b.snoozeUntil)&&b.snoozeUntil>0)n.snoozeUntil=b.snoozeUntil;out.backupNag=n}}
+if(out.backupNag!==undefined){const b=out.backupNag;if(!b||typeof b!=='object'||Array.isArray(b))delete out.backupNag;else{const n={};if(b.told===true)n.told=true;if(Number.isFinite(b.snoozeUntil)&&b.snoozeUntil>0)n.snoozeUntil=b.snoozeUntil;
+/* LF-2(L2, §4.0): 주 1회 백업 창이 쓰는 기기 전용 값 — toldAt(첫 기록 창을 본 때)·every(알림 주기 7|30일)·laterUntil(창을 다시 띄우지 않는 때 — 지금+32일을 넘으면 버린다)·sharePrimaryAt(보내기를 진한 버튼으로 둔 때) */
+if(Number.isFinite(b.toldAt)&&b.toldAt>0)n.toldAt=b.toldAt;if(b.every===7||b.every===30)n.every=b.every;if(Number.isFinite(b.laterUntil)&&b.laterUntil>0&&b.laterUntil<=Date.now()+32*86400000)n.laterUntil=b.laterUntil;if(Number.isFinite(b.sharePrimaryAt)&&b.sharePrimaryAt>0)n.sharePrimaryAt=b.sharePrimaryAt;out.backupNag=n}}
 return out}
 // id가 없으면 표지가 아니다(가게를 특정하지 못하면 [다시 등록해 보기]가 갈 곳이 없다).
 function normBlockedStore(v){if(!v||typeof v!=='object'||Array.isArray(v))return null;const id=str(v.id);if(!id)return null;return{id,name:str(v.name),addr:str(v.addr),at:numTime(v.at)}}
@@ -1467,7 +1474,8 @@ function dismissPassDialog(){const d=state.passDialog;if(!d)return;state.passDia
 // beta.61(구역 D): o.picks=[{q(html), opts:[{val,label}], value}]를 주면 버튼 위에 "줄마다 하나 고르기" 목록을 그린다(부서 이동 묻기).
 //   고른 값은 호출부가 넘긴 picks 객체에 그대로 적힌다(move-pick — 그 줄 버튼만 갈아칠하고 전체 render는 하지 않는다: 목록 스크롤 유지).
 //   닫힘 규칙은 보통의 선택창과 똑같다(Esc·손님 화면 전환·자동 잠금 = 취소).
-function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
+/* LF-2(L2, §4.1): o.autoLockOk=true인 창(주 1회 백업 창)만 90초 자동 잠금을 막지 않는다 — 다른 선택 창은 지금처럼 잠금을 막는다. */
+function askChoice(o){return new Promise(resolve=>{const prev=state.choiceDialog;state.choiceDialog={title:str(o&&o.title),lines:Array.isArray(o&&o.lines)?o.lines:[],buttons:Array.isArray(o&&o.buttons)?o.buttons:[],picks:Array.isArray(o&&o.picks)?o.picks:null,autoLockOk:!!(o&&o.autoLockOk),resolve};if(prev&&typeof prev.resolve==='function'){try{prev.resolve(null)}catch(e){}}render()})}
 function closeChoiceDialog(val){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;render();try{d.resolve(val==null?null:val)}catch(e){}}
 function dismissChoiceDialog(){const d=state.choiceDialog;if(!d)return;state.choiceDialog=null;try{d.resolve(null)}catch(e){}}
 function choiceDialogHtml(){const d=state.choiceDialog;if(!d)return '';
@@ -3360,7 +3368,10 @@ const st=cloudState();const t=now();await saveCloudState({...st,failSince:num(st
 // 조용한 서버 백업(자동·명단 받은 뒤) — 화면을 막지 않는다. 실패는 기록만 하고(장부 지키기 상자·홈 배너가 말한다) false.
 // ⚠️ 잠금(손님) 화면에서는 절대 돌지 않는다 — 이 경로는 개인키를 풀어 챌린지를 복호화한다. PIN을 넣기 전에 그 일이 벌어질 이유가 없다.
 let cloudRunning=null;
-async function relayBackupSilent(){if(lockScreenActive())return false;if(cloudDeleting||!navigator.onLine||!relayActive()||!state.data.meta.pubKey)return false;
+// LF-2(L2): 조용한 서버 백업이 **실패 기록(recordCloudFail)까지** 끝나기를 주 1회 백업 창이 기다릴 수 있게 전체 한 번을 따로 쥔다(cloudRunning은 실패 기록 전에 풀린다).
+let cloudSilentP=null;
+function relayBackupSilent(){const p=relayBackupSilentCore();cloudSilentP=p;p.then(()=>{if(cloudSilentP===p)cloudSilentP=null},()=>{if(cloudSilentP===p)cloudSilentP=null});return p}
+async function relayBackupSilentCore(){if(lockScreenActive())return false;if(cloudDeleting||!navigator.onLine||!relayActive()||!state.data.meta.pubKey)return false;
 if(cloudRunning){try{await cloudRunning}catch(e){}return true}
 const p=cloudBackupRun({});cloudRunning=p;
 try{await p;if(state.loaded&&!renderIsDisruptive())render();return true}
@@ -3538,16 +3549,24 @@ function passPlainToggle(el){const d=state.passDialog;if(!d)return;d.plain=!!(el
 
 // ── 내 보관 백업 기록 ──
 // beta.60(A3b): how='save'(이 기기에 저장)|'share'(카톡·메일로 보냄) — 마지막 백업이 이 기기 안에만 있는지 장부 지키기 카드가 말할 수 있게 함께 적는다.
-async function markOwnBackup(hasKey,how){const t=now();const patch={lastBackupAt:t,ownBackupWhere:{how:how==='share'?'share':'save',at:t}};if(hasKey)patch.myKeyBackedUpAt=t;Object.assign(state.data.meta,patch);try{await repo.apply({meta:patch})}catch(e){console.error('relay own backup stamp',e)}clearBackupSnooze();state.backupConfirmed=true;render()}
+// LF-2(L2, §4.4): ownBackupWhere={how,at,shareAt} — shareAt은 '기기 밖으로 보낸' 마지막 때. 이번이 보내기(또는 보냈다고 답한 내려받기)면 지금, 아니면 예전 값을 **이어 적는다**
+//   (옛 값에 shareAt이 없고 how가 'share'면 그때의 at이 곧 shareAt이다 — 업그레이드한 가게가 "보낸 적 없음"으로 보이지 않게).
+function ownShareAt(){const ob=state.data.meta.ownBackupWhere;if(!ob||typeof ob!=='object')return 0;const s=pastTs(ob.shareAt);if(s)return s;return ob.how==='share'?pastTs(ob.at):0}
+function ownWhereNext(t,how,sentOut){const sent=how==='share'||!!sentOut;const sa=sent?t:ownShareAt();const o={how:sent?'share':'save',at:t};if(sa)o.shareAt=sa;return o}
+async function markOwnBackup(hasKey,how,sentOut){const t=now();const patch={lastBackupAt:t,ownBackupWhere:ownWhereNext(t,how==='share'?'share':'save',sentOut)};if(hasKey)patch.myKeyBackedUpAt=t;Object.assign(state.data.meta,patch);try{await repo.apply({meta:patch})}catch(e){console.error('relay own backup stamp',e)}clearBackupSnooze();state.backupConfirmed=true;render()}
 function ownFileBase(plain){return(plain?'밥장부백업_암호없음_':'밥장부백업_')+dateStamp()}
 function shareFileOk(f){try{return !!(navigator.share&&navigator.canShare&&navigator.canShare({files:[f]}))}catch(e){return false}}
 // beta.60(A3b): [이 기기에 저장]으로 남긴 파일은 기기와 운명을 같이한다 — 확인 창과 장부 지키기 카드가 같은 뜻의 문장을 쓴다(OWN_DEVICE_NOTE).
 const OWN_DEVICE_NOTE='태블릿(폰)이 고장 나거나 없어지면 이 기기에 저장한 파일도 함께 사라져요. 폰이나 USB로 옮겨 두거나, 와이파이가 될 때 [카톡·메일로 보내기]를 해 주세요.';
 const OWN_DEVICE_LINE='<span class="own-device-line">⚠ '+OWN_DEVICE_NOTE+'</span>';
+// LF-2(L2, §4.5): [이 기기에 두기] 뒤·[카톡·메일로 보내기] 뒤 확인 창의 안내 한 줄씩.
+const OWN_LATEST_LINE='가장 최근 파일 하나만 있으면 돼요. 예전 파일은 지워도 됩니다.';
+const OWN_SHARE_LINE='대화방의 파일은 오래되면 받을 수 없을 수 있어요 — 백업할 때마다 새로 보내 주세요.';
 async function askOwnSent(how,name,plain){const share=how==='share';
 // beta.59: 암호 건 파일을 남길 때마다 한 줄 — 평소엔 암호를 묻지 않으니, 적어 둔 종이가 유일한 열쇠라는 것을 여기서 되새긴다.
 const passLine=plain?[]:['📝 이 파일은 <b>백업 암호</b>로 열려요. 암호를 적어 둔 종이를 잘 보관해 주세요.'];
-const v=await askChoice({title:share?'카톡·메일로 잘 보냈나요?':'파일이 저장됐나요?',lines:(share?['보내기 창에서 대화방이나 메일을 골라 <b>[보내기]</b>까지 눌렀다면 [네]를 눌러 주세요.']:[`다운로드가 시작됐어요. 다운로드 폴더에 <b>${esc(name)}</b> 파일이 보이는지 확인해 주세요.`,OWN_DEVICE_LINE]).concat(passLine),buttons:[{val:'yes',label:share?'네, 보냈어요':'네, 보여요',cls:'btn-primary'},{val:'no',label:share?'아니요, 못 보냈어요':'아니요, 안 보여요',cls:'btn'}]});
+// LF-2(L2, §4.5): 확인 창마다 안내 한 줄 — 둘 다 "가장 최근 파일이 있으면 된다"는 말과 "대화방 파일은 오래되면 못 받을 수 있다"는 말.
+const v=await askChoice({title:share?'카톡·메일로 잘 보냈나요?':'파일이 저장됐나요?',lines:(share?['보내기 창에서 대화방이나 메일을 골라 <b>[보내기]</b>까지 눌렀다면 [네]를 눌러 주세요.',OWN_SHARE_LINE]:[`다운로드가 시작됐어요. 다운로드 폴더에 <b>${esc(name)}</b> 파일이 보이는지 확인해 주세요.`,OWN_DEVICE_LINE,OWN_LATEST_LINE]).concat(passLine),buttons:[{val:'yes',label:share?'네, 보냈어요':'네, 보여요',cls:'btn-primary'},{val:'no',label:share?'아니요, 못 보냈어요':'아니요, 안 보여요',cls:'btn'}]});
 return v==='yes'}
 // 보내기(공유 시트)·저장(다운로드). 공유 시트는 '눌렀다'는 사용자 활성이 몇 초 안에 끝나므로, 준비가 늦었으면 [보내기]를 한 번 더 받는다.
 async function deliverOwnBackup(how,text,plain,hasKey,tapAt){const base=ownFileBase(plain);
@@ -3562,7 +3581,9 @@ if(res==='sent'){if(await askOwnSent('share',name,plain)){await markOwnBackup(ha
 // 이 기기(브라우저)가 파일 보내기를 못 하면 내려받기로 바꾸고 그렇게 말한다.
 const usedBridge=downloadFile(text,name,'text/plain');
 if(usedBridge){state.pendingOwnHasKey=hasKey;toast('백업 파일을 저장하는 중입니다.');return true}
-const v=await askChoice({title:'이 기기에서는 바로 보내기가 안 돼요',lines:[`그래서 파일을 다운로드 폴더에 <b>${esc(name)}</b>로 저장했어요.`,'카톡·메일 앱에서 그 파일을 첨부해 나에게 보내 두세요.',OWN_DEVICE_LINE,'다운로드 폴더에 파일이 보이나요?'],buttons:[{val:'yes',label:'네, 보여요',cls:'btn-primary'},{val:'no',label:'아니요, 안 보여요',cls:'btn'}]});
+// LF-2(L2, §4.4): 이 기기가 보내기를 못 해 내려받기로 바뀌었다. 파일을 카톡·메일에 붙여 보냈는지도 함께 묻는다 — 안 그러면 이런 기기는 "기기 밖 사본 없음" 경고를 영영 풀 수 없다.
+const v=await askChoice({title:'이 기기에서는 바로 보내기가 안 돼요',lines:[`그래서 파일을 다운로드 폴더에 <b>${esc(name)}</b>로 저장했어요.`,'카톡·메일 앱에서 그 파일을 첨부해 나에게 보내 두세요.',OWN_DEVICE_LINE,OWN_SHARE_LINE,'다운로드 폴더에 파일이 보이나요? 파일을 카톡·메일에 붙여 보내셨나요?'],buttons:[{val:'sent',label:'네, 보냈어요',cls:'btn-primary'},{val:'yes',label:'파일은 보여요 (아직 안 보냈어요)',cls:'btn'},{val:'no',label:'아니요, 안 보여요',cls:'btn'}]});
+if(v==='sent'){await markOwnBackup(hasKey,'save',true);toast('내 보관 백업을 기록했어요.');return true}
 if(v==='yes'){await markOwnBackup(hasKey,'save');toast('내 보관 백업을 기록했어요.');return true}toast('기록하지 않았어요. 다시 [지금 백업하기]를 눌러 주세요.');return false}
 const name=base+'.json';const usedBridge=downloadFile(text,name,'application/json');
 if(usedBridge){state.pendingOwnHasKey=hasKey;toast('백업 파일을 저장하는 중입니다.');return true}
@@ -3617,7 +3638,10 @@ catch(e){console.error('relay backup',relayErrCode(e)||e);await recordCloudFail(
 clearBusy()}}
 const title={keyonly:'가게 열쇠를 보관해 둘까요?',ok:'백업했어요. 내 보관용도 남길까요?',fail:'서버에는 올리지 못했어요 — 내 보관용을 남겨 주세요',offline:'인터넷이 연결되지 않아 서버에는 올리지 못했어요 — 내 보관용을 남겨 주세요',off:'내 보관용 백업을 남겨요',unreg:'내 보관용 백업을 남겨요',local:'내 보관용 백업을 남겨요',terms:'내 보관용 백업을 남겨요',ended:'내 보관용 백업을 남겨요'}[server];
 const lines={keyonly:['아직 장부는 비어 있지만 <b>가게 열쇠</b>가 있어요. 백업 암호로 잠근 파일에 열쇠가 함께 들어가요 — 폰을 잃어버려도 새 폰에서 명단을 계속 받을 수 있어요.'],ok:['서버에는 방금 올렸어요(서명 그림 포함). 파일로도 직접 보관해 두면 더 안전해요.'].concat(cloudSigNote()?[esc(cloudSigNote())]:[]),fail:[esc(failMsg)],offline:['와이파이에 연결되면 서버에도 자동으로 올라가요.'],off:['서버 자동 백업은 꺼져 있어요. 파일로 직접 보관해 주세요.'],unreg:['이 기기에 저장하거나 카톡·메일로 보내 두세요. 가게를 등록하면 서버에도 자동 보관돼요.'],local:['이 기기에 저장하거나 카톡·메일로 보내 두세요.'],terms:['바뀐 약관에 동의하기 전이라 서버에는 올리지 않았어요. 파일로 남겨 두세요.'],ended:['서버 기능이 끝나 백업은 파일로만 남겨요.']}[server];
-const buttons=[{val:'share',label:'카톡·메일로 보내기',sub:'나에게 보내는 대화방이나 내 메일로 보내 두세요.',cls:'btn-primary'},{val:'save',label:'이 기기에 저장',sub:'다운로드 폴더에 파일로 저장해요.',cls:'btn'}];
+// LF-2(L2, §4.2): 진한 버튼은 backupPrimary()가 정한다 — 등록해 쓰는 가게(on)는 지금처럼 늘 [카톡·메일로 보내기], 그 밖의 가게는 평소 [이 기기에 두기](한 달에 한 번만 보내기).
+const prim=backupPrimary();
+const bShare={val:'share',label:'카톡·메일로 보내기',sub:'나에게 보내는 대화방이나 내 메일로 보내 두세요.',cls:prim==='share'?'btn-primary':'btn'},bSave={val:'save',label:'이 기기에 두기',sub:'다운로드 폴더에 파일로 저장해요.',cls:prim==='save'?'btn-primary':'btn'};
+const buttons=prim==='save'?[bSave,bShare]:[bShare,bSave];
 buttons.push(server==='ok'?{val:'none',label:'서버 백업만 할게요',sub:'이번에는 파일을 남기지 않아요.',cls:'btn'}:{val:'none',label:'취소',cls:'btn'});
 // beta.59: 암호를 기억한 뒤에는 암호 창(그 안의 "암호 없이" 체크)이 뜨지 않는다 → 그 길을 선택창 맨 아래 글씨로 둔다(진한 버튼·3갈래는 그대로).
 const lines2=backupPassIsKept()?lines.concat(['<button class="link-btn choice-plain" data-a="choice-pick" data-val="plain">암호 없이 파일 만들기</button>']):lines;
@@ -3644,6 +3668,23 @@ const v=await askChoice({title:'어디에서 되찾을까요?',lines:['되찾으
 if(v==='cloud')return relayRestoreFromCloud();
 if(v==='file'){const inp=qs('restoreFile');inp.value='';inp.click()}}
 
+// ══ LF-2(L2): 주 1회 백업 창 · 알림 주기 · 진한 버튼 규칙 ═════════════════════════════════════════════════
+// 알림 주기(기기 전용 backupNag.every = 7|30일). **내 파일 알림 계열**(오래됨·백업이 한 번도 없을 때의 홈 알림 시작·✕ 미루기·주 1회 창)만 따른다.
+//   서버 백업 실패·멈춤 판정(cloudStale·autoSoon·unprotCloud)은 늘 7일이다.
+function backupEveryDays(){const e=backupNagObj().every;return e===30?30:7}
+function ownRemindMs(){return backupEveryDays()*DAY_MS}
+function everyWord(){return backupEveryDays()===30?'한 달에 한 번':'일주일에 한 번'}
+// 기기 밖으로 보낸 마지막 때 — 새 값(shareAt) → 없으면 옛 값에서 how==='share'일 때의 at → 없으면 0(보낸 적 없음).
+function shareRefAt(){const s=ownShareAt();if(s)return s;let oldest=Infinity;for(const t of state.data.transactions){const c=num(t.createdAt);if(c>0&&c<oldest)oldest=c}return oldest===Infinity?0:oldest}
+// 진한 버튼: 'save'(이 기기에 두기) | 'share'(카톡·메일로 보내기). 등록해 쓰는 가게(on)는 늘 보내기 — 기기에 둔 파일로는 "서버 백업이 ○일째 안 돼요"가 풀리지 않는다.
+//   그 밖의 가게는 평소 두기이고, **기준 시각(보낸 적 없으면 첫 기록)에서 30일이 지났을 때 한 달에 한 번만**(sharePrimaryAt) 보내기다.
+//   보낸 적 없는 가게의 첫 창을 보내기로 당기지 않는다(사용자 결정 2026-12-21). → {primary, monthly}: monthly=true면 주 1회 창이 sharePrimaryAt을 적는다.
+function backupPrimaryInfo(){if(serverState()==='on')return{primary:'share',monthly:false};
+const ref=shareRefAt();const nag=backupNagObj();const sp=num(nag.sharePrimaryAt);
+const due=ref>0&&now()-ref>=OWN_STALE_MS&&(!sp||now()-sp>=OWN_STALE_MS);
+return due?{primary:'share',monthly:true}:{primary:'save',monthly:false}}
+function backupPrimary(){return backupPrimaryInfo().primary}
+function mdText(ts){const d=new Date(ts);return `${d.getMonth()+1}월 ${d.getDate()}일`}
 // ── 상태 상자 — 장부 지키기 카드·접힌 요약·홈 배너가 모두 이 함수 하나를 읽는다 ──
 // 빈 상태를 값처럼 보여주지 않는다: 한 번도 안 했으면 "아직 없음", 등록 전이면 서버 줄 대신 이유 한 줄.
 function guardStatus(){const m=state.data.meta,sst=serverState(),on=sst==='on',reg=relayRegistered(),autoOn=m.autoCloudBackup!==false,txs=state.data.transactions;
@@ -3661,7 +3702,9 @@ const keyMissing=keyBackupUrgent();
 //   잠금을 풀자마자 자동 백업이 몇 초 안에 끝나는데 그 사이 경고가 번쩍이지 않게. 자동 백업이 실패하면 실패 기록(failing)이 대신 말한다.
 const autoSoon=on&&autoOn&&navigator.onLine&&!failing&&(!!cloudRunning||cloudAutoDue());
 const protAt=Math.max(ownAt,on?cloudAt:0);
-const unprotected=!!txs.length&&newest>protAt&&now()-(protAt||oldest)>=BACKUP_REMIND_MS&&!autoSoon;
+// LF-2(L2, §4.3): 내 파일이 '오래됐다'는 기준은 알림 주기(매주 7일 / 매달 30일). 서버 백업 쪽(아래 cloudStale·unprotCloud)은 7일 그대로.
+const REMIND=ownRemindMs();
+const unprotected=!!txs.length&&newest>protAt&&now()-(protAt||oldest)>=REMIND&&!autoSoon;
 // beta.55(A3): 서버 자동 백업이 켜져 있는데 마지막 성공 뒤 새 거래가 서버에 못 올라갔다 — 실패 기록이 없어도 그렇다(와이파이 없는 가게는 시도조차 못 한다). 1.0: 기준 7일.
 const cloudStale=on&&autoOn&&cloudAt>0&&newest>cloudAt&&now()-cloudAt>=BACKUP_REMIND_MS&&!autoSoon;
 const ownOld=!!txs.length&&newest>ownAt&&now()-(ownAt||oldest)>OWN_STALE_MS;
@@ -3695,15 +3738,23 @@ else if(on&&!autoOn&&!ownAt&&hasData){level='warn';head='⚠ 서버 자동 백�
 //   세우고(그 밖의 상태가 모두 괜찮을 때만 — 더 급한 경고를 덮지 않는다), 서버 사본이 있거나 다른 경고가 서 있으면 상자 안 한 줄(deviceNote)로만 말한다.
 //   홈 배너는 띄우지 않는다(와이파이 없이 손으로만 쓰는 가게에 매번 재촉하지 않게 — 카드와 확인 창이 말한다).
 const serverCopy=on&&autoOn&&cloudAt>0&&!failing&&!cloudStale;
-if(level==='ok'&&deviceOnly&&!serverCopy){level='warn';why='device';head='⚠ 백업 파일이 이 기기 안에만 있어요';sub=OWN_DEVICE_NOTE}
-const deviceNote=deviceOnly&&why!=='device'?OWN_DEVICE_NOTE:'';
+// LF-2(L2, §4.4): 서버가 없는 가게(이 기기에서만 쓰는 가게·서버 기능이 끝난 가게)는 기기에 둔 파일이 유일한 길이다 — 그 파일이 이 기기 안에 있는 것 자체는 **경고가 아니다**.
+//   기기 밖으로 보낸 것(shareAt)이 30일(보낸 적 없으면 첫 기록에서 30일) 넘게 없을 때만 경고로 세운다. 그 전에는 "백업 파일이 이 기기에 있어요"라고만 말한다('안전'이라고 하지 않는다).
+//   등록 상태가 있는 가게(on·terms·gone·pending·blocked)의 판정과 글자는 그대로다.
+const noServer=sst==='local'||sst==='ended',devOnlyNoSrv=noServer&&deviceOnly,outAt=devOnlyNoSrv?ownShareAt():0;
+if(devOnlyNoSrv){if(level==='ok'){const refAt=outAt||(oldest!==Infinity?oldest:ownAt);
+if(now()-refAt>=OWN_STALE_MS){level='warn';why='device';head=outAt?'⚠ 기기 밖에 둔 백업 파일이 한 달이 넘었어요':'⚠ 기기 밖에 둔 백업 파일이 없어요';sub='태블릿이 고장 나면 이 기기에 둔 파일도 함께 사라져요. [백업 파일 만들기]에서 [카톡·메일로 보내기]를 해 주세요.'}
+else{head='백업 파일이 이 기기에 있어요';sub=''}}}
+else if(level==='ok'&&deviceOnly&&!serverCopy){level='warn';why='device';head='⚠ 백업 파일이 이 기기 안에만 있어요';sub=OWN_DEVICE_NOTE}
+const deviceNote=deviceOnly&&why!=='device'&&!devOnlyNoSrv?OWN_DEVICE_NOTE:'';
 // §2.4-5: 서버 자동 백업이 잘 도는 등록 가게의 "내 보관 백업이 30일 넘음"은 상자 안 한 줄로만(같은 날 두 가지로 재촉하지 않기 — 홈 배너 없음).
 const ownNote=(level==='ok'&&on&&ownOld)?(ownAt?`내 보관 백업을 한 지 ${days(ownAt)}일 됐어요 — 파일로도 한 번 남겨 두면 더 안전해요.`:'내 보관 백업을 아직 안 했어요 — 파일로도 한 번 남겨 두면 더 안전해요.'):'';
 // §2.4-9: 서버 줄 — on은 지금처럼, 약관 동의 전·등록 풀림은 '멈춤', 그 밖(등록 안 함·대기·막힘·종료)은 없다.
 const rows=[];if(on)rows.push(['서버 자동 백업 (매주)',cloudText]);else if(sst==='terms'||sst==='gone')rows.push(['서버 자동 백업 (매주)',sst==='terms'?'멈춤 — 약관 동의 전':'멈춤 — 등록이 해제됨']);
-rows.push(['내 보관 백업',ownText+(deviceOnly?' (이 기기에 저장)':'')]);
+if(devOnlyNoSrv){rows.push(['백업 파일',ownText+' (이 기기)']);rows.push(['기기 밖으로 보낸 것',outAt?daysAgoText(outAt):'아직 없음'])}
+else rows.push(['내 보관 백업',ownText+(deviceOnly?' (이 기기에 저장)':'')]);
 // §2.4-10: 접힌 요약(경고면 상자 제목).
-const summary=level==='warn'?head:({on:`서버 ${cloudText} · 내 보관 ${ownText}`,terms:`서버 백업 멈춤(약관 동의 전) · 내 보관 ${ownText}`,gone:`서버 백업 멈춤(등록이 해제됨) · 내 보관 ${ownText}`,local:`내 보관 ${ownText} · 이 기기에서만 쓰는 가게`,ended:`내 보관 ${ownText} · 서버 기능 끝남`}[sst]||`내 보관 ${ownText} · 가게를 등록하면 서버에도 보관돼요`);
+const summary=level==='warn'?head:({on:`서버 ${cloudText} · 내 보관 ${ownText}`,terms:`서버 백업 멈춤(약관 동의 전) · 내 보관 ${ownText}`,gone:`서버 백업 멈춤(등록이 해제됨) · 내 보관 ${ownText}`,local:devOnlyNoSrv?`백업 파일 ${ownText} (이 기기) · 기기 밖 ${outAt?daysAgoText(outAt):'아직 없음'}`:`내 보관 ${ownText} · 이 기기에서만 쓰는 가게`,ended:devOnlyNoSrv?`백업 파일 ${ownText} (이 기기) · 기기 밖 ${outAt?daysAgoText(outAt):'아직 없음'}`:`내 보관 ${ownText} · 서버 기능 끝남`}[sst]||`내 보관 ${ownText} · 가게를 등록하면 서버에도 보관돼요`);
 // 홈 배너: 제목은 상자와 같은 문장. 백업 알림(서버 실패 계열·백업 없음·오래됨·암호 없음)은 7일마다 — ✕를 누르면 7일 미룬다(§2.4-5a).
 //   열쇠 경고·종료 뒤 파일 없음은 미루지 않는다(✕는 이번 실행 동안만 — 지금 동작 그대로).
 // 1.0(I4, F-3): 서버 백업이 실패 중일 때 '지켜진 때'에는 이 기기에만 저장한 파일을 넣지 않는다 — 기기가 고장 나면 함께 사라진다.
@@ -3713,18 +3764,25 @@ if(why==='ended')banner={head,sub:'장부는 이 기기에 그대로 있어요. 
 else if(why==='cloud'&&!ownNewer&&(unprotCloud||keyMissing))banner={head,sub:'여기를 눌러 백업 파일을 남겨 두세요. 서버 백업은 연결되면 다시 올라가요.'};
 else if(why==='key')banner={head,sub:'여기를 눌러 암호 건 내 보관 백업을 남겨 주세요.'};
 // §2.4-4(R3): 백업이 한 번도 없는 가게의 홈 배너는 첫 기록에서 7일이 지난 뒤부터 — 첫 기록 직후에는 한 번 알림 창(§2.4-4a)이 말한다.
-else if(why==='none'&&oldest!==Infinity&&now()-oldest>=BACKUP_REMIND_MS)banner={head,sub:'여기를 눌러 백업 파일을 남겨 주세요.'};
+else if(why==='none'&&oldest!==Infinity&&now()-oldest>=REMIND)banner={head,sub:'여기를 눌러 백업 파일을 남겨 주세요.'};
 else if(why==='stale')banner={head,sub:'여기를 눌러 지금 백업해 주세요.'};
 else if(why==='nopass')banner={head,sub:'화면잠금 비밀번호를 잊으면 장부를 되찾을 수 없어요. 여기를 눌러 백업 암호를 정하고 백업해 주세요.'};
 const snoozable=!!banner&&why!=='key'&&why!=='ended';
 // beta.62: 서명 그림을 서버에 다 못 올렸으면 상자 안 한 줄(장부는 안전하므로 상자 제목·배너는 바꾸지 않는다). 문장은 cloudSigNote 하나에서.
 const sigNote=on&&autoOn?cloudSigNote():'';
 // 상자 아래 안내(§2.4-7)·글씨 링크(§2.4-9)·등록 권유 줄(§2.4-8)도 상태로 정한다.
-const note=sst==='local'?'장부는 이 기기에만 있어요 — 백업 파일이 유일한 보관 수단이에요. 일주일에 한 번 [지금 백업하기]를 눌러 주세요.'
-:sst==='ended'?'서버 기능이 끝나 장부를 지키는 방법은 백업 파일 하나예요. 일주일에 한 번 [지금 백업하기]를 눌러 주세요.'
+const note=sst==='local'?`장부는 이 기기에만 있어요 — 백업 파일이 유일한 보관 수단이에요. ${everyWord()} [지금 백업하기]를 눌러 주세요.`
+:sst==='ended'?`서버 기능이 끝나 장부를 지키는 방법은 백업 파일 하나예요. ${everyWord()} [지금 백업하기]를 눌러 주세요.`
 :SERVER_MAY_STOP_NOTE+' '+((on||sst==='terms'||sst==='gone')?'서버 백업은 잠근 채 보관돼 서버도 열어볼 수 없어요(서명 그림까지 올리고 전화번호는 빼요). ':'')+'내 보관 파일은 백업 암호로 잠그고, 가게 열쇠도 함께 들어가요.';
 const links=on||sst==='terms'||sst==='gone',unregLine=sst==='pending'||sst==='blocked';
-return{sst,reg,autoOn,level,head,sub,why,rows,summary,banner,snoozable,cloudAt,ownAt,failing,keyMissing,cloudStale,deviceOnly,deviceNote,ownNote,sigNote,note,links,unregLine}}
+// LF-2(L2, §4.1): 주 1회 백업 창이 뜰 때인가. due = 홈 알림 줄이 "백업해 달라"고 말할 조건(banner가 있고 why가 stale·none·nopass·cloud) — 열쇠 경고(key)·서버 종료(ended)는 창을 띄우지 않고 홈 알림 줄이 말한다.
+//   등록해 쓰는 가게(on)는 서버 백업이 잘 도는 동안(autoOn)에는 서버가 실패·멈춤(cloud)일 때만 — 서버 백업이 정상인 가게에는 새 창이 없다(결정: 등록 가게에 달라지는 것은 실패·멈춤·꺼짐뿐).
+//   enabled = 이 가게에서 창이 뜰 수 있는가(백업 카드의 "백업 알림" 줄을 보일지).
+const askWhy=why==='stale'||why==='none'||why==='nopass'||why==='cloud';
+const askEnabled=!(on&&autoOn)||why==='cloud';
+const askDue=!!banner&&askWhy&&askEnabled;
+const ask={due:askDue,enabled:askEnabled,lastAt:askDue?protAt:0,newCount:askDue?txs.reduce((n,t)=>n+(num(t.createdAt)>protAt?1:0),0):0,txCount:txs.length,primary:backupPrimary()};
+return{sst,reg,autoOn,level,head,sub,why,rows,summary,banner,snoozable,cloudAt,ownAt,failing,keyMissing,cloudStale,deviceOnly,deviceNote,ownNote,sigNote,note,links,unregLine,ask}}
 // 백업 알림 배너를 미룬 기한(✕ = 7일) — 기기 전용 meta.backupNag.snoozeUntil.
 // 1.0(I2, §2.4-4a · R2): 서버 사본이 없는 가게(on 아님)가 첫 기록을 적은 직후 한 번만 알린다 — 사장님 화면의 저장(직원 등록·충전·CSV·빠른 등록)에서만.
 //   명단 승인·직접 전달은 등록 가게의 일이라 여기를 지나지 않는다. 손님 화면·서명 흐름에서는 기록이 생기지 않는다. 띄우기 전에 told를 먼저 적는다(창이 떠 있는 동안 앱을 닫아도 '1회').
@@ -3733,16 +3791,47 @@ if(num(txBefore)!==0||!state.data.transactions.length)return;
 if(serverState()==='on'||backupNagObj().told)return;
 if(pastTs(state.data.meta.lastBackupAt)||cloudLastOkAt())return;
 if(lockScreenActive()||state.modal||state.choiceDialog||state.passDialog)return;
-await saveBackupNag({told:true});
-const v=await askChoice({title:'첫 기록을 적었어요 — 백업 파일을 하나 만들어 둘까요?',lines:['이 장부는 이 기기 안에만 있어요. 기기가 고장 나거나 없어지면 장부도 함께 사라져요.','백업 파일을 만들어 카톡·메일로 보내 두면 새 기기에서 되찾을 수 있어요. 그 뒤로는 일주일에 한 번이면 돼요.'],buttons:[{val:'now',label:'지금 백업하기',cls:'btn-primary'},{val:'later',label:'나중에 할게요',cls:'btn'}]});
+await saveBackupNag({told:true,toldAt:now()});// LF-2(L2, §4.0): 이 창을 본 때 — 주 1회 창은 그 뒤 하루가 지나야 뜬다
+const v=await askChoice({title:'첫 기록을 적었어요 — 백업 파일을 하나 만들어 둘까요?',lines:['이 장부는 이 기기 안에만 있어요. 기기가 고장 나거나 없어지면 장부도 함께 사라져요.',`백업 파일을 만들어 카톡·메일로 보내 두면 새 기기에서 되찾을 수 있어요. 그 뒤로는 ${everyWord()}이면 돼요.`],buttons:[{val:'now',label:'지금 백업하기',cls:'btn-primary'},{val:'later',label:'나중에 할게요',cls:'btn'}]});
 if(v==='now')await backupNow()}catch(e){console.error('first record nag',e)}}
 function backupNagObj(){const b=state.data.meta.backupNag;return(b&&typeof b==='object'&&!Array.isArray(b))?b:{}}
 async function saveBackupNag(patch){const n={...backupNagObj(),...patch};Object.keys(n).forEach(k=>{if(n[k]==null)delete n[k]});state.data.meta.backupNag=n;try{await repo.apply({meta:{backupNag:n}})}catch(e){console.error('backup nag save',e)}}
 // 백업을 하면 알림 대상에서 벗어난다 — 미뤄 둔 기한도 비운다(다음에 다시 오래되면 그때부터 새로 7일).
-function clearBackupSnooze(){if(backupNagObj().snoozeUntil)saveBackupNag({snoozeUntil:null})}
+// LF-2(L2): 백업을 마치면(어느 길이든) 주 1회 창의 laterUntil도 함께 비운다.
+function clearBackupSnooze(){const b=backupNagObj();if(b.snoozeUntil||b.laterUntil)saveBackupNag({snoozeUntil:null,laterUntil:null})}
 function guardBanner(){const s=guardStatus();if(!s.banner)return '';
-if(s.snoozable){const z=num(backupNagObj().snoozeUntil);if(z>now()&&z-now()<=BACKUP_REMIND_MS+DAY_MS)return ''}else if(state.guardBannerDismissed)return '';
+if(s.snoozable){const z=num(backupNagObj().snoozeUntil);if(z>now()&&z-now()<=OWN_STALE_MS+2*DAY_MS)return ''}// LF-2(L2, §4.3): 한도는 고정 32일(주기를 바꿔도 예전 ✕가 그대로 듣는다)else if(state.guardBannerDismissed)return '';
 return `<div class="card banner warn guard-banner" data-a="backup-now" style="cursor:pointer;position:relative"><button class="banner-x" data-a="dismiss-guard-banner" aria-label="이 안내 닫기">✕</button><strong>${esc(s.banner.head)}</strong><div class="meta">${esc(s.banner.sub)}</div></div>`}
+// ══ LF-2(L2, §4.1·4.2): 주 1회 백업 창 ════════════════════════════════════════════════════════════════
+// 잠금을 푼 뒤(손님 인계가 아닌 갈래) render() 다음에 한 번 부른다 — render() 안에서 띄우지 않는다. 비밀번호가 없는 옛 가게는 init 끝에서 부른다.
+//   "실행마다 한 번"이 아니라 시각으로 막는다(계산대 태블릿은 몇 주씩 켜져 있다): 띄우는 순간 laterUntil=지금+1시간을 먼저 적고(중간에 그만둬도 한 시간은 안 뜬다) 답에 따라 덮어쓴다.
+//   다른 창 때문에 못 띄웠으면 아무것도 적지 않는다(다음 잠금 해제 때 다시 본다). 이 창은 90초 자동 잠금을 막지 않는다(autoLockOk).
+let backupAskBusy=false;
+function backupAskReady(){const m=state.data.meta;
+return !!(state.loaded&&m.setupComplete&&!state.pinLocked&&state.screen==='home'&&!state.setupGuide&&!state.enableFlow&&!state.modal&&!state.choiceDialog&&!state.passDialog&&!state.textDialog&&!state.busy&&!state.termsHold&&!state.pinContext&&!str(state.pendingCustomerId)&&!cloudDeleting&&!cloudRunning&&!termsAutoDue()&&!holdQueueList().length)}
+async function maybeBackupAsk(){if(backupAskBusy)return false;backupAskBusy=true;try{
+if(!state.loaded||!state.data.meta.setupComplete||lockScreenActive())return false;
+// 잠금을 푼 직후 자동 서버 백업이 돌고 있으면 끝나기를 잠깐 기다린다 — 성공하면 창이 필요 없고, 실패하면 그 결과로 판정한다(실패 기록이 먼저 있어야 이 창이 맞게 선다).
+{const w=cloudSilentP||cloudRunning;if(w){let t=null;try{await Promise.race([Promise.resolve(w).catch(()=>{}),new Promise(r=>{t=setTimeout(r,15000)})])}catch(e){}finally{clearTimeout(t)}}}
+// ↓ 여기서부터는 await 없이 한 틱 안에서 확인하고 띄운다.
+if(!backupAskReady())return false;
+const nag=backupNagObj();
+if(now()<num(nag.laterUntil))return false;
+if(nag.told&&num(nag.toldAt)&&now()-num(nag.toldAt)<DAY_MS)return false;// 첫 기록 창을 본 지 하루가 지나야(예전부터 쓰던 가게는 toldAt이 없어 통과)
+const g=guardStatus();if(!g.ask.due)return false;
+const info=backupPrimaryInfo(),primary=info.primary;
+const last=g.ask.lastAt?`마지막 백업 ${mdText(g.ask.lastAt)}`:'아직 백업 파일이 없어요';
+const lines=[g.ask.lastAt?`${last} · ${g.ask.newCount>0?`그 뒤 기록 ${g.ask.newCount}건`:'새 기록이 있어요'}`:`${last} · 기록 ${g.ask.txCount}건`];
+if(primary==='share')lines.push('이번에는 기기 밖에도 한 부 보내 두세요 — 태블릿이 고장 나면 이 기기에 둔 파일도 함께 사라져요.');
+const bSave={val:'save',label:'이 기기에 두기',cls:primary==='save'?'btn-primary':'btn'},bShare={val:'share',label:'카톡·메일로 보내기',cls:primary==='share'?'btn-primary':'btn'};
+// 띄우는 순간 한 시간을 먼저 적는다(+보내기가 진한 버튼이 되는 달이면 그 때도 — 한 달에 한 번만).
+const patch={laterUntil:now()+3600000};if(info.monthly)patch.sharePrimaryAt=now();
+const wrote=saveBackupNag(patch);
+const asked=askChoice({title:'백업 파일을 만들 때가 됐어요',lines,buttons:[...(primary==='save'?[bSave,bShare]:[bShare,bSave]),{val:'later',label:'나중에',cls:'btn'}],autoLockOk:true});
+await wrote;const v=await asked;const tapAt=now();
+if(v==='save'||v==='share'){await ownBackupFlow(v,tapAt,false);return true}
+if(v==='later'||(v==null&&!lockScreenActive())){await saveBackupNag({laterUntil:now()+DAY_MS});return true}
+return true}catch(e){console.error('backup ask',e);return false}finally{backupAskBusy=false}}
 function guardCardHtml(){const s=guardStatus();
 const rows=s.rows.map(([k,v])=>`<div class="guard-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
 const unreg=s.unregLine?`<div class="guard-unreg">가게를 등록하면 서버에도 자동 보관돼요. <button class="link-btn" data-a="go-register-store">우리 가게 등록하기</button></div>`:'';
@@ -3754,9 +3843,11 @@ const note=`<div class="meta guard-note">${esc(s.note)}</div>`;
 // beta.59: 암호를 정한 가게에는 "적어 둔 종이"를 늘 한 줄로 되새긴다(평소엔 암호를 묻지 않으므로 잊기 쉽다).
 const pc=state.data.meta.backupPassCheck,passSet=!!(pc&&typeof pc==='object'&&pc.hash);
 const passNote=passSet?`<div class="guard-pass-note" id="guardPassNote">📝 <b>백업 암호는 종이에 적어 보관하세요.</b> 평소에는 묻지 않지만, 새 태블릿에서 장부를 되찾을 때 꼭 필요해요. 잊으셨으면 [백업 암호]에서 새로 정한 뒤 다시 백업해 주세요.</div>`:'';
+const ev=backupEveryDays();
+const everyRow=s.ask.enabled?`<div class="guard-every" id="guardEvery"><span>백업 알림</span><button class="every-btn" data-a="backup-every" data-val="7" aria-pressed="${ev===7?'true':'false'}">매주</button><button class="every-btn" data-a="backup-every" data-val="30" aria-pressed="${ev===30?'true':'false'}">매달</button></div>`:'';
 return foldCard('ledger','장부 지키기',esc(s.summary),`${box}
 <button class="btn-primary guard-main" data-a="backup-now">지금 백업하기</button>
-<div class="guard-three"><button class="btn" data-a="guard-restore">되찾기</button><button class="btn" data-a="backup-pass">백업 암호</button><button class="btn" data-a="verify-integrity">장부 검사</button></div>
+${everyRow}<div class="guard-three"><button class="btn" data-a="guard-restore">되찾기</button><button class="btn" data-a="backup-pass">백업 암호</button><button class="btn" data-a="verify-integrity">장부 검사</button></div>
 ${passNote}${verifyResultHtml()}${note}${links}`)}
 async function toggleAutoCloud(){const on=state.data.meta.autoCloudBackup!==false;
 if(on){const v=await askChoice({title:'서버 자동 백업을 끌까요?',lines:['끄면 매주 서버에 올리지 않아요. 폰을 잃어버렸을 때 서버에서 되찾을 수 있는 내용이 점점 오래돼요.'],buttons:[{val:'keep',label:'끄지 않기',cls:'btn-primary'},{val:'off',label:'자동 백업 끄기',cls:'btn'}]});if(v!=='off')return}
@@ -4116,7 +4207,7 @@ state.pinInput='';state.pinLocked=false;state.pinMsg='';state.pinContext='';leav
 const pending=takePendingCustomer();resetCustomerState();
 if(pending.id)await openUsageFor(pending.id,{amount:pending.amount,sign:pending.sign});
 // 요청이 만료·폐기됐는데 아무 말 없이 홈이 뜨면 사장님이 "왜 안 열리지?" 하고 헤맨다 — 한 줄로 알린다.
-else{state.termsHold=false;render();if(pending.expired)toast('손님 확인 요청이 만료됐어요.');else holdUnlockNote()}}
+else{state.termsHold=false;render();if(pending.expired)toast('손님 확인 요청이 만료됐어요.');else holdUnlockNote();maybeBackupAsk()/* LF-2(L2, §4.1): 손님 인계가 아닌 갈래에서만 — render() 다음에 한 번 */}}
 else{state.pinFails++;state.pinInput='';state.pinMsg=`비밀번호가 틀렸습니다. (${state.pinFails}회)`;
 if(state.pinFails>=5)state.pinDelayUntil=now()+TIMERS.pinDelay;
 await savePinGuard();
@@ -5470,7 +5561,7 @@ function canAutoLockBase(){return !!(state.loaded&&!state.pinLocked&&state.data.
 // 1.0(I4, B-2): 약관 다시 동의 창도 90초 자동 잠금을 막지 않는다 — 갱신 첫날 사장님이 창을 그냥 두면 계산대 태블릿이 10분 동안 손님 화면으로 돌아가지 않았다.
 //   잠기면 창은 답 없이 닫히고(lockToCustomer), 다음 잠금 해제 때 같은 창이 다시 보인다(termsAutoDue — '나중에'로 치지 않는다).
 function modalBlocksAutoLock(){return !!(state.modal&&!(state.modal.type==='receipt'&&state.modal.fromReq)&&state.modal.type!=='terms')}
-function canAutoLock(){return canAutoLockBase()&&!modalBlocksAutoLock()&&!state.passDialog&&!state.choiceDialog&&!state.textDialog}
+function canAutoLock(){return canAutoLockBase()&&!modalBlocksAutoLock()&&!state.passDialog&&!(state.choiceDialog&&!state.choiceDialog.autoLockOk)&&!state.textDialog}
 // ── beta.23(MEDIUM-2): 유휴 만료는 "마지막 **사용자 조작** 시각"으로 판정한다 ──────────────
 // 예전 구조: armIdle이 불릴 때마다 setTimeout을 처음부터 다시 걸었다. armIdle은 render()의 꼬리에서도
 //   불린다 → **렌더가 시계를 연장했다**. 게이트를 빼먹은 미게이트 경로가 반복해서 render를 부르면
@@ -5614,7 +5705,8 @@ state.modal={type:'delete-emp',id};render()},
 'pass-plain':(el)=>{passPlainToggle(el)},
 // 자동 등록 카드의 열쇠 안내 → 장부 지키기 카드를 펼쳐 연다.
 'go-guard':()=>{state.screen='settings';state.settingsOpen['ledger']=true;render();const fh=document.querySelector('.fold-head[data-card="ledger"]');if(fh)fh.scrollIntoView({block:'start'})},
-'dismiss-guard-banner':async()=>{const g=guardStatus();if(g.banner&&g.snoozable)await saveBackupNag({snoozeUntil:now()+BACKUP_REMIND_MS});else state.guardBannerDismissed=true;render()},// 1.0(I2, §2.4-5a): 백업 알림은 7일 미루기(앱을 다시 열어도), 열쇠·종료 경고는 이번 실행 동안만
+'backup-every':async(el)=>{const v=el&&el.dataset&&el.dataset.val==='30'?30:7;if(backupEveryDays()===v)return;const patch={every:v};const z=num(backupNagObj().snoozeUntil);/* 매달→매주로 돌릴 때 예전 ✕(최대 30일)가 매주 알림을 가리지 않게 — 새 주기 안으로 줄인다 */if(z>now()+v*DAY_MS)patch.snoozeUntil=now()+v*DAY_MS;await saveBackupNag(patch);render();toast(v===30?'백업 알림을 한 달에 한 번으로 바꿨어요.':'백업 알림을 일주일에 한 번으로 바꿨어요.')},
+'dismiss-guard-banner':async()=>{const g=guardStatus();if(g.banner&&g.snoozable)await saveBackupNag({snoozeUntil:now()+(g.why==='cloud'?BACKUP_REMIND_MS:ownRemindMs())});else state.guardBannerDismissed=true;render()},// 1.0(I2, §2.4-5a): 백업 알림은 7일 미루기(앱을 다시 열어도), 열쇠·종료 경고는 이번 실행 동안만
 // beta.60(A3b): 홈 화면에 추가(설치) — 설치 창 한 번·주소 복사·배너 닫기(이번 실행 동안만).
 'install-prompt':()=>installPromptRun(),'install-copy-url':()=>installCopyUrl(),'dismiss-install-banner':()=>{state.installBannerDismissed=true;render()},
 'install-hint-off':async()=>{const t=now();state.data.meta.installHintOff=t;try{await repo.apply({meta:{installHintOff:t}})}catch(e){console.error('install hint off',e)}render();toast('이 안내를 다시 띄우지 않을게요.',5000)},
@@ -6184,7 +6276,7 @@ return fn;
 function backupFileName(isFinal){const d=new Date();const ym=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;const ymd=`${ym}-${String(d.getDate()).padStart(2,'0')}`;return isFinal?`밥장부백업_최종_${ymd}.json`:`밥장부백업_${ym}.json`}
 function downloadBlob(blob,filename){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function downloadFile(content,filename,type){if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveBackup&&(!type||type.indexOf('json')>=0)){AndroidBridge.saveBackup(content,filename);return true}downloadBlob(new Blob([content],{type:type||'application/json'}),filename);return false}
-window.onBackupSaved=async function(fn){const t=now();const patch={lastBackupAt:t,ownBackupWhere:{how:'save',at:t}};if(state.pendingOwnHasKey)patch.myKeyBackedUpAt=t;state.pendingOwnHasKey=false;try{await repo.apply({meta:patch});Object.assign(state.data.meta,patch);clearBackupSnooze();state.backupConfirmed=true;render()}catch(e){console.error(e)}toast('백업 저장 완료: '+fn)};
+window.onBackupSaved=async function(fn){const t=now();const patch={lastBackupAt:t,ownBackupWhere:ownWhereNext(t,'save',false)};if(state.pendingOwnHasKey)patch.myKeyBackedUpAt=t;state.pendingOwnHasKey=false;try{await repo.apply({meta:patch});Object.assign(state.data.meta,patch);clearBackupSnooze();state.backupConfirmed=true;render()}catch(e){console.error(e)}toast('백업 저장 완료: '+fn)};
 // 백업 복원(되찾기) — 파일·잠긴 파일·암호 건 파일·서버 백업이 모두 여기를 지난다. **장부를 덮어쓰는 유일한 길**이다.
 // opts.forgotPin=true 는 [비밀번호를 잊으셨나요?] → [② 백업 파일로 되찾기](beta.60: 이 기기 백업 암호 확인 뒤) 경로에서만 선다.
 // ⚠️ 보안 민감 meta(META_DEVICE_KEYS)는 **백업에서 절대 들여오지 않는다**.
@@ -6203,7 +6295,7 @@ const REG_META_KEYS=['restaurantId','relayRegisteredAt','relayStoreName','storeA
 function restoreWhenText(ts){if(!num(ts))return '알 수 없음';return dt(ts)+' ('+daysAgoText(ts)+')'}
 // 되돌리기 직전 안전 사본. 반환: 'locked' | 'pass' | 'plain' | 'skipped' | '' (만들지 못함)
 async function restoreSafetySnapshot(o){const has=state.data.employees.length||state.data.transactions.length;if(!has)return 'skipped';
-const day=dateStamp();
+const day=dateStamp()+'_'+timeStamp();// LF-2(L2, §4.5): 같은 날 두 번 되돌려도 파일 이름이 겹치지 않게 시분을 더한다
 try{if(o&&o.pass){const b=await buildPassBackup(o.pass,true);downloadFile(JSON.stringify(b.file),`밥장부_되돌리기전_사본_${day}.json`,'application/json');return 'pass'}}catch(e){console.error('relay safety pass snapshot',e)}
 try{if(str(state.data.meta.pubKey)&&await exportLockedBackup({name:`밥장부_되돌리기전_잠긴사본_${day}.json`}))return 'locked'}catch(e){console.error('relay safety locked snapshot',e)}
 if(o&&o.forgotPin)return '';// 비밀번호를 모르는 사람이 누를 수 있는 경로 — 평문 사본은 만들지 않는다
@@ -6244,6 +6336,9 @@ if(curMeta.relayServer!==undefined)data.meta.relayServer=curMeta.relayServer;els
 if(keyPlan){Object.assign(data.meta,keyPlan);data.meta.myKeyBackedUpAt=num(opts.when)||now()}
 // 마지막 백업 시각은 이 기기 기록과 백업 기록 중 늦은 쪽 — 옛 백업을 되돌려도 "백업한 적 없음"으로 돌아가지 않는다.
 ['lastBackupAt','lastCloudBackupAt'].forEach(k=>{const v=Math.max(num(curMeta[k]),num(data.meta[k]));data.meta[k]=v>0?v:null});
+// LF-2(L2, §4.4): 새 기기에서 **파일로** 되찾은 직후 — 그 파일은 이 기기 밖에서 왔으니 '기기 밖 사본이 있다'로 적는다(되찾자마자 "기기 밖 사본 없음" 경고가 서면 안 된다). 이 기기에 이미 기록이 있으면 건드리지 않는다. 서버·보관 칸에서 되찾은 것은 파일이 아니다.
+{const fileAt=pastTs(num(opts.when)||num(parsedBackup.core&&parsedBackup.core.exportedAt));
+if(!opts.source&&fileAt&&!(curMeta.ownBackupWhere&&typeof curMeta.ownBackupWhere==='object'))data.meta.ownBackupWhere={how:'share',at:fileAt,shareAt:fileAt}}
 if(archiveSrc)data.meta.lastCloudBackupAt=num(curMeta.lastCloudBackupAt)||null;
 // beta.60(결정 2): 서버로 가는 백업(서버 백업·보관 칸·잠긴 파일)에는 가게 전화가 없다(키 자체가 없다). 그런 백업으로 되찾으면
 //   같은 기기는 지금 가게 전화를 그대로 두고, 새 기기는 빈 칸으로 둔다(설정 > 가게 정보에서 다시 적으면 된다). 예전 백업처럼 키가 있으면 그 값을 쓴다.
@@ -6266,6 +6361,7 @@ const when=num(opts.when)||num(parsedBackup.core&&parsedBackup.core.exportedAt);
 const holdFile=Array.isArray(data.meta.holdQueue)?data.meta.holdQueue:[],holdCur=holdQueueList(),holdFileIds=new Set(holdFile.map(x=>str(x&&x.id)));const holdLost=holdCur.filter(x=>!holdFileIds.has(str(x.id))).length;
 const fewer=tc<curTx||holdLost>0;
 const lines=[`백업 시각: <b>${esc(restoreWhenText(when))}</b>`,`거래: 지금 <b>${curTx}건</b> → 백업 <b>${tc}건</b>`,`직원: 지금 <b>${curEmpN}명</b> → 백업 <b>${ec}명</b>`];
+if(str(opts.pickNote))lines.unshift(opts.pickNote);// LF-2(L2, §4.5): 여러 파일을 골랐을 때만 — pickNote는 호출부가 파일 이름을 esc()한 문자열이다
 if(tc<curTx)lines.push(`<b style="color:var(--danger)">⚠ 백업이 지금보다 거래가 ${curTx-tc}건 적어요.</b> 되돌리면 그 거래들이 이 기기에서 사라져요(안전 사본 파일에는 남아요).`);
 if(holdLost)lines.push(`<b style="color:var(--danger)">⚠ 확인 기다리는 사용 ${holdLost}건이 사라져요(되찾는 백업에는 ${holdFile.length}건).</b> 손님이 이미 쓴 것이에요 — 안전 사본 파일에는 남아요.`);
 // 1.0(PN): 확인 기다리는 사용(임시 저장)은 거래 건수에 넣지 않고 따로 말한다 — 되찾으면 파일의 것으로 바뀐다.
@@ -6319,12 +6415,19 @@ function restoreFromParsed(parsed,opts){return restoreLedger(parsed,opts)}
 //   (beta.60 — 예전에는 60초 게이트만 지나면 됐다: 초기화를 취소하며 받은 잠긴 파일로 비밀번호 없이 장부를 여는 길이었다).
 //   플래그는 여기서 즉시 소비한다(1회용) — 파일 선택을 취소했다가 나중에 몰래 change를 쏘는 길을 남기지 않는다.
 // 받는 파일: 평문 백업(schemaVersion 2·3·옛 v1, .json/.txt) · 잠긴 백업(prepaid-locked-backup) · 암호 건 백업(prepaid-pass-backup) · 옛 열쇠 백업(prepaid-key-backup).
-async function onRestoreFile(e){const file=e.target.files&&e.target.files[0];
+// LF-2(L2, §4.5): 여러 파일을 고르면 **열기 전에** 겉의 exportedAt(세 파일 종류 모두 암호 없이 읽힌다)으로 가장 최근 것 하나를 고른다 — 하루 넘게 미래인 시각은 믿지 않는다.
+//   비교 창 첫 줄에 "고른 ○개 중 가장 최근 파일: 이름 (시각)". 잠금 화면(복구) 길은 지금처럼 **파일 하나·한 번**(여러 개가 와도 첫 파일만).
+async function pickNewestRestoreFile(files){const rows=[];for(const f of files){let at=0,ok=false;try{const j=JSON.parse(String(await f.text()).replace(/^﻿/,''));ok=!!j&&typeof j==='object';at=ok?pastTs(j.exportedAt):0}catch(e){ok=false}rows.push({f,at,ok})}
+let best=null;for(const r of rows){if(!r.ok)continue;if(!best||r.at>best.at)best=r}
+if(!best)best=rows[0];return{file:best.f,at:best.at,n:rows.length}}
+async function onRestoreFile(e){const picked=e.target.files?Array.from(e.target.files):[];let file=picked[0];
 const allowed=!!state.allowLockedRestore,rpass=allowed?str(state.recoveryPass):'';state.allowLockedRestore=false;state.recoveryPass='';
 if(!file)return;
 if(lockScreenActive()&&!allowed){qs('restoreFile').value='';return}
 if(allowed)leaveRecovery();
-setBusy('백업 파일을 읽는 중이에요.');try{const text=await file.text(),parsed=JSON.parse(String(text).replace(/^﻿/,''));if(parsed&&parsed.type==='prepaid-key-backup'){const ok=await importKeyBackup(parsed);clearBusy();render();toast(ok?'내 열쇠를 복원했습니다.':'내 열쇠 복원 취소됨')}else if(parsed&&parsed.type==='prepaid-locked-backup'){await restoreLockedBackup(parsed,{forgotPin:allowed})}else if(parsed&&parsed.type==='prepaid-pass-backup'){await restorePassBackup(parsed,{forgotPin:allowed,tryPass:rpass})}else{await restoreLedger(parsed,{forgotPin:allowed})}}catch(err){console.error('relay restore file',err);clearBusy();toast('파일을 읽을 수 없어요. '+relayErrMsg(err,'백업 파일이 맞는지 확인해 주세요.'))}finally{qs('restoreFile').value=''}}
+let pickNote='';
+if(picked.length>1&&!allowed&&!lockScreenActive()){setBusy('백업 파일을 읽는 중이에요.');try{const r=await pickNewestRestoreFile(picked);file=r.file;pickNote=`고른 ${r.n}개 중 가장 최근 파일: <b>${esc(file.name)}</b>${r.at?` (${esc(restoreWhenText(r.at))})`:''}`}catch(er){console.error('pick newest',er);file=picked[0]}}
+setBusy('백업 파일을 읽는 중이에요.');try{const text=await file.text(),parsed=JSON.parse(String(text).replace(/^﻿/,''));if(parsed&&parsed.type==='prepaid-key-backup'){const ok=await importKeyBackup(parsed);clearBusy();render();toast(ok?'내 열쇠를 복원했습니다.':'내 열쇠 복원 취소됨')}else if(parsed&&parsed.type==='prepaid-locked-backup'){await restoreLockedBackup(parsed,{forgotPin:allowed,pickNote})}else if(parsed&&parsed.type==='prepaid-pass-backup'){await restorePassBackup(parsed,{forgotPin:allowed,tryPass:rpass,pickNote})}else{await restoreLedger(parsed,{forgotPin:allowed,pickNote})}}catch(err){console.error('relay restore file',err);clearBusy();toast('파일을 읽을 수 없어요. '+relayErrMsg(err,'백업 파일이 맞는지 확인해 주세요.'))}finally{qs('restoreFile').value=''}}
 // 암호 건 백업(prepaid-pass-backup) — 백업 암호로 열고(틀리면 같은 창에서 다시) 장부(+가게 열쇠)를 되돌린다.
 async function restorePassBackup(parsed,opts){clearBusy();let opened=null,err='';
 if(!passBackupKdfOk(parsed)){await askChoice({title:'이 백업 파일은 읽을 수 없어요',lines:['파일이 손상됐거나 밥장부에서 만든 파일이 아니에요. 다른 백업 파일을 골라 주세요. 장부는 그대로예요.'],buttons:[{val:'ok',label:'확인',cls:'btn-primary'}]});return false}
@@ -6955,7 +7058,7 @@ if(!agencyDone)ag.then(()=>{if(state.loaded&&!renderIsDisruptive())render()})}
 if(!state.data.meta.setupComplete&&(state.data.employees.length||state.data.transactions.length)){state.data.meta.setupComplete=true;await repo.apply({meta:{setupComplete:true}})}
 // 1회성 마이그레이션(D1): 이 기능이 생기기 전에 설정을 마친 기존 사용자는 pending 플래그가 없어 등록 안내를 못 받는다.
 if(state.data.meta.setupComplete&&!relayRegistered()&&state.data.meta.storeRegisterPending===undefined){state.data.meta.storeRegisterPending=true;try{await repo.apply({meta:{storeRegisterPending:true}})}catch(e){console.error('pending migration',e)}}
-state.loaded=true;state.holdSeen=new Set(holdQueueList().map(x=>x.id));clearBusy();render();maybeAutoCloudBackup();bootInboxCheck();relayDistrictSyncSilent();flushPendingNotify();relayEndRecheck();requestPersistentStorage()}
+state.loaded=true;state.holdSeen=new Set(holdQueueList().map(x=>x.id));clearBusy();render();maybeAutoCloudBackup();if(!state.pinLocked)maybeBackupAsk();/* LF-2(L2): 비밀번호가 없는 옛 가게(잠금 화면 없이 열림) */bootInboxCheck();relayDistrictSyncSilent();flushPendingNotify();relayEndRecheck();requestPersistentStorage()}
 // beta.55(A-6): 브라우저에 "이 사이트 저장소는 지우지 말아 달라"고 한 번 부탁한다(저장 공간이 모자랄 때 자동 정리 대상에서 빠진다).
 //   결과는 묻지 않는다 — 거절돼도 지금과 똑같이 동작한다. 화면에 아무것도 띄우지 않는다.
 function requestPersistentStorage(){try{if(navigator.storage&&typeof navigator.storage.persist==='function'){window.__persistRequested=true;navigator.storage.persist().catch(()=>{})}}catch(e){}}
