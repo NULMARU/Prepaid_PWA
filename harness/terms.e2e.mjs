@@ -86,16 +86,16 @@ function boxChecks(txt, label) {
 // ══ box: 처음 설정의 동의 상자 ══
 await R.scenario('box', async () => {
   const d = await dev('box', { storageState: null, relayState: null });
-  await F.pickStoreBySearch(d.page, base, F.SHOP, 0);
-  await d.page.locator('[data-a="setup-next"]').first().click();
-  await d.page.waitForSelector('[data-a="setup-to-contact"]'); await d.page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click().catch(() => {});
-  await d.page.click('[data-a="setup-to-contact"]'); await d.page.waitForSelector('#setupTermsChk');
+  // LF-1(L1): 동의 상자는 처음 설정의 마지막 단계(가게 이름 다음) 한 곳에만 있다 — 켜는 절차 3/3에는 없다(이미 동의).
+  await d.page.goto(base + '?e2e=1', { waitUntil: 'load' }); await d.page.waitForSelector('[data-a="setup-welcome-start"]'); await d.page.click('[data-a="setup-welcome-start"]');
+  await d.page.waitForSelector('#setupLocalName'); await d.page.fill('#setupLocalName', F.SHOP); await d.page.click('[data-a="setup-local-name-next"]');
+  await d.page.waitForSelector('#setupTermsChk');
   const txt = (await d.page.locator('.setup').innerText()).replace(/\s+/g, ' ');
-  boxChecks(txt, '3/3');
+  boxChecks(txt, '마지막 단계');
   // 2026-12-17(사용자 지시): 처음 설정 내내 이름과 꼬리표가 함께 보인다(단계 표시 줄) — 예전에는 환영 화면을 지나면 홈에 가서야 보였다.
   const stepTxt = (await d.page.locator('.setup-step').first().innerText()).replace(/\s+/g, ' ');
-  ok(stepTxt.includes('밥장부') && stepTxt.includes(F.STAGE.brandTag) && stepTxt.includes('3 / 3') && await d.page.locator('.setup-step .brand-tag').count() === 1, `3/3 단계 줄에 이름과 꼬리표 — "${stepTxt}"`);
-  await d.page.check('#setupTermsChk'); await d.page.click('[data-a="setup-complete"]');
+  ok(stepTxt.includes('밥장부') && stepTxt.includes(F.STAGE.brandTag) && stepTxt.includes('마지막 단계') && await d.page.locator('.setup-step .brand-tag').count() === 1, `마지막 단계 줄에 이름과 꼬리표 — "${stepTxt}"`);
+  await d.page.check('#setupTermsChk'); await d.page.click('[data-a="setup-local-complete"]');
   await d.page.waitForSelector('[data-a="pin-key"]');
   const pinLook = await d.page.evaluate(() => ({ ta: getComputedStyle(document.querySelector('.pin-key')).touchAction, brand: (document.querySelector('.pin-brand') || {}).textContent || '', sig: (() => { const c = document.createElement('canvas'); c.className = 'signature'; document.body.appendChild(c); const v = getComputedStyle(c).touchAction; c.remove(); return v; })() }));
   ok(pinLook.ta === 'manipulation' && pinLook.sig === 'none', `숫자 판은 빠르게 눌러도 확대되지 않는다(touch-action: manipulation), 서명판은 그대로 none — ${JSON.stringify(pinLook)}`);
@@ -105,19 +105,16 @@ await R.scenario('box', async () => {
   ok(m.termsAgreedVer === F.TERMS_VER && typeof m.termsAgreedAt === 'number', `설정 완료 때 termsAgreedVer:${F.TERMS_VER}·termsAgreedAt를 함께 저장 — ${JSON.stringify(m.termsAgreedVer)}`);
   ok(!(await termsOpen(d.page)), '방금 동의한 기기에는 다시 동의 창이 없다', { v1: false });
   await d.ctx.close();
-  // '이 기기에서만 쓰기' 마지막 화면 — MF(방식 먼저 고르기): 방식 고르기 → 가게 이름 → 마지막 화면
+  // 체크하지 않고 [완료]를 누르면 넘어가지 않는다 — 가게 이름 → 마지막 화면
   const e = await dev('box-local', { storageState: null, relayState: null });
   await e.page.goto(base + '?e2e=1', { waitUntil: 'load' }); await e.page.waitForSelector('[data-a="setup-welcome-start"]'); await e.page.click('[data-a="setup-welcome-start"]');
-  await e.page.waitForSelector('[data-a="setup-mode-local"], #setupStoreName');
-  if (await e.page.locator('[data-a="setup-mode-local"]').count()) {
-    await e.page.click('[data-a="setup-mode-local"]'); await e.page.waitForSelector('#setupLocalName');
-    await e.page.fill('#setupLocalName', F.SHOP); await e.page.click('[data-a="setup-local-name-next"]');
-    await e.page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 5000 }).catch(() => {});
-    boxChecks((await e.page.locator('.setup').innerText()).replace(/\s+/g, ' '), "'등록 없이' 마지막 화면");
-    const c0 = e.dialogs.length;
-    await e.page.click('[data-a="setup-local-complete"]'); await F.sleep(400);
-    ok((await e.page.locator('[data-a="pin-key"]').count()) === 0 && e.dialogs.length === c0, "'등록 없이' 마지막 화면: 체크하지 않고 [완료]를 누르면 넘어가지 않고 기본 팝업도 없다(이유 줄)");
-  } else ok(false, "'이 기기에서만 쓰기' 마지막 화면의 동의 상자 — 방식 고르기(setup-mode-local)가 없어 열 수 없다");
+  await e.page.waitForSelector('#setupLocalName');
+  await e.page.fill('#setupLocalName', F.SHOP); await e.page.click('[data-a="setup-local-name-next"]');
+  await e.page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 5000 }).catch(() => {});
+  boxChecks((await e.page.locator('.setup').innerText()).replace(/\s+/g, ' '), "마지막 화면(다시)");
+  const c0 = e.dialogs.length;
+  await e.page.click('[data-a="setup-local-complete"]'); await F.sleep(400);
+  ok((await e.page.locator('[data-a="pin-key"]').count()) === 0 && e.dialogs.length === c0, "마지막 화면: 체크하지 않고 [완료]를 누르면 넘어가지 않고 기본 팝업도 없다(이유 줄)");
   await e.ctx.close();
 });
 
@@ -263,8 +260,9 @@ await R.scenario('handoff', async () => {
 await R.scenario('restore', async () => {
   const d = await dev('restore', { storageState: null });
   const { page } = d;
-  await F.toStoreSearch(page, base);
-  await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.goto(base + '?e2e=1', { waitUntil: 'load' }); await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName');
+  if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
+  await page.waitForSelector('#setupLocalName');   // LF-1: 새 기기의 첫 화면 = 가게 이름(되찾기 글씨가 그 아래)
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(fx.passFile, 'utf8') });
   await page.waitForSelector('#keyPass1', { timeout: 8000 }); await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]');
@@ -304,8 +302,7 @@ await R.scenario('ancient', async () => {
 // ══ local: 등록하지 않은 가게 ══
 await R.scenario('local', async () => {
   const d = await dev('local-setup', { storageState: null, relayState: null });
-  await F.pickStoreManual(d.page, base, '약관식당', '서울특별시 광진구 구의동 123-45');
-  if (!(await F.finishLocalBranch(d.page))) { ok(false, "준비: '등록 없이' 갈래가 없어 옛 길로 만든다"); await F.legacyLocalFallback(d.page); }
+  await F.finishLocalByName(d.page, base, '약관식당');
   await F.dismissGuide(d.page);
   await F.putMeta(d.page, { termsAgreedVer: OLD_VER, backupNag: { told: true } });
   await d.page.reload({ waitUntil: 'load' }); await unlockRaw(d.page);

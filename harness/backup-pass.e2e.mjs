@@ -78,11 +78,9 @@ async function setupDirect(d) {
   const { page, pin } = d;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page);
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '암호기억식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 123-45');
-  await page.click('[data-a="setup-manual-save"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
+  // LF-1(L1): 가게 이름 → 마지막 단계(약관) → 비밀번호 — 서버에 등록하지 않은 가게(처음 설정의 한 길)
+  await page.fill('#setupLocalName', '암호기억식당'); await page.click('[data-a="setup-local-name-next"]');
+  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-local-complete"]');
   await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
   await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(1000);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
@@ -225,7 +223,7 @@ await setupDirect(A);
   const passFileText = A.files[5].text;
   const B = await newDevice(); const { page, meta, waitFile, pick, goGuard } = B;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
-  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page);   // LF-1: 새 기기 첫 화면 = 가게 이름(되찾기 글씨가 그 아래)
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(passFileText, 'utf8') });
   await page.waitForSelector('#keyPass1', { timeout: 10000 });
@@ -280,7 +278,7 @@ let weakFileText = '';
 async function restoreOnFresh(fileText, pw) {
   const D = await newDevice(); const { page } = D;
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
-  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page);   // LF-1: 새 기기 첫 화면 = 가게 이름(되찾기 글씨가 그 아래)
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(fileText, 'utf8') });
   const first = await page.waitForSelector('#keyPass1, .choice-modal', { timeout: 10000 }).then(() => true, () => false);
@@ -319,5 +317,5 @@ srv.close();
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);
 
-// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
-async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }
+// LF-1(L1): 환영 다음은 곧장 가게 이름 화면(방식을 묻지 않는다) — 이름은 그대로 두고 그 화면을 기다린다.
+async function __modeReg(p) { await p.waitForSelector('#setupLocalName', { timeout: 15000 }); }

@@ -355,14 +355,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.waitForSelector('.store-search-err', { timeout: 8000 });
   let t = await setupText();
   // 1.0(I2, §3.9): 실패를 와이파이 탓으로만 말하지 않는다 — "잠시 뒤 다시" + 지역 칸에 구·군을 적으면 서버 없이 찾는다는 다음 행동.
-  ok(t.includes('가게 목록을 불러오지 못했어요') && t.includes('잠시 뒤 다시 눌러 주세요') && t.includes('지역 칸에 구·군을 적으면 서버 없이 바로 찾을 수 있어요') && !t.includes('와이파이(인터넷)를 확인하고 다시 눌러 주세요') && t.includes('[직접 입력할게요]로 먼저 시작하세요'),
-    'H: 서버 503(공공데이터 응답 없음) → "불러오지 못했어요 · 잠시 뒤 다시 · 지역 칸에 구·군 · 직접 입력" 안내 — ' + JSON.stringify(t.slice(-160)));
+  ok(t.includes('가게 목록을 불러오지 못했어요') && t.includes('잠시 뒤 다시 눌러 주세요') && t.includes('지역 칸에 구·군을 적으면 서버 없이 바로 찾을 수 있어요') && !t.includes('와이파이(인터넷)를 확인하고 다시 눌러 주세요') && t.includes('나중에 다시 켜 주세요') && t.includes('장부는 그대로 쓸 수 있어요'),
+    'H: 서버 503(공공데이터 응답 없음) → "불러오지 못했어요 · 잠시 뒤 다시 · 지역 칸에 구·군 · 나중에 다시 켜도 돼요(직접 입력 안내 없음)" 안내 — ' + JSON.stringify(t.slice(-160)));
   ok(!t.includes('검색 결과가 없습니다') && !t.includes('목록에 우리 가게가 없나요') && !/public_api_timeout|internal/.test(t),
     'H: 실패를 "검색 결과 없음"으로 말하지 않고(간판·상호 안내도 없음) 영문 코드도 보이지 않는다');
   await sleep(4200); // 토스트(3초)였다면 사라졌을 시간
   ok((await page.locator('.store-search-err[data-code="fail"]').count()) === 1 && (await page.inputValue('#setupStoreName')) === '느린날식당',
     'H: 안내는 4초 뒤에도 화면에 남아 있고 입력한 가게 이름도 그대로다');
-  ok(await page.locator('[data-a="setup-manual-toggle"]').isVisible(), 'H: [직접 입력할게요] 버튼이 함께 보인다(막다른 길 아님)');
+  ok((await page.locator('[data-a="setup-manual-toggle"]').count()) === 0 && !t.includes('직접 입력'), 'H: 켜는 절차에는 [직접 입력할게요]가 없고, 실패 안내도 "직접 입력"을 권하지 않는다(거짓 안내 금지) — 나중에 다시 켜도 된다고 말한다');
+  ok(t.includes('나중에 다시 켜') || t.includes('장부는 그대로'), 'H: 실패 안내가 "나중에 다시 켜도 돼요 — 장부는 그대로"를 말한다');
   mode = 'busy';
   await searchNameOnly(page);
   await page.waitForSelector('.store-search-err[data-code="busy"]', { timeout: 8000 });
@@ -387,8 +388,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await ctx.setOffline(true);
   await page.waitForSelector('.store-search-err[data-code="offline"]', { timeout: 8000 });
   let t = await setupText();
-  ok(t.includes('와이파이(인터넷)에 연결해야 가게를 찾을 수 있어요') && t.includes('연결이 어려우면 [직접 입력할게요]로 먼저 시작하세요'),
-    'I: 오프라인이 되면 검색을 누르기 전에도 "와이파이에 연결해야 찾을 수 있어요 · 직접 입력" 안내 — ' + JSON.stringify(t.slice(-120)));
+  ok(t.includes('와이파이(인터넷)에 연결해야 가게를 찾을 수 있어요') && t.includes('연결한 뒤 [가게 찾기]를 다시 눌러 주세요') && t.includes('나중에 다시 켜도 돼요'),
+    'I: 오프라인이 되면 검색을 누르기 전에도 "와이파이에 연결해야 찾을 수 있어요 · 연결한 뒤 다시(직접 입력 안내 없음)" 안내 — ' + JSON.stringify(t.slice(-120)));
   ok((await page.inputValue('#setupStoreName')) === '오프라인식당', 'I: 안내가 뜨는 동안 입력한 가게 이름이 그대로다');
   const before = calls.length;
   await page.click('[data-a="setup-store-search"]');
@@ -520,11 +521,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok((await page.locator('.setup button.btn-primary').count()) === 1 && (await page.locator('.setup button.btn-primary[data-a="welcome-restore"]').count()) === 1 && (await page.locator('.setup button.link-btn[data-a="setup-next"]').count()) === 1,
     'K: 그 확인 화면의 진한 버튼은 [백업 파일로 되찾기] 하나, 새로 등록은 글씨로 내려갔다(beta.63)');
   await page.click('[data-a="setup-store-again"]');
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.waitForSelector('#setupManualName');
-  ok((await page.locator('[data-a="welcome-restore"]').count()) === 1, 'K: [직접 입력할게요] 화면에 되찾기 글씨가 있다(등록한 적 없는 가게·검색이 안 되는 날의 길)');
-  const fc2 = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click('[data-a="welcome-restore"]')]).then(() => true, () => false);
-  ok(fc2, 'K: 직접 입력 화면에서도 누르면 곧바로 파일 고르기가 열린다');
+  await page.waitForSelector('#setupStoreName');
+  ok((await page.locator('[data-a="setup-manual-toggle"]').count()) === 0 && !(await page.locator('.setup').innerText()).includes('직접 입력'), 'K: 켜는 절차 1/3에는 [직접 입력할게요]가 없다(직접 입력한 가게는 명단을 못 받는다)');
+  // 새 기기의 첫 화면(가게 이름)에도 되찾기 글씨가 있고 누르면 곧바로 파일 고르기가 열린다(등록한 적 없는 가게·검색이 안 되는 날의 길)
+  const ctx2 = await browser.newContext(); const p2 = await ctx2.newPage(); await p2.goto(base + "?e2e=1", { waitUntil: 'domcontentloaded' });
+  await p2.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 8000 });
+  if (await p2.locator('[data-a="setup-welcome-start"]').count()) await p2.locator('[data-a="setup-welcome-start"]').click();
+  await p2.waitForSelector('#setupLocalName');
+  ok((await p2.locator('.setup [data-a="welcome-restore"]').count()) === 1, 'K: 새 기기 첫 화면(가게 이름)에 되찾기 글씨가 있다');
+  const fc2 = await Promise.all([p2.waitForEvent('filechooser', { timeout: 5000 }), p2.click('[data-a="welcome-restore"]')]).then(() => true, () => false);
+  ok(fc2, 'K: 가게 이름 화면에서도 누르면 곧바로 파일 고르기가 열린다');
+  await p2.close(); await ctx2.close();
   ok(errors.length === 0, 'K: 페이지 예외 없음' + (errors.length ? ' — ' + errors[0] : ''));
   await ctx.close();
 }
@@ -532,7 +539,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ── 시나리오 L(beta.60b): [가게 찾기]를 누른 뒤 15초가 지나도 끝나지 않으면 진행 표시 자리에 [그만두기]가 **나타난다**.
 //    그 전에는 DOM에 없다(흐린 버튼 없음). 나타날 때도 진행 조각만 갈아끼워 입력 노드·포커스·커서가 그대로다.
 //    누르면 찾기를 멈추고(늦게 온 응답은 버림) 결과 자리에 계약 문장을 남긴다. 하니스만 window.__storeStopAfterMs로 15초를 줄인다. ──
-const STOP_SETUP_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을 고쳐 다시 찾거나, [직접 입력할게요]로 먼저 시작할 수 있어요.';
+const STOP_SETUP_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을 고쳐 다시 찾아 주세요. 나중에 다시 켜도 돼요 — 장부는 그대로 쓸 수 있어요.';
 const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을 고쳐 다시 찾아 주세요.';
 {
   const ctx = await browser.newContext();
@@ -563,7 +570,7 @@ const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을
   await page.click('[data-a="store-search-stop"]');
   await page.waitForSelector('.store-search-err[data-code="stopped"]', { timeout: 3000 }).catch(() => {});
   let t = await setupText();
-  ok(t.includes(STOP_SETUP_MSG), 'L: 누르면 결과 자리에 "찾기를 그만뒀어요 … [직접 입력할게요]로 먼저 시작할 수 있어요."가 남는다');
+  ok(t.includes(STOP_SETUP_MSG), 'L: 누르면 결과 자리에 "찾기를 그만뒀어요 … 나중에 다시 켜도 돼요"가 남는다');
   ok(await page.locator('.store-search-busy').count() === 0 && await page.locator('[data-a="store-search-stop"]').count() === 0 && (await page.locator('[data-a="setup-store-search"]').innerText()).trim() === '가게 찾기',
     'L: 멈추면 진행 표시·[그만두기]가 사라지고 [가게 찾기]가 다시 살아 있다');
   ok(await page.inputValue('#setupStoreName') === '서울김밥', 'L: 멈춘 뒤에도 그 사이 고쳐 친 가게 이름이 남는다');
@@ -617,15 +624,7 @@ const STOP_MODAL_MSG = '찾기를 그만뒀어요. 가게 이름이나 지역을
     return { body: [] };
   });
   page.on('dialog', d => d.accept().catch(() => {}));
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '창검사식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1');
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
-  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(800);
-  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  await toPendingBanner(page);
   await page.waitForSelector('[data-a="go-register-store"]', { timeout: 8000 });
   await page.locator('[data-a="go-register-store"]').first().click();
   await page.waitForSelector('#storeName', { timeout: 8000 });
@@ -708,7 +707,7 @@ const idxServe = (mode = 'ok', fileDelay = 0) => async path => {
 };
 const OLD_ROW = [{ restaurant_id: '3040000-101-2026-55555', name: '예전방식식당', address: '서울특별시 광진구 구의동 5', status: '영업/정상', tel: '', zip: '05021' }];
 const idxRows = page => page.$$eval('[data-a="setup-store-pick"]', els => els.map(e => e.dataset.name));
-const IDX_EMPTY_SETUP = q => `『광진구』에서 '${q}' 이름의 영업 중인 가게를 찾지 못했어요. 이름을 줄여 보거나(예: '육회바른연어 구의역점' → '육회'), [직접 입력할게요]로 먼저 시작할 수 있어요.`;
+const IDX_EMPTY_SETUP = q => `『광진구』에서 '${q}' 이름의 영업 중인 가게를 찾지 못했어요. 이름을 줄여 다시 찾아 보세요(예: '육회바른연어 구의역점' → '육회'). 나중에 다시 켜도 돼요 — 장부는 그대로 쓸 수 있어요.`;
 const IDX_MORE = '찾은 가게가 많아 앞의 50곳만 보여 드려요. 이름을 더 자세히 적어 주세요.';
 
 // ── 시나리오 X1: 색인으로 찾기 — 서버 호출 0, 동이 든 가게가 앞, 등록 배지·되찾기 글씨, 찾는 동안 입력 노드 보존, 고른 가게가 등록에 관리번호로 실린다 ──
@@ -752,9 +751,7 @@ const IDX_MORE = '찾은 가게가 많아 앞의 50곳만 보여 드려요. 이�
   ok(dialogs.some(m => m.includes('능동로 110')) && (await page.locator('#setupStoreTel').count()) === 0 && (await page.locator('[data-a="setup-tel-open"]').count()) === 1, 'X1: 고르면 주소로 확인을 묻고, 가게 전화 칸은 빈 채로 둔다(색인에 전화번호 없음 — 칸은 글씨로 접힘)');
   await page.click('[data-a="setup-next"]');
   await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
+  await page.waitForSelector('#enableGoBtn'); await page.click('#enableGoBtn');   // LF-1: 처음 설정은 이미 끝났다 — 켜는 절차의 [켜기]
   for (let i = 0; i < 100 && !register.length; i++) await sleep(100);
   ok(register.length === 1 && register[0].restaurant_id === '3040000-101-2019-00111' && register[0].restaurant_name === '육회바른연어 건대점',
     'X1: 색인으로 고른 가게도 같은 등록 흐름 — register-key에 관리번호·이름이 실린다 — ' + JSON.stringify(register.map(b => [b.restaurant_id, b.restaurant_name, b.district])));
@@ -779,7 +776,7 @@ const IDX_MORE = '찾은 가게가 많아 앞의 50곳만 보여 드려요. 이�
   ok(blk.btn === '공공데이터에서 다시 찾기' && await page.locator('[data-a="idx-old"].link-btn').isVisible(), 'X2: [공공데이터에서 다시 찾기]는 글씨 버튼 하나');
   ok(calls.length === 0 && await page.locator('[data-a="dong-scan"]').count() === 0 && await page.locator('[data-a="dong-scan-stop"]').count() === 0, 'X2: 0건이어도 서버 검색·동네 순회로 저절로 넘어가지 않는다 — 서버 ' + calls.length + '회');
   const vis = await page.evaluate(() => document.querySelector('.setup').innerText);
-  ok(!/가게 이름만으로는|검색 결과가 없습니다/.test(vis) && await page.locator('[data-a="setup-manual-toggle"]').isVisible(), 'X2: 예전 0건 문구는 겹쳐 나오지 않고 [직접 입력할게요]는 그대로 보인다');
+  ok(!/가게 이름만으로는|검색 결과가 없습니다/.test(vis) && (await page.locator('[data-a="setup-manual-toggle"]').count()) === 0 && !vis.includes('직접 입력'), 'X2: 예전 0건 문구는 겹쳐 나오지 않고 "직접 입력" 안내도 없다(켜는 절차 — 나중에 다시 켤 수 있다)');
   const idxBefore = idxCalls.length;
   await page.click('[data-a="idx-old"]');
   await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
@@ -926,15 +923,7 @@ for (const mode of ['meta404', 'badv', 'file404', 'abort', 'hang']) {
   const calls = [], idxCalls = [], register = [];
   const { page, errors } = await newPage(ctx, calls, async () => ({ body: OLD_ROW }), { idx: idxServe('ok'), idxCalls, register });
   page.on('dialog', d => d.accept().catch(() => {}));
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '창색인식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1');
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
-  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(800);
-  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  await toPendingBanner(page);
   await page.waitForSelector('[data-a="go-register-store"]', { timeout: 8000 });
   await page.locator('[data-a="go-register-store"]').first().click();
   await page.waitForSelector('#storeName', { timeout: 8000 });
@@ -978,16 +967,14 @@ const NOT_FOUND_MSG = '공공데이터에서 이 가게를 찾지 못했어요. 
   await page.waitForSelector('[data-a="setup-next"]', { timeout: 5000 });
   await page.click('[data-a="setup-next"]');
   await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  // 처음 설정은 약관 동의 뒤 곧바로 등록을 시도한다 — 실패 창이 비밀번호 화면보다 먼저 뜰 수 있다.
+  await page.waitForSelector('#enableGoBtn'); await page.click('#enableGoBtn');
+  // [켜기]를 누르면 곧바로 등록을 시도한다 — 실패하면 창이 뜬다.
   await page.waitForSelector('#choiceTitle', { timeout: 15000 }).catch(() => {});
   const dlg = await page.evaluate(() => { const m = document.querySelector('.choice-modal'); return m ? { title: m.querySelector('#choiceTitle').innerText.trim(), lines: [...m.querySelectorAll('.choice-line')].map(l => l.innerText.trim()) } : null; });
   ok(register.length === 1 && dlg && dlg.title === '가게를 등록하지 못했어요' && JSON.stringify(dlg.lines) === JSON.stringify([NOT_FOUND_MSG, IDX_RETRY_LINE]), 'X9: 색인으로 고른 가게가 store_not_found면 창에 이유 + [공공데이터에서 다시 찾기] 안내가 남는다 — ' + JSON.stringify(dlg));
   ok(!dialogs.some(m => m.includes('공공데이터에서 이 가게를')), 'X9: 그 안내는 기기 기본 팝업이 아니다');
   if (dlg) await page.locator('.choice-modal [data-a="choice-pick"][data-val="ok"]').click();
-  await page.waitForSelector('[data-a="pin-key"]', { timeout: 8000 }); await pin(); await page.waitForTimeout(400); await pin();
-  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(800);
+  await page.waitForTimeout(800);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
   await page.waitForSelector('[data-a="go-register-store"]', { timeout: 8000 }).catch(() => {});
   ok(await page.locator('[data-a="go-register-store"]').count() >= 1, 'X9: 실패한 뒤에도 설정은 끝나고, 홈에 "우리 가게 등록" 길이 남는다');
@@ -1003,15 +990,7 @@ const NOT_FOUND_MSG = '공공데이터에서 이 가게를 찾지 못했어요. 
   const calls = [], idxCalls = [], register = [];
   const { page, errors } = await newPage(ctx, calls, async () => ({ body: OLD_ROW }), { idx: idxServe('ok'), idxCalls, register, registerFail: 'store_not_found' });
   page.on('dialog', d => d.accept().catch(() => {}));
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '창색인식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1');
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
-  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(800);
-  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  await toPendingBanner(page);
   // 홈 배너의 [등록하기] 또는(실패 뒤 설정 화면에 머물면) 자동 등록 카드의 [우리 가게 등록]으로 가게 찾기 창을 연다.
   const openFind = async () => { await page.waitForSelector('[data-a="go-register-store"], [data-a="relay-find-store"]', { timeout: 8000 }); if (await page.locator('[data-a="go-register-store"]').count()) await page.locator('[data-a="go-register-store"]').first().click(); else await page.locator('[data-a="relay-find-store"]').first().click(); await page.waitForSelector('#storeName', { timeout: 8000 }); };
   await openFind();
@@ -1088,15 +1067,7 @@ async function checkNeedRegion(page, kind, tag, calls, idxCalls, nameExpect) {
 }
 // 처음 설정을 직접 입력으로 끝내고 홈의 [등록하기]로 설정의 가게 찾기 창을 연다(L3·X8과 같은 길).
 async function openSettingsStoreSearch(page) {
-  const pin = async () => { for (const k of '1234') { await page.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await page.waitForTimeout(250); } };
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '지역안내식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1');
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
-  await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
-  await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(800);
-  if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  await toPendingBanner(page);
   await page.waitForSelector('[data-a="go-register-store"]', { timeout: 8000 });
   await page.locator('[data-a="go-register-store"]').first().click();
   await page.waitForSelector('#storeName', { timeout: 8000 });
@@ -1221,5 +1192,23 @@ srv.close();
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);
 
-// MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
-async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }
+// LF-1(L1, 2026-12-21): 환영 다음은 곧장 가게 이름이다. 이 하니스의 kind 'setup' 시나리오는 이제 **켜는 절차 1/3**에서 돈다 —
+//   기기에서 시작(가게 이름 → 약관 → 비밀번호) → 완료 안내의 [공공기관 명단 받기 켜기] → #setupStoreName.
+async function __pin(p) { for (const k of '1234') { await p.locator(`[data-a="pin-key"][data-key="${k}"]`).click(); await p.waitForTimeout(250); } }
+async function __modeReg(p) {
+  await p.waitForSelector('#setupLocalName', { timeout: 15000 });
+  await p.fill('#setupLocalName', '데모식당'); await p.click('[data-a="setup-local-name-next"]');
+  await p.waitForSelector('#setupTermsChk'); await p.check('#setupTermsChk'); await p.click('[data-a="setup-local-complete"]');
+  await p.waitForSelector('[data-a="pin-key"]'); await __pin(p); await p.waitForTimeout(400); await __pin(p);
+  await p.waitForSelector('[data-a="enable-start"]', { timeout: 20000 }); await p.waitForTimeout(300);
+  await p.locator('[data-a="enable-start"]').first().click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 });
+}
+// 켜는 절차를 그만두고(완료 안내로 돌아옴) 등록 대기(storeRegisterPending:true — beta.68 이하의 '직접 입력한 가게'와 같은 저장 상태) 가게로 만든 뒤 홈의 등록 배너까지.
+async function toPendingBanner(p) {
+  await p.click('[data-a="enable-quit"]'); await p.waitForSelector('[data-a="guide-dismiss"]'); await p.click('[data-a="guide-dismiss"]');
+  await p.evaluate(() => new Promise((res, rej) => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const c = r.result; const tx = c.transaction('meta', 'readwrite'); tx.objectStore('meta').put({ key: 'storeRegisterPending', value: true }); tx.oncomplete = () => { c.close(); res(); }; tx.onerror = () => rej(tx.error); }; r.onerror = () => rej(r.error); }));
+  await p.reload({ waitUntil: 'load' });
+  await p.waitForSelector('.cust-screen, [data-a="pin-key"]', { timeout: 15000 });
+  if (await p.locator('[data-a="lock-to-pin"]').count()) { await p.locator('[data-a="lock-to-pin"]').click(); await p.waitForSelector('[data-a="pin-key"]'); }
+  await __pin(p); await p.waitForFunction(() => !document.querySelector('.pin-screen') && !document.querySelector('.cust-screen'), null, { timeout: 15000 }); await p.waitForTimeout(600);
+}

@@ -55,24 +55,23 @@ async function scenario(tag, offline) {
   const meta = keys => page.evaluate(ks => new Promise(res => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const out = {}; r.result.transaction('meta').objectStore('meta').openCursor().onsuccess = e => { const c = e.target.result; if (c) { if (ks.includes(c.value.key)) out[c.value.key] = c.value.value; c.continue(); } else res(out); }; }; }), keys);
   const appText = () => page.evaluate(() => document.querySelector('#app').innerText.replace(/\s+/g, ' '));
 
-  // ── 처음 설정: [직접 입력할게요] ──
+  // ── 처음 설정(LF-1): 가게 이름 → 약관 → 비밀번호. 방식을 묻지 않고, 서버는 한 번도 부르지 않는다 ──
   await page.goto(base + "?e2e=1"); await page.waitForSelector('[data-a="setup-welcome-start"]');
   if (offline) await ctx.setOffline(true);
   await page.click('[data-a="setup-welcome-start"]');
-  // MF-1(방식 먼저 고르기): [공공기관 명단 받기] → 1/3. 직접 입력한 가게 + [다음]은 등록 대기로 끝난다(예전 [우리 가게 등록하고 쓰기]와 같은 길).
-  await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName'); if (await page.locator('[data-a="setup-mode-reg"]').count()) await page.click('[data-a="setup-mode-reg"]');
-  await page.waitForSelector('#setupStoreName');
-  await page.click('[data-a="setup-manual-toggle"]');
-  await page.fill('#setupManualName', '수동장부식당'); await page.fill('#setupManualAddr', '서울특별시 광진구 구의동 123-45');
-  await page.click('[data-a="setup-manual-save"]'); await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
-  await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
+  await page.waitForSelector('#setupLocalName'); await page.fill('#setupLocalName', '수동장부식당'); await page.click('[data-a="setup-local-name-next"]');
+  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-local-complete"]');
   await page.waitForSelector('[data-a="pin-key"]'); await pin(); await page.waitForTimeout(400); await pin();
   await page.waitForFunction(() => !document.querySelector('.pin-screen'), null, { timeout: 20000 }); await page.waitForTimeout(1200);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
+  ok(api.length === 0, `${tag}: 처음 설정 끝까지 서버 호출 0회 — ${api.join(', ') || '없음'}`);
+  // 등록 대기 상태(storeRegisterPending:true) — beta.68 이하에서 '직접 입력한 가게 + [다음]'으로 끝난 가게와 같은 저장 상태다(새 앱에서는 [켜기]가 실패한 뒤에도 이 상태가 된다).
+  //   이 하니스는 그 상태의 배너·상태 칩·설정 카드가 서버를 두드리지 않는지 본다 — 저장 값만 맞춘다.
+  await page.evaluate(() => new Promise((res, rej) => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const c = r.result; const tx = c.transaction('meta', 'readwrite'); tx.objectStore('meta').put({ key: 'storeRegisterPending', value: true }); tx.oncomplete = () => { c.close(); res(); }; tx.onerror = () => rej(tx.error); }; r.onerror = () => rej(r.error); }));
+  await page.reload(); await unlock(); await page.waitForTimeout(1200);
   await page.waitForSelector(BANNER, { timeout: 8000 }).catch(() => {});
   const m0 = await meta(['restaurantId', 'relayRegisteredAt', 'storeRegisterPending', 'setupComplete']);
-  ok(m0.setupComplete === true && !m0.restaurantId && !m0.relayRegisteredAt, `${tag}: 직접 입력으로 설정이 끝나고 서버 등록 정보는 비어 있다 — ${JSON.stringify(m0)}`);
+  ok(m0.setupComplete === true && !m0.restaurantId && !m0.relayRegisteredAt, `${tag}: 기기에서 시작해 설정이 끝나고 서버 등록 정보는 비어 있다 — ${JSON.stringify(m0)}`);
   let t = await appText();
   ok((await page.locator(BANNER).count()) === 1 && t.includes('우리 가게 등록을 마무리하세요') && t.includes('등록 안 됨'), `${tag}: 홈에 등록 안내 배너와 "등록 안 됨" 표시가 있다`);
 
@@ -116,24 +115,25 @@ async function scenario(tag, offline) {
   await page.locator('[data-a="screen"][data-screen="settings"]').click(); await page.waitForSelector('.fold-head');
   const auto = page.locator('.fold-head[data-card="enroll-auto"]'); if ((await auto.getAttribute('aria-expanded')) === 'false') await auto.click();
   await page.waitForTimeout(300);
-  ok((await page.locator('.settings-card [data-a="relay-find-store"]').count()) === 1 && (await appText()).includes('공공기관 명단 받기로 바꾸기') && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, `${tag}: 설정 맨 위 [방식 바꾸기]와 자동 등록 카드의 [공공기관 명단 받기로 바꾸기]가 있다(마음이 바뀌면 언제든 등록 — MF-4)`);
+  ok((await page.locator('.settings-card [data-a="enable-start"]').count()) === 1 && (await appText()).includes('공공기관 명단 받기 켜기') && (await page.locator('.mode-row [data-a="mode-switch"]').count()) === 1, `${tag}: 설정 맨 위 [방식 바꾸기]와 자동 등록 카드의 [공공기관 명단 받기 켜기]가 있다(마음이 바뀌면 언제든 등록 — MF-4)`);
   ok(api.length === 0, `${tag}: 여기까지도 서버 호출 0회 — ${api.join(', ') || '없음'}`);
 
   // ── 등록을 시도했다가 실패하면 배너가 돌아온다(사장님이 등록할 뜻을 보였으므로) ──
   if (!offline) {
     apiMode = 'store-found'; expectErrors = true;
-    // MF-4: local → [방식 바꾸기] → 앱 안 창 [가게 찾기] → 지금의 가게 찾기 창(relay-find-store)
-    await page.locator('.mode-row [data-a="mode-switch"]').click(); await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="go"]');
-    await page.click('.choice-modal [data-a="choice-pick"][data-val="go"]'); await page.waitForSelector('#storeName');
-    // 1.0(I2, §3.7): local → 등록은 가게 이름·지역 칸을 미리 채운다 — 이 시나리오는 지역 칸을 비워 예전 이름 검색 길을 본다.
-    await page.fill('#storeRegion', ''); await page.fill('#storeName', '수동장부식당'); await page.click('[data-a="relay-search-stores"]');
+    // LF-1: local → [방식 바꾸기] → 곧장 켜는 절차(확인 창 없음) → 가게 찾기 → 고르기 → [켜기]
+    await page.locator('.mode-row [data-a="mode-switch"]').click(); await page.waitForSelector('#setupStoreName');
+    await page.fill('#setupStoreRegion', ''); await page.fill('#setupStoreName', '수동장부식당'); await page.click('[data-a="setup-store-search"]');
     // 지역 칸이 비면 먼저 "지역 칸에 구·군을 적어 주세요" 안내(서버 호출 없음) — 그 글씨 버튼이 예전 이름 검색이다.
-    await page.waitForSelector('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 8000 });
-    await page.click('#dongBlock-modal .idx-block[data-state="need-region"] [data-a="idx-old"]');
-    await page.waitForSelector('[data-a="relay-pick-store"]', { timeout: 8000 });
-    await page.click('[data-a="relay-pick-store"]');
-    await page.waitForFunction(() => !document.querySelector('.modal') && !document.querySelector('.busy'), null, { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(800);
+    await page.waitForSelector('#dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]', { timeout: 8000 });
+    await page.click('#dongBlock-setup .idx-block[data-state="need-region"] [data-a="idx-old"]');
+    await page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 8000 });
+    await page.click('[data-a="setup-store-pick"]');
+    await page.waitForSelector('[data-a="setup-next"]'); await page.click('[data-a="setup-next"]');
+    await page.waitForSelector('[data-a="setup-to-contact"]'); await page.click('[data-a="setup-to-contact"]');
+    await page.waitForSelector('#enableGoBtn'); await page.click('#enableGoBtn');
+    await page.waitForSelector('#enableGoBtn', { state: 'detached', timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(1200);
     const m2 = await meta(['storeRegisterPending', 'restaurantId', 'relayRegisteredAt']);
     ok(api.some(a => a.includes('/api/register-key')) && !m2.restaurantId && !m2.relayRegisteredAt && m2.storeRegisterPending === true,
       `${tag}: 등록을 시도했다 실패(서버 500) → 등록 상태는 되돌아가고 안내는 다시 켜진다 — ${JSON.stringify(m2)}`);
@@ -144,8 +144,8 @@ async function scenario(tag, offline) {
   await ctx.close();
 }
 
-await scenario('온라인·직접 입력', false);
-await scenario('오프라인 설치·직접 입력', true);
+await scenario('온라인·기기에서 시작', false);
+await scenario('오프라인 설치·기기에서 시작', true);
 await browser.close();
 srv.close();
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);

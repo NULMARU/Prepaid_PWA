@@ -247,7 +247,7 @@ async function drawSignature(page) {
     // ══════════════════════════════════════════════════════════════════════════
     const START_URL = SW_MODE ? `${origin}/index.html?e2e=1` : `${origin}/old.html?e2e=1`;
     await page.goto(START_URL, { waitUntil: 'load' });
-    await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName', { timeout: 15000 });
+    await page.waitForSelector('[data-a="setup-welcome-start"], #setupStoreName, #setupLocalName', { timeout: 15000 });
     if (SW_MODE) {
       // 구버전 서비스워커가 실제로 설치·활성화되어 앱 셸을 캐시한 상태에서 시작한다.
       await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => {});
@@ -261,9 +261,21 @@ async function drawSignature(page) {
     // 자동 잠금(90초)이 긴 시나리오 중간에 끼어들지 않게 테스트 훅으로만 늘린다(프로덕션 상수 불변).
     await page.evaluate(() => { try { Object.assign(window.__prepaidTestHooks.TIMERS, { autoLock: 3600000, custIdle: 3600000, ownerPinIdle: 3600000, modalIdleCap: 3600000 }); } catch (e) {} });
 
+    // LF-1(L1): 구버전이 beta.69 이상이면 처음 설정이 한 길(가게 이름 → 약관 → 비밀번호)이고 가게 찾기는 [공공기관 명단 받기 켜기] 절차다. beta.68 이하는 예전 길 그대로 — 둘 다 받는다.
+    let OLD_ONE_PATH = false;
     if (await page.locator('[data-a="setup-welcome-start"]').count()) {
       await page.locator('[data-a="setup-welcome-start"]').click();
-      await __modeReg(page);
+      await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName, #setupLocalName', { timeout: 15000 });
+      if (await page.locator('#setupLocalName').count()) {
+        OLD_ONE_PATH = true;
+        await page.locator('#setupLocalName').fill('업그레이드식당'); await page.locator('[data-a="setup-local-name-next"]').click();
+        await page.waitForSelector('#setupTermsChk', { timeout: 8000 }); await page.locator('#setupTermsChk').check(); await page.locator('[data-a="setup-local-complete"]').click();
+        await page.waitForSelector('[data-a="pin-key"]', { timeout: 10000 });
+        await typePin(page, ['2', '5', '8', '1', '2', '5', '8', '1']);
+        await page.waitForSelector('[data-a="enable-start"]', { timeout: 15000 });
+        await page.evaluate(() => { try { Object.assign(window.__prepaidTestHooks.TIMERS, { autoLock: 3600000, custIdle: 3600000, ownerPinIdle: 3600000, modalIdleCap: 3600000 }); } catch (e) {} });
+        await page.locator('[data-a="enable-start"]').first().click(); await page.waitForSelector('#setupStoreName', { timeout: 15000 });
+      } else await __modeReg(page);
     }
     // 1/3 가게 검색 → 선택
     await page.locator('#setupStoreName').fill('업그레이드식당');
@@ -288,11 +300,15 @@ async function drawSignature(page) {
     await page.waitForSelector('#setupContactEmail', { timeout: 8000 });
     if (await page.locator('#setupContactKakao').count()) await page.locator('#setupContactKakao').fill('https://open.kakao.com/o/sUpgrade');
     await page.locator('#setupContactEmail').fill('shop@example.com');
+    if (OLD_ONE_PATH) {
+      await page.locator('#enableGoBtn').click();   // 한 길 앱: 약관·비밀번호는 이미 지났다 — 켜기
+    } else {
     await page.locator('#setupTermsChk').check();
     await page.locator('[data-a="setup-complete"]').click();
     // PIN 새로 설정 (4자리 두 번)
     await page.waitForSelector('[data-a="pin-key"]', { timeout: 10000 });
     await typePin(page, ['2', '5', '8', '1', '2', '5', '8', '1']);
+    }
     await page.waitForSelector('[data-a="guide-dismiss"]', { timeout: 15000 });
     await page.locator('[data-a="guide-dismiss"]').click();
     await page.waitForTimeout(200);

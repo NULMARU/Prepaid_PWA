@@ -253,14 +253,12 @@ async function expandEmpRow(page, id) {
 //   [시작하기]를 한 번 누르면 다시 뜨지 않는다(meta.welcomeSeen). 설치 직후 화면을 여는 모든 흐름은
 //   이 한 장을 먼저 지나야 하므로 헬퍼로 뽑는다 — 여기서 "안 뜨는 경우"도 그대로 통과시킨다(재실행 경로).
 async function passWelcome(page) {
-  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName, .cust-screen, [data-a="pin-key"]', { timeout: 8000 });
+  await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName, .cust-screen, [data-a="pin-key"]', { timeout: 8000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) {
     await page.locator('[data-a="setup-welcome-start"]').click();
-    await __modeReg(page);
+    await page.waitForSelector('#setupLocalName', { timeout: 8000 });   // LF-1: 환영 다음은 곧장 가게 이름 화면 — 켜는 절차(1/3)는 __modeReg가 이어서 간다
     return true;
   }
-  // MF-1: 인사를 이미 지난 기기(전체 초기화 뒤 등)는 곧장 방식 고르기 — [공공기관 명단 받기]로 1/3에 간다.
-  if (await page.locator('[data-a="setup-mode-reg"]').count()) await __modeReg(page);
   return false;
 }
 
@@ -423,14 +421,10 @@ async function runSearchOnboarding(browser, url, cors) {
     //   (등록된 가게 쪽 계약은 harness/dongsearch.e2e.mjs 시나리오 K). 여기서는 환영 화면에 없음 + 직접 입력 화면에 있음을 고정한다.
     await assert(await count(page, '.setup-welcome button') === 1 && await count(page, '[data-a="welcome-restore"]') === 0, 'the welcome screen must offer exactly one control ([시작하기]) — the restore link moved to step 1/3');
     await page.locator('[data-a="setup-welcome-start"]').click();
-    await __modeReg(page);
-    await assert(await count(page, '[data-a="welcome-restore"]') === 0, 'step 1/3 must not show the restore link before any search');
-    await page.locator('[data-a="setup-manual-toggle"]').click();
-    await page.waitForSelector('#setupManualName');
-    await assert(await count(page, '.setup .link-btn[data-a="welcome-restore"]') === 1 && (await page.locator('[data-a="welcome-restore"]').innerText()).includes('백업 파일로 되찾기'), 'the direct-entry screen must carry the text link to restore an old ledger from a backup file');
-    await page.locator('[data-a="setup-manual-toggle"]').click();
-    await page.waitForSelector('#setupStoreName');
-    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, '[시작하기] must lead straight into 1/3');
+    await page.waitForSelector('#setupLocalName');
+    await assert(await count(page, '[data-a="setup-mode-reg"], [data-a="setup-mode-local"]') === 0, 'LF-1: after the welcome screen the first screen is the shop name — no "how will you use it" question');
+    await assert(await count(page, '.setup .link-btn[data-a="welcome-restore"]') === 1 && (await page.locator('[data-a="welcome-restore"]').innerText()).includes('백업 파일로 되찾기'), 'the shop-name screen must carry the text link to restore a backup file');
+    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0 && await count(page, '#setupStoreName') === 0, '[시작하기] must lead straight into the shop-name screen');
     // (beta.64 — 현장 보고 2026-12) 이 컨텍스트는 **홈 화면 아이콘으로 열지 않은 안드로이드 크롬**이다. 설정을 마치기 전에는 다시 열 때마다
     //   설치 안내가 먼저 선다(예전: welcomeSeen 뒤에는 곧장 1/3 — 사파리 탭에서 가게를 등록한 뒤에야 옮기기 안내를 만났다).
     //   지나가면 이번 실행 동안은 1/3 그대로다. 설치된 앱·PC가 예전처럼 곧장 1/3인 것은 harness/install.e2e.mjs ⑥이 고정한다.
@@ -439,17 +433,19 @@ async function runSearchOnboarding(browser, url, cors) {
     await assert(await count(page, '#setupStoreName') === 0 && (await page.locator('#installBox').innerText()).includes('먼저 홈 화면에 추가해 주세요'),
       'on a not-installed phone the install guidance must come first again on a relaunch while setup is unfinished');
     await page.locator('[data-a="setup-welcome-start"]').first().click();
+    await page.waitForSelector('#setupLocalName');
+    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'passing the install guidance must lead straight into the shop-name screen for the rest of this run');
     await __modeReg(page);
-    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'passing the install guidance must lead straight into 1/3 for the rest of this run');
-    await assert((await page.locator('.setup-step').innerText()).includes('1 / 3'), 'store search must be step 1 of a 3-step onboarding');
-    await assert(await count(page, '#setupManualName') === 0, 'the manual entry form must stay behind the escape hatch (search first)');
-    await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the "직접 입력할게요" escape hatch must be available before searching');
+    await assert(await count(page, '[data-a="setup-welcome-start"]') === 0, 'after the local setup the enable flow starts at the store search');
+    await assert((await page.locator('.setup-step').innerText()).includes('1 / 3'), 'store search must be step 1 of a 3-step enable flow');
+    await assert((await page.locator('.setup-step').innerText()).includes('공공기관 명단 받기 켜기'), 'the enable flow header must name the flow');
+    await assert(await count(page, '#setupManualName') === 0 && await count(page, '[data-a="setup-manual-toggle"]') === 0, 'LF-1: the enable flow has no direct-entry path (a hand-typed store cannot receive rosters)');
 
     await page.locator('#setupStoreName').fill('하네스김밥');
     await storeSearchNameOnly(page);
     await page.waitForSelector('[data-a="setup-store-pick"]');
     await assert(await count(page, '[data-a="setup-store-pick"]') === 2, 'both mocked search results should be listed');
-    await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must stay visible even when the search DOES return results');
+    await assert(await count(page, '[data-a="setup-manual-toggle"]') === 0, 'there must still be no direct-entry button when the search returns results');
     // beta.49: 이미 다른 기기가 등록한 가게는 **고르기 전에** 말해 준다(예전에는 고른 뒤 401로만 알 수 있었다).
     //   배지는 검색을 지연시키지 않고 뒤따라 붙으며, 붙는 동안 입력칸(#setupStoreName)이 교체되면 안 된다
     //   — 폰에서 그것이 곧 한글 조합 유실이다(설계 원칙 ①). 그래서 전체 render가 아니라 슬롯만 갈아끼운다.
@@ -506,11 +502,10 @@ async function runSearchOnboarding(browser, url, cors) {
     await page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click();
     await page.locator('[data-a="setup-to-contact"]').click();
     await page.waitForSelector('#setupContactEmail');
-    await assert((await page.locator('.setup-step').innerText()).includes('3 / 3'), 'contact + terms should be the last (3rd) onboarding step');
-    await assert(registerBodies.length === 0, 'no register-key call may happen before the terms are agreed');
-    await page.locator('#setupTermsChk').check();
-    await page.locator('[data-a="setup-complete"]').click();
-    await typePin(page, ['1', '2', '3', '4', '1', '2', '3', '4']);
+    await assert((await page.locator('.setup-step').innerText()).includes('3 / 3'), 'contact + server backup should be the last (3rd) enable-flow step');
+    await assert(await count(page, '#setupTermsChk') === 0, 'LF-1: the enable flow has no terms box (the owner already agreed in the first setup)');
+    await assert(registerBodies.length === 0, 'no register-key call may happen before [켜기]');
+    await page.locator('#enableGoBtn').click();
     await page.waitForSelector('[data-a="guide-dismiss"]');
 
     // 등록은 정확히 한 번, 그리고 district가 실려 있어야 한다.
@@ -522,7 +517,7 @@ async function runSearchOnboarding(browser, url, cors) {
     await assert(await count(page, '[data-a="go-register-store"]') === 0, 'a successful onboarding registration must leave no "finish the registration" banner');
 
     const meta = (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
-    await assert(meta.shopName === 'Harness Shop', 'meta.shopName should come from the picked store');
+    await assert(meta.shopName === '하네스식당' && meta.relayStoreName === 'Harness Shop', 'LF-1: meta.shopName keeps the name the owner typed first; the official name goes to relayStoreName');
     await assert(meta.shopAddr === '서울특별시 광진구 아차산로 399, 1층 B호 (구의동)', 'meta.shopAddr must hold the picked store address (district is derived from it)');
     await assert(meta.storeAddr === meta.shopAddr, 'meta.storeAddr must hold the official (LOCALDATA) address of the picked store');
     await assert(meta.shopTel === '02-444-5555', 'meta.shopTel should come from the picked store');
@@ -775,7 +770,7 @@ async function runWipeDeregister(browser, url, cors) {
     await assert(deregCalls.length === 2, `an online wipe should deregister exactly once (got ${deregCalls.length - 1})`);
     await assert(deregCalls[1].restaurant_id === 'rid-wipe-1' && deregCalls[1].auth_token === 'TESTTOKENAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       'the wipe deregister must carry the restaurant id and the proven auth token');
-    await page.waitForSelector('#setupStoreName, [data-a="setup-mode-reg"]', { timeout: 8000 });   // MF-1: 초기화 뒤 처음 설정은 방식 고르기부터
+    await page.waitForSelector('#setupLocalName', { timeout: 8000 });   // LF-1: 초기화 뒤 처음 설정은 곧장 가게 이름부터
     meta = (await readDb(page)).meta.reduce((a, r) => (a[r.key] = r.value, a), {});
     await assert(!meta.restaurantId && !meta.pinHash, 'a completed wipe must clear the registration and the PIN');
     await assert(dialogs.some(d => d.type === 'alert' && d.message.includes('초기화 완료')), 'the wipe should end with the completion alert');
@@ -1296,7 +1291,7 @@ async function runBeta52(browser, url, cors) {
   try {
     // 가게 검색 → 등록 → PIN → 가입 직후 안내 화면(setupGuide)
     await page.goto(url, { waitUntil: 'load' });
-    await passWelcome(page);
+    await passWelcome(page); await __modeReg(page);
     await page.locator('#setupStoreName').fill('베타52');
     await storeSearchNameOnly(page);
     await page.locator('[data-a="setup-store-pick"]').first().click();
@@ -1305,10 +1300,8 @@ async function runBeta52(browser, url, cors) {
     await page.waitForSelector('#agencySelectSetup');
     await page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click();
     await page.locator('[data-a="setup-to-contact"]').click();
-    await page.waitForSelector('#setupTermsChk');
-    await page.locator('#setupTermsChk').check();
-    await page.locator('[data-a="setup-complete"]').click();
-    await typePin(page, ['1', '2', '3', '4', '1', '2', '3', '4']);
+    await page.waitForSelector('#enableGoBtn');
+    await page.locator('#enableGoBtn').click();   // LF-1: 처음 설정(약관·비밀번호)은 이미 끝났다 — 켜는 절차의 [켜기]
     await page.waitForSelector('[data-a="guide-dismiss"]');
 
     // ── ① 가입 직후 안내 화면에서 [지금 백업하기] — 이 분기는 모달을 그리지 않는다 ──
@@ -3280,7 +3273,7 @@ async function runBeta55c(browser, url, cors) {
       const pubB0 = (await metaOf(B.page)).pubKey;
       const tmpB = path.join(os.tmpdir(), 'b55c-fresh-' + Date.now() + '.txt');
       await fsp.writeFile(tmpB, JSON.stringify(passFile1));
-      await B.page.locator('[data-a="setup-welcome-start"]').click(); await __modeReg(B.page); await B.page.locator('[data-a="setup-manual-toggle"]').click(); await B.page.waitForSelector('#setupManualName');
+      await B.page.locator('[data-a="setup-welcome-start"]').click(); await B.page.waitForSelector('#setupLocalName');
       const [chooserB] = await Promise.all([B.page.waitForEvent('filechooser', { timeout: 8000 }), B.page.locator('.setup [data-a="welcome-restore"]').click()]);
       await chooserB.setFiles(tmpB);
       await fsp.unlink(tmpB).catch(() => {});
@@ -3376,7 +3369,7 @@ async function runBeta55c(browser, url, cors) {
     try {
       await p.goto(url, { waitUntil: 'load' }); await p.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 }); await p.waitForTimeout(200);
       await fsp.writeFile(tmp, JSON.stringify(plainFx));
-      await p.locator('[data-a="setup-welcome-start"]').click(); await __modeReg(p); await p.locator('[data-a="setup-manual-toggle"]').click(); await p.waitForSelector('#setupManualName');
+      await p.locator('[data-a="setup-welcome-start"]').click(); await p.waitForSelector('#setupLocalName');
       const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.locator('[data-a="welcome-restore"]').click()]);
       await chooser.setFiles(tmp);
       await choiceTitle(p); await pick(p, 'go');
@@ -5146,13 +5139,14 @@ async function runBeta60d(browser, url, cors) {
     await guard('onboarding', async () => {
       const page = A.page;
       await page.goto(url, { waitUntil: 'load' });
-      await passWelcome(page);
+      await passWelcome(page); await __modeReg(page);
       const s1 = await page.evaluate(() => ({ ids: [...document.querySelectorAll('.setup input')].map(e => e.id), t: document.querySelector('.setup').innerText }));
       await check(!s1.ids.includes('setupStoreZip') && s1.ids.includes('setupStoreName') && s1.ids.includes('setupStoreRegion') && !/우편번호/.test(s1.t),
         `1/3: no postcode field or postcode wording (inputs ${JSON.stringify(s1.ids)})`);
-      await page.locator('[data-a="setup-manual-toggle"]').click();
-      await page.locator('#setupManualName').fill('카톡숨김식당'); await page.locator('#setupManualAddr').fill('서울특별시 광진구 구의동 1');
-      await page.locator('[data-a="setup-manual-save"]').click(); await page.waitForSelector('[data-a="setup-next"]'); await page.locator('[data-a="setup-next"]').click();
+      await A.ctx.route('**/api/restaurants**', route => route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify([{ restaurant_id: RID, name: '카톡숨김식당', address: '서울특별시 광진구 구의동 1', tel: '' }]) }));   // LF-1: 켜는 절차에는 직접 입력이 없다 — 검색으로 고른다
+      await page.locator('#setupStoreName').fill('카톡숨김식당'); await storeSearchNameOnly(page);
+      await page.waitForSelector('[data-a="setup-store-pick"]'); await page.locator('[data-a="setup-store-pick"]').first().click();
+      await page.waitForSelector('[data-a="setup-next"]'); await page.locator('[data-a="setup-next"]').click();
       await page.waitForSelector('[data-a="setup-to-contact"]'); await page.locator('[data-a="setup-to-contact"]').click();
       await page.waitForSelector('#setupContactEmail');
       const s3 = await page.evaluate(() => ({ kakao: !!document.getElementById('setupContactKakao'), t: document.querySelector('.setup').innerText, inputs: [...document.querySelectorAll('.setup .form input')].map(e => e.id) }));
@@ -5160,9 +5154,7 @@ async function runBeta60d(browser, url, cors) {
       await check(!KAKAO_RE.test(s3.t), `3/3: no KakaoTalk / open-chat wording on screen (got ${JSON.stringify(s3.t.slice(0, 240))})`);
       await check(s3.t.includes(LEAD) && s3.t.includes(HINT), '3/3: says the intake email turns on [이메일로 보내기] and asks for a shop email');
       await page.locator('#setupContactEmail').fill('owner@b60d.example');
-      await page.locator('#setupTermsChk').check();
-      await page.locator('[data-a="setup-complete"]').click();
-      await typePin(page, ['1', '2', '3', '4', '1', '2', '3', '4']);
+      await page.locator('#enableGoBtn').click();
       await page.waitForSelector('[data-a="guide-dismiss"]', { timeout: 15000 });
       const m = await metaOf(page);
       await check(m.contactEmail === 'owner@b60d.example' && !m.contactKakaoLink, `onboarding saves the email and no open-chat link (got ${JSON.stringify({ e: m.contactEmail, k: m.contactKakaoLink })})`);
@@ -6804,7 +6796,7 @@ async function runSecAp(browser, url, cors) {
     await check(!!obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer === 'https://relay.example.invalid', `E: the plain backup file carries the server address written on the old device (got ${JSON.stringify(obj && obj.payload && obj.payload.meta && obj.payload.meta.relayServer)})`);
     const Y = await newDev(); const page = Y.page;
     await page.goto(url, { waitUntil: 'load' }); await page.waitForSelector('[data-a="setup-welcome-start"]', { timeout: 15000 });
-    await page.click('[data-a="setup-welcome-start"]'); await __modeReg(page); await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+    await page.click('[data-a="setup-welcome-start"]'); await page.waitForSelector('#setupLocalName');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
     await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(f.text, 'utf8') });
     for (let i = 0; i < 6; i++) {
@@ -7061,14 +7053,12 @@ async function main() {
     await assert(await count(page, '[data-a="setup-store-skip"]') === 0, 'the old "나중에 등록할게요" step must be gone (its role moved to the 직접 입력 escape hatch)');
     await assert(await count(page, '[data-a="setup-skip"]') === 0, 'the old 1/4 "건너뛰기" must be gone with the merged step');
 
-    // ── 1/3 우리 가게 찾기 — 여기서는 **직접 입력(탈출구)** 경로를 걷는다.
-    //    검색으로 고르는 주 경로는 runSearchOnboarding(독립 컨텍스트)이 통째로 검증한다.
-    //    이 흐름이 탈출구를 걷는 이유: 아래 이어지는 시나리오들이 "아직 등록되지 않은 가게" 상태를 전제로 한다.
-    // beta.27: 환영 화면(0단계)을 먼저 지난다. 이 흐름의 관심사는 1/3부터이므로 헬퍼로 한 번에 넘긴다.
+    // ── 처음 설정(LF-1): 환영 → 가게 이름 → 마지막 단계(약관) → 비밀번호 → 완료 안내. 방식을 묻지 않고 가게 찾기·직접 입력도 없다.
+    //    가게 찾기·부서·연락처는 설정을 마친 뒤 [공공기관 명단 받기 켜기] 절차에서 걷는다(runSearchOnboarding·harness/mode.e2e.mjs가 통째로 검증).
+    //    아래 이어지는 시나리오들이 "아직 등록되지 않은 가게(등록 대기)" 상태를 전제로 하므로, 끝에서 같은 저장 값으로 맞춘다.
     await assert(await passWelcome(page) === true, 'a fresh install must open on the welcome screen');
-    await assert((await page.locator('.setup-step').innerText()).includes('1 / 3'), 'store search must be step 1 of a 3-step onboarding');
-    await assert(await count(page, '#setupManualName') === 0, 'the manual entry form must stay behind the escape hatch (search first)');
-    // 서버 등록은 약관 동의(3/3) 이후에만 — 그 전에 register-key가 호출되면 안 된다.
+    await assert(await count(page, '.setup-step .brand-tag, .setup-step') >= 1 && !(await page.locator('.setup-step').innerText()).includes('/ 3'), 'the first-setup screens carry no "n / 3" count any more');
+    await assert(await count(page, '#setupStoreName') === 0 && await count(page, '[data-a="setup-manual-toggle"]') === 0 && await count(page, '[data-a="setup-mode-reg"]') === 0, 'the shop-name screen has no store search, no direct-entry and no mode question');
     const registerCalls = [];
     let registerStatus = 200;
     let registerErrorCode = 'internal'; // 비200일 때의 서버 오류 코드(auth_required 시나리오에서 갈아끼운다)
@@ -7078,70 +7068,35 @@ async function main() {
         ? route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"ok":true}' })
         : route.fulfill({ status: registerStatus, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: registerErrorCode }) });
     });
-    // S1 회귀 방지: 직접 입력으로 빠져나갈 길은 검색 전에도, 결과가 0건일 때도 항상 보여야 한다(막다른 길 금지).
-    await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must be available before searching (no dead end)');
-    await page.locator('#setupStoreName').fill('Harness Shop');
-    await storeSearchNameOnly(page);
-    await page.waitForSelector('.empty');
-    await assert(await count(page, '[data-a="setup-manual-toggle"]') === 1, 'the escape hatch must stay visible when a search returns nothing');
-    const emptyHelp = await page.locator('.setup').innerText();
-    await assert(emptyHelp.includes('사업자등록증의 상호'), 'a "search by the business-registration name" hint should follow the result list');
-
-    await page.locator('[data-a="setup-manual-toggle"]').click();
-    await page.waitForSelector('#setupManualName');
-    await page.locator('#setupManualName').fill('Harness Shop');
-    await page.locator('[data-a="setup-manual-save"]').click();
-    await page.waitForTimeout(120);
-    // 주소는 필수다 — 담당자 웹의 관할 목록이 이 주소에서 뽑은 district로만 찾아진다.
-    await assert(await count(page, '[data-a="setup-next"]') === 0, 'the manual path must refuse to continue without an address');
-    await page.locator('#setupManualAddr').fill('광진구 구의동');
-    await page.locator('#setupManualTel').fill('02-111-2222');
-    await page.locator('[data-a="setup-manual-save"]').click();
-    await page.waitForSelector('[data-a="setup-next"]');
-    await assert((await page.locator('.setup-selected').innerText()).includes('Harness Shop'), 'the manually entered store should show up as the selection');
-    await assert((await page.locator('#setupStoreTel').inputValue()) === '02-111-2222', 'the manually entered phone number should carry over to the confirmation');
-    await assert(registerCalls.length === 0, 'entering the store by hand must not register anything on the server');
-    await page.locator('[data-a="setup-next"]').click();
-
-    await page.waitForSelector('#agencySelectSetup');
-    await assert((await page.locator('.setup-step').innerText()).includes('2 / 3'), 'department setup should be step 2 of 3');
-    // ① 신규 설치는 기본 부서 0개로 시작해야 한다(사무실/관리팀/현장팀/영업팀 같은 하드코딩 기본값 제거).
-    await assert(await page.locator('.dept-tag').count() === 0, 'a fresh install should start with zero default departments');
-    await assert((await page.locator('#agencySelectSetup').inputValue()) === 'gwangjin', 'region address "광진구 구의동" should auto-select 광진구청 agency');
-    await page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click();
-    await assert(await page.locator('.dept-tag', { hasText: '재무과' }).count() > 0, 'agency departments should be added during setup');
-    // 2026-11 보건소 분리: 보건의료과는 더 이상 광진구청 밑에 없고 '광진구보건소'(별도 기관)에 있다 — 양쪽(앱·담당자 웹)이 같은 이름을 고르게 하는 규칙.
-    await assert(await page.locator('.dept-tag', { hasText: '보건의료과' }).count() === 0, 'health-centre departments must not be listed under the district office any more');
-    await assert(await page.locator('#agencySelectSetup option', { hasText: '광진구보건소' }).count() === 1, 'the agency list must offer the health centre as its own agency');
-    await page.locator('[data-a="setup-to-contact"]').click();
-    await page.waitForSelector('#setupContactEmail');
-    await assert((await page.locator('.setup-step').innerText()).includes('3 / 3'), 'contact + terms should be the last (3rd) onboarding step');
-    // beta.60b: 오픈채팅 링크 칸은 숨김(KAKAO_LINK_ENABLED=false) — 연락처는 접수 이메일 하나.
-    await assert(await count(page, '#setupContactKakao') === 0, 'the open-chat link field must be hidden in onboarding 3/3 (beta.60b)');
-    await page.locator('#setupContactEmail').fill('owner@harness-shop.example');
-    // 약관 동의 게이트: 미체크 시 완료 버튼 비활성, 체크 시 활성화되어야 한다
-    // beta.55(C4): 예전에는 동의 전 [완료]가 disabled였다(살아 보이는데 눌러도 무반응). 이제 버튼은 늘 눌리고,
-    //   동의 없이 누르면 3/3에 그대로 남은 채 체크 칸 옆에 이유가 뜬다. 체크하면 이유가 사라진다.
-    await assert(!(await page.locator('#setupCompleteBtn').isDisabled()), 'complete button must stay enabled (no disabled-but-active-looking button)');
-    await page.locator('#setupCompleteBtn').click();
+    await page.locator('#setupLocalName').fill('Harness Shop');
+    await page.locator('[data-a="setup-local-name-next"]').click();
+    await page.waitForSelector('#setupTermsChk');
+    await assert(registerCalls.length === 0, 'the first setup must not register anything on the server');
+    // 약관 동의 게이트(beta.55 C4): 버튼은 늘 눌리고, 동의 없이 누르면 마지막 화면에 남은 채 체크 칸 옆에 이유가 뜬다. 체크하면 이유가 사라진다.
+    await assert(!(await page.locator('#setupLocalCompleteBtn').isDisabled()), 'complete button must stay enabled (no disabled-but-active-looking button)');
+    await page.locator('#setupLocalCompleteBtn').click();
     await page.waitForTimeout(150);
-    await assert(await count(page, '#setupCompleteBtn') === 1 && (await page.locator('#setupTermsChkWhy').innerText()).includes('동의'), 'tapping 완료 without consent must stay on 3/3 and say why next to the checkbox');
+    await assert(await count(page, '#setupLocalCompleteBtn') === 1 && (await page.locator('#setupTermsChkWhy').innerText()).includes('동의'), 'tapping 완료 without consent must stay on the last screen and say why next to the checkbox');
     await page.locator('#setupTermsChk').check();
     await assert((await page.locator('#setupTermsChkWhy').innerText()) === '', 'agreeing must clear the reason line');
     await page.screenshot({ path: path.join(root, 'harness', 'screenshots', 'onboarding-contact.png') }).catch(() => {});
-    await page.locator('[data-a="setup-complete"]').click();
+    await page.locator('[data-a="setup-local-complete"]').click();
 
     await typePin(page, ['1', '2', '3', '4', '1', '2', '3', '4']);
 
     await page.waitForSelector('[data-a="guide-dismiss"]');
     await assert(await count(page, '[data-a="guide-add-employee"]') === 1, 'setup completion guide should offer employee registration path');
-    await assert(await count(page, '[data-a="guide-start-agency"]') === 1, 'setup completion guide should offer agency onboarding path');
+    await assert(await count(page, '[data-a="enable-start"]') === 1 && await count(page, '[data-a="guide-start-agency"]') === 0, 'setup completion guide should offer [공공기관 명단 받기 켜기] (the roster path) as a secondary button');
     await page.waitForTimeout(3200); // let the "PIN set" toast fade before the completion screenshot
     await page.screenshot({ path: path.join(root, 'harness', 'screenshots', 'onboarding-complete.png') }).catch(() => {});
     await page.locator('[data-a="guide-dismiss"]').click();
 
-    // 가게 등록을 넘긴 경우: 서버 등록은 일어나지 않고, 홈에 마무리 배너가 남아야 한다.
-    await assert(registerCalls.length === 0, 'skipping the store step must not send anything to the relay server');
+    // 서버 등록은 일어나지 않았고, '이 기기에서만 쓰는 가게'(local)라 등록 안내 배너도 없다.
+    await assert(registerCalls.length === 0, 'the first setup must not send anything to the relay server');
+    await assert(await count(page, '[data-a="go-register-store"]') === 0, 'a device-only shop has no "finish the registration" banner');
+    // 이어지는 시나리오용: beta.68 이하의 '직접 입력한 가게 + [다음]'과 같은 저장 상태(등록 대기 pending + 주소·전화)로 맞춘다.
+    await page.evaluate(() => new Promise((res, rej) => { const r = indexedDB.open('prepaid-ledger-db'); r.onsuccess = () => { const c = r.result; const tx = c.transaction('meta', 'readwrite'); const m = tx.objectStore('meta'); m.put({ key: 'storeRegisterPending', value: true }); m.put({ key: 'shopAddr', value: '광진구 구의동' }); m.put({ key: 'shopTel', value: '02-111-2222' }); m.put({ key: 'contactEmail', value: 'owner@harness-shop.example' }); m.put({ key: 'orgName', value: '광진구청' }); m.put({ key: 'departments', value: ['재무과', '총무과'] }); tx.oncomplete = () => { c.close(); res(); }; tx.onerror = () => rej(tx.error); }; r.onerror = () => rej(r.error); }));
+    await page.reload({ waitUntil: 'load' }); await unlockPin(page);
     await assert(await count(page, '[data-a="go-register-store"]') === 1, 'home should keep a persistent banner asking to finish the store registration');
 
     // 직원이 0명인 홈은 안내로 끝내지 않고 바로 누를 수 있는 CTA를 보여야 한다(막다른 빈 화면 금지).
@@ -7154,7 +7109,7 @@ async function main() {
     const setupMeta = await readDb(page);
     const setupMetaMap = (setupMeta.meta || []).reduce((a, r) => (a[r.key] = r.value, a), {});
     await assert(!setupMetaMap.contactKakaoLink, 'no open-chat link may be saved from onboarding while the field is hidden (beta.60b)');
-    await assert(setupMetaMap.contactEmail === 'owner@harness-shop.example', 'contact email entered during onboarding should be saved locally');
+    await assert(setupMetaMap.shopName === 'Harness Shop' && setupMetaMap.setupComplete === true, 'the shop name typed in the first setup should be saved');
     await assert(typeof setupMetaMap.termsAgreedAt === 'number' && setupMetaMap.termsAgreedAt > 0, 'terms agreement timestamp should be saved after onboarding');
     // 약관 동의 이력이 있으므로 홈 진입 시 일회성 약관 모달이 뜨지 않아야 한다
     await assert(await count(page, '[data-a="terms-agree"]') === 0, 'no one-time terms modal should appear once termsAgreedAt is set');
@@ -9258,8 +9213,8 @@ async function main() {
     //   지나가면 예전처럼 1/3이다. 인사·설치 안내 말고 다른 화면(홈·잠금)으로 가지 않는다. 설치된 앱·PC는 곧장 1/3(install.e2e ⑥).
     await assert(await count(page, '.setup-welcome #installBox') === 1 && await count(page, '#setupStoreName') === 0, 'after lock-screen reset a not-installed phone must show the install guidance first');
     await page.locator('[data-a="setup-welcome-start"]').first().click();
-    await __modeReg(page);
-    await assert(await count(page, '#setupStoreName') === 1, 'app should return to setup (1/3 store search) after lock-screen reset');
+    await page.waitForSelector('#setupLocalName', { timeout: 8000 });
+    await assert(await count(page, '#setupLocalName') === 1, 'app should return to setup (shop-name screen) after lock-screen reset');
     const wiped = await readDb(page);
     await assert(wiped.employees.length === 0 && wiped.transactions.length === 0, 'lock-screen reset should wipe local data');
 
@@ -12535,4 +12490,16 @@ main().catch(err => {
 });
 
 // MF-1(방식 먼저 고르기, 2026-12-19 시험 구현): 환영 다음이 방식 고르기 화면이면 [공공기관 명단 받기]를 눌러 1/3로(그 화면이 없는 옛 앱은 그대로 1/3).
-async function __modeReg(p) { await p.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await p.locator('[data-a="setup-mode-reg"]').count()) await p.locator('[data-a="setup-mode-reg"]').click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 }); }
+// LF-1(L1, 2026-12-21): 환영 다음은 곧장 가게 이름이다(방식 고르기 없음). 이 하니스의 가게 찾기·등록 시나리오는 **켜는 절차 1/3**에서 돈다 —
+//   기기에서 시작(가게 이름 → 약관 → 비밀번호) → 완료 안내의 [공공기관 명단 받기 켜기] → #setupStoreName. 옛 이름(__modeReg)은 그대로 둔다.
+async function __localSetup(p, name = '하네스식당') {
+  await p.waitForSelector('#setupLocalName', { timeout: 15000 });
+  await p.locator('#setupLocalName').fill(name); await p.locator('[data-a="setup-local-name-next"]').click();
+  await p.waitForSelector('#setupTermsChk', { timeout: 8000 }); await p.locator('#setupTermsChk').check(); await p.locator('[data-a="setup-local-complete"]').click();
+  await typePin(p, ['1', '2', '3', '4', '1', '2', '3', '4']);
+  await p.waitForSelector('[data-a="enable-start"]', { timeout: 15000 });
+}
+async function __modeReg(p, name = '하네스식당') {
+  await __localSetup(p, name);
+  await p.locator('[data-a="enable-start"]').first().click(); await p.waitForSelector('#setupStoreName', { timeout: 15000 });
+}

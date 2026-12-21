@@ -313,7 +313,13 @@ export async function restoreOnFreshDevice(d, base, fileText, pw = 'demo-v1-pass
   await page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 15000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
-  await page.waitForSelector('#setupLocalName', { timeout: 15000 });
+  await page.waitForSelector('#setupLocalName, #setupStoreName, [data-a="setup-mode-reg"]', { timeout: 15000 });
+  // 옛 판 앱(live-beta68 이하 — 가게 이름 화면이 첫 화면이 아니다)으로도 같은 일을 한다: 방식 고르기 → 1/3 → [직접 입력할게요] 화면의 되찾기 글씨.
+  if (!(await page.locator('#setupLocalName').count())) {
+    if (await page.locator('[data-a="setup-mode-reg"]').count()) await page.click('[data-a="setup-mode-reg"]');
+    await page.waitForSelector('#setupStoreName', { timeout: 15000 });
+    if (await page.locator('[data-a="setup-manual-toggle"]').count()) { await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName'); }
+  }
   const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.click('[data-a="welcome-restore"]')]);
   await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(fileText, 'utf8') });
   if (await page.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false)) { await page.fill('#keyPass1', pw); await page.click('[data-a="pass-ok"]'); }

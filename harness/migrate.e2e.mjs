@@ -21,8 +21,15 @@ import { gunzipSync } from 'node:zlib';
 import { agreeTermsIfShown } from './lib/service-stage.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// MF-1(방식 먼저 고르기, 2026-12-19): 환영 다음이 방식 고르기면 [공공기관 명단 받기]를 눌러 1/3로(없는 옛 앱은 그대로).
-async function chooseRegMode(page) { await page.waitForSelector('[data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 }); if (await page.locator('[data-a="setup-mode-reg"]').count()) await page.click('[data-a="setup-mode-reg"]'); await page.waitForSelector('#setupStoreName'); }
+// LF-1(L1, 2026-12-21): 환영 다음은 곧장 가게 이름이다. 예전 도우미 이름(chooseRegMode)은 그대로 두고 새 길로 돌게 했다 —
+//   기기에서 시작(가게 이름 → 약관 → 비밀번호) → 완료 안내의 [공공기관 명단 받기 켜기] → 켜는 절차 1/3(#setupStoreName).
+async function localSetupName(page, name = '데모식당') {
+  await page.waitForSelector('#setupLocalName', { timeout: 15000 });
+  await page.fill('#setupLocalName', name); await page.click('[data-a="setup-local-name-next"]');
+  await page.waitForSelector('#setupTermsChk', { timeout: 8000 }); await page.check('#setupTermsChk'); await page.click('[data-a="setup-local-complete"]');
+  await typePin4(page); await typePin4(page); await awaitUnlocked(page); await sleep(800);
+}
+async function chooseRegMode(page) { await localSetupName(page, '데모식당'); await page.locator('[data-a="enable-start"]').first().click(); await page.waitForSelector('#setupStoreName', { timeout: 15000 }); }
 const APP_HTML = process.env.APP_HTML || '';
 const srv = http.createServer((req, res) => {
   const p = req.url.split('?')[0]; const file = p === '/' ? '/index.html' : p;
@@ -307,10 +314,7 @@ async function setupWithSearch(d) {
   await page.waitForSelector('#agencySelectSetup', { timeout: 15000 });
   await page.locator('[data-a="agency-add-all"][data-ctx="setup"]').click().catch(() => {});
   await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk');
-  await page.click('[data-a="setup-complete"]');
-  await typePin4(page); await typePin4(page);
-  await awaitUnlocked(page); await sleep(800);
+  await page.waitForSelector('#enableGoBtn'); await page.click('#enableGoBtn'); await page.waitForSelector('#enableGoBtn', { state: 'detached', timeout: 25000 }); await sleep(800);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
 }
 async function drawSig(page, sel) {
@@ -333,7 +337,7 @@ async function tapFullReset(d, choice) {
   return { got, title, text };
 }
 async function waitWiped(page, ms = 30000) {
-  return page.waitForSelector('#setupStoreName, [data-a="setup-welcome-start"], [data-a="setup-mode-reg"]', { timeout: ms }).then(() => true, () => false);
+  return page.waitForSelector('#setupLocalName, [data-a="setup-welcome-start"]', { timeout: ms }).then(() => true, () => false);
 }
 // 새 기기(또는 지운 기기)에서 1/3 [직접 입력할게요] 화면의 되찾기 글씨로 파일을 연다(예전 restoreLinkHtml 길).
 async function restoreFromFile(d, fileText, via) {
@@ -351,19 +355,19 @@ async function restoreFromFile(d, fileText, via) {
   await page.waitForSelector('.choice-modal [data-a="choice-pick"][data-val="ok"]', { timeout: 20000 });
   const doneText = (await page.locator('.choice-modal').innerText()).replace(/\s+/g, ' ');
   await pick(page, 'ok');
-  // 새 비밀번호 4자리(두 번)
-  await typePin4(page); await typePin4(page);
+  // 새 비밀번호 4자리(두 번) — LF-1: 이미 비밀번호를 정한 기기(기기에서 시작 → 켜는 절차 안에서 되찾은 경우)는 이 기기 비밀번호를 그대로 둔다(되찾기가 기기 전용 값을 들여오지 않는다).
+  await sleep(500);
+  if (await page.locator('[data-a="pin-key"]').count()) { await typePin4(page); await typePin4(page); }
   await awaitUnlocked(page); await sleep(800);
   if (await page.locator('[data-a="guide-dismiss"]').count()) await page.locator('[data-a="guide-dismiss"]').click();
   // 1.0(I1): 약관 판은 기기 전용 값이라 새 기기(또는 지운 기기)에서 되찾으면 약관 동의 창이 한 번 뜬다(정상) — 동의하고 지나간다.
   await agreeTermsIfShown(page, 3000);
   return { t1, doneText };
 }
-async function toManualEntry(page) {
-  await page.waitForSelector('[data-a="setup-welcome-start"], [data-a="setup-mode-reg"], #setupStoreName', { timeout: 15000 });
+async function toManualEntry(page) {   // LF-1: 예전 [직접 입력할게요] 화면 자리 — 지금은 가게 이름 화면(되찾기 글씨가 그 아래에 있다)
+  await page.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 15000 });
   if (await page.locator('[data-a="setup-welcome-start"]').count()) await page.click('[data-a="setup-welcome-start"]');
-  await chooseRegMode(page);
-  await page.click('[data-a="setup-manual-toggle"]'); await page.waitForSelector('#setupManualName');
+  await page.waitForSelector('#setupLocalName', { timeout: 15000 });
 }
 // 1.0(I1): 새 기기는 되찾은 뒤 약관 동의 창에서 다시 동의한다 — 그때 termsAgreedAt이 새 시각으로 바뀐다(동의한 판 termsAgreedVer와 같은 저장, 계약 §5.2).
 const META_SKIP_RESTORE = ['lastBackupAt', 'lastCloudBackupAt', 'cloudBackupState', 'inboxCountCache', 'myKeyBackedUpAt', 'termsAgreedAt'];
@@ -381,7 +385,7 @@ const ONLY = (process.env.ONLY || '').split(',').map(x => x.trim()).filter(Boole
 async function scenario(name, fn) {
   if (ONLY.length && !ONLY.includes(name)) return;
   SC = name;
-  try { await fn(); } catch (e) { ok(false, '시나리오가 도중에 멈춤 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200)); }
+  try { await fn(); } catch (e) { ok(false, '시나리오가 도중에 멈춤 — ' + String(e && e.message || e).split('\n')[0].slice(0, 200) + (process.env.DBG ? ' @ ' + String(e.stack).split('\n').filter(l => /migrate.e2e/.test(l)).slice(0,4).join('|') : '')); }
 }
 // 암호 건 백업 파일을 앱 없이 푼다(backup-pass.e2e.mjs와 같은 방식) — 맞으면 안쪽 객체, 틀리면 null.
 function openPassFile(text, pw) {
@@ -739,13 +743,9 @@ await scenario('E', async () => {
   const dd = await newDevice('direct');
   await dd.page.goto(base + "?e2e=1", { waitUntil: 'load' });
   await toManualEntry(dd.page);
-  await dd.page.fill('#setupManualName', '데모분식'); await dd.page.fill('#setupManualAddr', '서울특별시 광진구 구의동 1-1');
-  await dd.page.click('[data-a="setup-manual-save"]'); await dd.page.click('[data-a="setup-next"]');
-  await dd.page.waitForSelector('[data-a="setup-to-contact"]'); await dd.page.click('[data-a="setup-to-contact"]');
-  await dd.page.waitForSelector('#setupTermsChk'); await dd.page.check('#setupTermsChk'); await dd.page.click('[data-a="setup-contact-skip"]');
-  await typePin4(dd.page); await typePin4(dd.page); await awaitUnlocked(dd.page); await sleep(1500);
+  await localSetupName(dd.page, '데모분식'); await sleep(1500);   // LF-1: 기기에서만 시작한 가게(서버에 등록한 적 없음)
   await reloadUnlock(dd); await sleep(1500);
-  ok(calls('direct', '/api/registered').length === 0 && (await dd.page.locator('.server-reg-gone').count()) === 0, '직접 입력으로 시작한 가게: /api/registered 0회, 배너 없음');
+  ok(calls('direct', '/api/registered').length === 0 && (await dd.page.locator('.server-reg-gone').count()) === 0, '기기에서만 시작한 가게(등록 안 함): /api/registered 0회, 배너 없음');
   await dd.ctx.close();
   await reloadUnlock(NEW); await goHome(page);
 });
@@ -954,7 +954,7 @@ await scenario('I', async () => {
   await sleep(800);
   const after = await readDb(page);
   ok(diffRecs(before.employees, after.employees).length === 0 && diffRecs(before.transactions, after.transactions).length === 0, '창을 닫은 뒤 장부 그대로');
-  ok(after.meta.restaurantId === RID && !!after.meta.pinHash && (await page.locator('#setupStoreName, [data-a="setup-welcome-start"], [data-a="setup-mode-reg"]').count()) === 0, 'restaurantId·비밀번호 그대로, 설정 처음으로 가지 않았다');
+  ok(after.meta.restaurantId === RID && !!after.meta.pinHash && (await page.locator('#setupLocalName, [data-a="setup-welcome-start"]').count()) === 0, 'restaurantId·비밀번호 그대로, 설정 처음으로 가지 않았다');
   ok(rI.st.log.slice(l0).filter(e => e.path === '/api/deregister' || e.path === '/api/challenge').length === 0, '서버 호출 없음(deregister·challenge 0회)');
   ok(d.files.length === f0, '내려받은 파일 0개 — ' + d.files.slice(f0).map(f => f.name).join(','));
   ok(!d.dialogs.slice(d0).some(x => x.type === 'confirm'), '지우기 확인창(기본 confirm) 0회 — ' + JSON.stringify(d.dialogs.slice(d0).map(x => x.message.slice(0, 20))));

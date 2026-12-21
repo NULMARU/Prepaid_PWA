@@ -772,7 +772,7 @@ await R.scenario('X-ERR', async () => {
   await F.pickStoreBySearch(page, base, F.SHOP, 0);
   await page.locator('[data-a="setup-next"]').first().click();
   await page.waitForSelector('[data-a="setup-to-contact"]', { timeout: 15000 }); await page.click('[data-a="setup-to-contact"]');
-  await page.waitForSelector('#setupTermsChk'); await page.check('#setupTermsChk'); await page.click('[data-a="setup-contact-skip"]');
+  await page.waitForSelector('#enableGoBtn'); await page.click('#enableGoBtn');   // LF-1: 처음 설정은 이미 끝났다(약관·비밀번호) — 켜는 절차의 [켜기]
   let seen = '';
   for (let i = 0; i < 80 && !seen; i++) { if (await page.locator('.choice-modal').count()) seen = await F.choiceText(page); else if (await page.locator('[data-a="pin-key"]').count() && !(await H(page, () => window.__prepaidTestHooks.lockState().pinLen))) { await F.typePin4(page); } await sleep(150); }
   ok(seen.includes('오늘은 가게 등록을 할 수 없어요') && seen.includes('내일 오전 9시가 지나면 다시 해 주세요') && !/와이파이|인터넷 연결/.test(seen), `A register_daily_limit → 창에 이유 + 다음 행동(와이파이 탓 없음) — ${seen.slice(0, 200)}`);
