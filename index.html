@@ -3801,7 +3801,7 @@ async function saveBackupNag(patch){const n={...backupNagObj(),...patch};Object.
 // LF-2(L2): 백업을 마치면(어느 길이든) 주 1회 창의 laterUntil도 함께 비운다.
 function clearBackupSnooze(){const b=backupNagObj();if(b.snoozeUntil||b.laterUntil)saveBackupNag({snoozeUntil:null,laterUntil:null})}
 function guardBanner(){const s=guardStatus();if(!s.banner)return '';
-if(s.snoozable){const z=num(backupNagObj().snoozeUntil);if(z>now()&&z-now()<=OWN_STALE_MS+2*DAY_MS)return ''}// LF-2(L2, §4.3): 한도는 고정 32일(주기를 바꿔도 예전 ✕가 그대로 듣는다)else if(state.guardBannerDismissed)return '';
+if(s.snoozable){const z=num(backupNagObj().snoozeUntil);if(z>now()&&z-now()<=OWN_STALE_MS+2*DAY_MS)return ''}else if(state.guardBannerDismissed)return '';/* LF-2(L2, §4.3): ✕ 미루기 한도는 고정 32일(주기를 바꿔도 예전 ✕가 그대로 듣는다) */
 return `<div class="card banner warn guard-banner" data-a="backup-now" style="cursor:pointer;position:relative"><button class="banner-x" data-a="dismiss-guard-banner" aria-label="이 안내 닫기">✕</button><strong>${esc(s.banner.head)}</strong><div class="meta">${esc(s.banner.sub)}</div></div>`}
 // ══ LF-2(L2, §4.1·4.2): 주 1회 백업 창 ════════════════════════════════════════════════════════════════
 // 잠금을 푼 뒤(손님 인계가 아닌 갈래) render() 다음에 한 번 부른다 — render() 안에서 띄우지 않는다. 비밀번호가 없는 옛 가게는 init 끝에서 부른다.

@@ -1998,6 +1998,7 @@ async function runBeta55(browser, url, cors) {
       await unlockPin(p1);
       await awaitUnlocked(p1);
       await check(await p1.evaluate(() => { const H = window.__prepaidTestHooks; return H.instanceMode ? H.instanceMode() : ''; }) === 'held', 'A-3: the first window must hold the one-window Web Lock');
+      await p1.waitForTimeout(1800);// LF-2(L2): 잠금을 푼 뒤 주 1회 백업 창이 뜨고(자동으로 치워지며) backupNag를 적는 것을 기다린 뒤에 비교한다 — 둘째 창이 쓰지 않는 것이 이 단언이다
       const snapBefore = JSON.stringify(await readDb(p1));
       const p2 = await ctx.newPage();
       p2.on('dialog', d => d.accept());
@@ -2897,7 +2898,7 @@ async function runBeta55c(browser, url, cors) {
       await check(t === '되찾기를 마쳤어요' && !txt.includes('서명 그림') && txt.includes('잠긴 안전 사본') && txt.includes('전화번호 1건'), `the result must say what happened (snapshot, phone kept, no missing-signature line) (got ${JSON.stringify(txt.slice(0, 400))})`);
       await pick(page, 'ok');
       const snapDl = A.downloads[dl0];
-      await check(!!snapDl && /^밥장부_되돌리기전_잠긴사본_\d{4}-\d{2}-\d{2}\.json$/.test(snapDl.suggestedFilename()), `a locked safety snapshot must be downloaded before overwriting (got ${snapDl && snapDl.suggestedFilename()})`);
+      await check(!!snapDl && /^밥장부_되돌리기전_잠긴사본_\d{4}-\d{2}-\d{2}_\d{4}\.json$/.test(snapDl.suggestedFilename()), `a locked safety snapshot must be downloaded before overwriting (got ${snapDl && snapDl.suggestedFilename()})`);
       const snap = await dlJson(snapDl);
       const snapCore = await page.evaluate(b => window.__prepaidTestHooks.decryptBlob(b), snap.blob);
       // beta.60b(이름): 화면 이름은 '밥장부'로 바뀌어도 파일 **안의** appName은 예전 값 그대로다(파일 형식 불변).
@@ -6820,13 +6821,17 @@ async function runSecAp(browser, url, cors) {
   return { passed, fails };
 }
 
+// LF-2(L2, §4.1): 주 1회 백업 창도 같은 방식으로 치운다 — 이 하니스의 시나리오들은 오래된 장부로 잠금을 푸는 일이 많아 창이 화면을 덮을 수 있다. 창 자체의 계약은 harness/backup-window.e2e.mjs가 본다.
+//   닫은 횟수는 블록마다 세어 끝에 알려만 준다(기대값을 못 박지 않는다 — 시계가 가짜가 아니라 대부분 0이다).
+const ASK_AUTOCLOSE = `(() => { const T = '백업 파일을 만들 때가 됐어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { try { if (window.__askHit) window.__askHit(); } catch (e) {} b.click(); } } catch (e) {} }, 120); })();`;
+const ASK = { hits: {} };
 const FIRST_NAG_AUTOCLOSE = `(() => { const T = '첫 기록을 적었어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { window.__firstNagAutoClosed = (window.__firstNagAutoClosed || 0) + 1; try { if (window.__firstNagHit) window.__firstNagHit(); } catch (e2) {} b.click(); } } catch (e) {} }, 120); })();`;
 // 1.0(I4, I2 적대 검증 N-3): 자동으로 닫은 횟수를 블록마다 센다(Node 쪽 — 다시 읽기(reload)에도 사라지지 않게). 끝에 블록별 기대값과 맞춰 본다 —
 //   첫 기록 창이 등록 가게나 두 번째 저장처럼 엉뚱한 곳에 떠도 조용히 닫고 통과하지 않게. 기대값은 각 블록이 '서버 사본이 없는 가게의 첫 기록'을 만드는 횟수다.
 const NAG = { block: 'main', hits: {} };
 const NAG_EXPECT = { main: 1, runSearchOnboarding: 0, runDistrictHeal: 0, runWipeDeregister: 0, runSecurityHardening: 0, runBeta52: 0, runBeta55: 0, runBeta55b: 0, runBeta55c: 0, runBeta60a: 0, runBeta60b: 0, runBeta60c: 0, runBeta60d: 0, runBeta60e: 0, runBeta61a: 0, runBeta61b: 0, runBeta62: 0, runV1I1: 0, runSecAp: 0 };
 async function nagBlock(name, fn) { const prev = NAG.block; NAG.block = name; try { return await fn(); } finally { NAG.block = prev; } }
-function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); return bad; }
+function nagCheck(names) { const bad = names.filter(n => (NAG.hits[n] || 0) !== (NAG_EXPECT[n] || 0)).map(n => `${n}: 닫음 ${NAG.hits[n] || 0}번 ≠ 기대 ${NAG_EXPECT[n] || 0}번`); console.log('first-record nag auto-closed per block: ' + JSON.stringify(NAG.hits)); console.log('weekly backup window auto-closed per block: ' + JSON.stringify(ASK.hits)); return bad; }
 async function main() {
   await fsp.mkdir(path.join(root, 'harness', 'screenshots'), { recursive: true }).catch(() => {});
   const { server, url } = await startServer();
@@ -6840,7 +6845,7 @@ async function main() {
   //   누르는 도우미를 심는다(누른 횟수는 window.__firstNagAutoClosed). 창 자체의 계약은 harness/mode.e2e.mjs (g)가 본다. E2E_FIRST_NAG_KEEP=1이면 끈다.
   if (!process.env.E2E_FIRST_NAG_KEEP) {
     const origNewContext = browser.newContext.bind(browser);
-    browser.newContext = async (...a) => { const c = await origNewContext(...a); const label = NAG.block; await c.exposeBinding('__firstNagHit', () => { NAG.hits[label] = (NAG.hits[label] || 0) + 1; }); await c.addInitScript(FIRST_NAG_AUTOCLOSE); return c; };
+    browser.newContext = async (...a) => { const c = await origNewContext(...a); const label = NAG.block; await c.exposeBinding('__firstNagHit', () => { NAG.hits[label] = (NAG.hits[label] || 0) + 1; }); await c.exposeBinding('__askHit', () => { ASK.hits[label] = (ASK.hits[label] || 0) + 1; }); await c.addInitScript(FIRST_NAG_AUTOCLOSE); await c.addInitScript(ASK_AUTOCLOSE); return c; };
   }
   // E2E_ONLY=beta55 — beta.55 블록만 돌린다(수정 전 코드에서 단언별 실패를 확인할 때 E2E_SOFT=1과 함께 쓴다).
   // E2E_ONLY=beta55b — beta.55 A1b(화면) 블록만.
