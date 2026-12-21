@@ -3168,7 +3168,7 @@ async function runBeta55c(browser, url, cors) {
       await page.locator('#keyPass1').fill('harness-pass-01');
       await page.locator('[data-a="pass-ok"]').click();
       const t = await choiceTitle(page);
-      await check(t === '이 백업으로 되돌릴까요?' || t.includes('거래가 적은'), `the restore confirmation must appear while locked (got ${JSON.stringify(t)})`);
+      await check(t === '이 백업으로 되돌릴까요?' || t.includes('거래가 적은') || t.includes('이 기기에만 있는 기록'), `the restore confirmation must appear while locked (got ${JSON.stringify(t)})`);
       const goVal = 'go';
       await pick(page, goVal);
       await choiceTitle(page); await pick(page, 'ok');
@@ -3314,7 +3314,7 @@ async function runBeta55c(browser, url, cors) {
       await goGuard(B.page);
       await restoreFromCloudBtn(B.page);
       const t3 = await choiceTitle(B.page);
-      await check(t3 === '이 백업으로 되돌릴까요?' || t3.includes('거래가 적은'), `the imported key must open the server backup on the new tablet (got ${JSON.stringify(t3)})`);
+      await check(t3 === '이 백업으로 되돌릴까요?' || t3.includes('거래가 적은') || t3.includes('이 기기에만 있는 기록'), `the imported key must open the server backup on the new tablet (got ${JSON.stringify(t3)})`);
       await pick(B.page, 'cancel');
       await check(B.dialogs.filter(d => d.type !== 'beforeunload').length === 0, `no native dialogs on the new tablet (got ${JSON.stringify(B.dialogs)})`);
     } finally { await B.ctx.close(); }
@@ -4227,7 +4227,7 @@ async function runBeta60a(browser, url, cors) {
       const [chooser] = await Promise.all([p.waitForEvent('filechooser', { timeout: 8000 }), pick(p, 'pick')]);
       await chooser.setFiles({ name: 'b60-pass.txt', mimeType: 'text/plain', buffer: Buffer.from(JSON.stringify(file), 'utf8') });
       const t = await choiceTitle(p);
-      await check((t === '이 백업으로 되돌릴까요?' || t.includes('거래가 적은')) && await p.locator('#keyPass1').count() === 0, `a pass-backup locked with the same password must open without asking again (got ${JSON.stringify(t)})`);
+      await check((t === '이 백업으로 되돌릴까요?' || t.includes('거래가 적은') || t.includes('이 기기에만 있는 기록')) && await p.locator('#keyPass1').count() === 0, `a pass-backup locked with the same password must open without asking again (got ${JSON.stringify(t)})`);
       await pick(p, 'cancel');
       await check(ledgerSig(await readDb(p)) === ledgerSig(db0), 'cancelling must leave the ledger');
     });
@@ -6829,7 +6829,7 @@ async function runSecAp(browser, url, cors) {
 
 // LF-2(L2, §4.1): 주 1회 백업 창도 같은 방식으로 치운다 — 이 하니스의 시나리오들은 오래된 장부로 잠금을 푸는 일이 많아 창이 화면을 덮을 수 있다. 창 자체의 계약은 harness/backup-window.e2e.mjs가 본다.
 //   닫은 횟수는 블록마다 세어 끝에 알려만 준다(기대값을 못 박지 않는다 — 시계가 가짜가 아니라 대부분 0이다).
-const ASK_AUTOCLOSE = `(() => { const T = '백업 파일을 만들 때가 됐어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { try { if (window.__askHit) window.__askHit(document.querySelector('.choice-modal').innerText.replace(/\\s+/g, ' ').slice(0, 160)); } catch (e) {} b.click(); } } catch (e) {} }, 120); })();`;
+const ASK_AUTOCLOSE = `(() => { const T = '백업 파일을 만들 때가 됐어요'; let seen = false, at = 0; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) { seen = false; return; } if (!seen) { seen = true; at = Date.now(); try { if (window.__askHit) window.__askHit(document.querySelector('.choice-modal').innerText.replace(/\\s+/g, ' ').slice(0, 160)); } catch (e) {} } /* LF-4: 이 창은 뜬 뒤 0.5초 동안 버튼 탭을 받지 않는다 — 한 번 세고 650ms 뒤에 닫는다 */ if (Date.now() - at < 650) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) b.click(); } catch (e) {} }, 120); })();`;
 const ASK = { hits: {}, texts: {} };
 const FIRST_NAG_AUTOCLOSE = `(() => { const T = '첫 기록을 적었어요'; setInterval(() => { try { const h = document.querySelector('.choice-modal #choiceTitle'); if (!h || !h.innerText.includes(T)) return; const b = document.querySelector('.choice-modal [data-a="choice-pick"][data-val="later"]'); if (b) { window.__firstNagAutoClosed = (window.__firstNagAutoClosed || 0) + 1; try { if (window.__firstNagHit) window.__firstNagHit(); } catch (e2) {} b.click(); } } catch (e) {} }, 120); })();`;
 // 1.0(I4, I2 적대 검증 N-3): 자동으로 닫은 횟수를 블록마다 센다(Node 쪽 — 다시 읽기(reload)에도 사라지지 않게). 끝에 블록별 기대값과 맞춰 본다 —

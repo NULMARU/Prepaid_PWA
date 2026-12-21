@@ -371,11 +371,14 @@ async function moveSuite(kind) {
   bar = await barOf(page);
   ok(!!bar && bar.text.startsWith(BAR_TEXT) && bar.first && (await page.locator('#devMoveBar .banner-x, #devMoveBar [data-a="dismiss-guard-banner"]').count()) === 0, `${K} §7.2 설정 맨 위에도 같은 줄(닫기 ✕ 없음)`);
   ok((await page.locator('[data-a="devmove-start"]').count()) === 0, `${K} §7.2 옮기는 중에는 카드의 [다른 기기로 옮기기]가 없다`);
-  await page.setViewportSize({ width: 360, height: 780 }); await sleep(250);
-  let sf = await F.scrollFit(page);
-  ok(sf.sw <= sf.iw, `${K} 폰 360px 설정 화면 가로 넘침 0 (${sf.sw}/${sf.iw})`);
-  await F.goHome(page); sf = await F.scrollFit(page);
-  ok(sf.sw <= sf.iw, `${K} 폰 360px 홈 화면 가로 넘침 0 (${sf.sw}/${sf.iw})`);
+  for (const [vw, vh] of [[360, 640], [390, 664], [412, 732], [768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width: vw, height: vh }); await sleep(250);
+    for (const scr of ['settings', 'home']) {
+      if (scr === 'home') await F.goHome(page); else await F.goSettings(page);
+      const g = await page.evaluate(() => { const b = document.querySelector('#devMoveBar'); if (!b) return null; const r = b.getBoundingClientRect(); return { sw: document.documentElement.scrollWidth, iw: innerWidth, left: r.left, right: r.right, btns: [...b.querySelectorAll('button')].map(x => { const q = x.getBoundingClientRect(); return { h: q.height, l: q.left, r: q.right, clip: x.scrollWidth > x.clientWidth + 1 }; }) }; });
+      ok(!!g && g.sw <= g.iw && g.left >= -1 && g.right <= g.iw + 1 && g.btns.every(x => x.h >= 44 && x.l >= -1 && x.r <= g.iw + 1 && !x.clip), `${K} §7.2 ${vw}×${vh} ${scr}: 옮기는 중 줄이 화면 안·가로 넘침 0·버튼 ≥44px·글자 안 잘림 — ${JSON.stringify(g && { sw: g.sw, iw: g.iw, h: g.btns.map(x => Math.round(x.h)) })}`);
+    }
+  }
   await page.setViewportSize({ width: 412, height: 900 });
 
   // ── 3. 모든 기록 동작을 강제로 불러도 저장은 그대로 ──

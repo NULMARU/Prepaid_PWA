@@ -2180,7 +2180,8 @@ async function runGuardProfile(browser, url, w, h) {
       check(b.sw <= b.cw + 1, `${tag}: 작은 버튼 "${b.text}" 글자가 잘렸다`);
       check(b.right <= m.vw + 1, `${tag}: 작은 버튼 "${b.text}"이(가) 화면 밖`);
     });
-    check(m.links.length === 0, `${tag}: L3 — 서버 스위치·지우기 글씨 링크는 백업 파일 카드에서 빠졌다(서버 백업 카드로)`);
+    // LF-4(L4): 서버 스위치·지우기 글씨 링크는 여전히 이 카드에 없고, 맨 아래에 [다른 기기로 옮기기] 글씨 버튼 하나가 있다(터치 ≥40px·카드 안).
+    check(m.links.length === 1 && m.links[0].text === '다른 기기로 옮기기' && m.links[0].height >= 40 && m.links[0].right <= m.vw + 1 && m.links[0].left >= -1, `${tag}: L4 — 글씨 링크는 [다른 기기로 옮기기] 하나뿐(서버 스위치·지우기는 서버 백업 카드로) (${JSON.stringify(m.links.map(l => [l.text, Math.round(l.height)]))})`);
     // LF-3(L3): [서버 백업] 카드 — 글씨 링크 둘(끄기·지우기, ≥40px)·[서버 백업에서 되찾기](≥44px)가 화면 안, 진한 버튼 없음, 가로 넘침 0
     {
       const ch = page.locator('.fold-head[data-card="cloud"]'); check((await ch.count()) === 1, `${tag}: 등록 가게에는 [서버 백업] 카드가 있다`);
@@ -2717,6 +2718,7 @@ async function runAskProfile(browser, url, w, h) {
       check(d.lines.every(l => l.fs >= 15 - 0.01), `${tag}: 창 안 글씨는 15px 이상 (${JSON.stringify(d.lines.map(l => l.fs))})`);
       await noHorizontalOverflow(page, `${tag}`, w);
       await page.screenshot({ path: path.join(root, 'harness', 'screenshots', `ask-window-${variant.share ? 'share' : 'save'}-${w}x${h}.png`) }).catch(() => {});
+      await page.waitForTimeout(650);// LF-4: 이 창은 뜬 뒤 0.5초 동안 버튼 탭을 받지 않는다
       await page.locator('.choice-modal [data-a="choice-pick"][data-val="later"]').click();
       await page.waitForTimeout(250);
       await page.locator('[data-a="screen"][data-screen="settings"]').click();
