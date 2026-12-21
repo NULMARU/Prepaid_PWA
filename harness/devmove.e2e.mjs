@@ -27,7 +27,7 @@ const NOSHARE = 'try{Object.defineProperty(Navigator.prototype,"share",{value:un
 const relays = []; const devices = [];
 const newRelay = (st) => { const r = makeRelay({ rows: F.ROWS }); if (st) r.importState(st); relays.push(r); return r; };
 async function dev(name, opts = {}) {
-  const relay = opts.relay || newRelay(opts.relayState); const d = await F.newDevice(browser, base, name, { relay, init: NOSHARE, ...opts });
+  const relay = opts.relay || newRelay(opts.relayState); const d = await F.newDevice(browser, opts.base || base, name, { relay, init: NOSHARE, ...opts });
   d.relay = relay; devices.push(d); return d;
 }
 const winInfo = page => page.evaluate(() => {
@@ -100,7 +100,7 @@ await R.scenario('gap', async () => {
 
   // ② 조상 파일(이 기기가 더 많음) — 줄 있음, "따로 적은" 줄은 없음
   i = await compareFromFile(A, LOC.file);
-  ok(!!i && i.text.includes('이 기기에만 있는 기록 1건이 사라져요.') && !i.text.includes('두 기기에서 따로 적은 장부') && JSON.stringify(primOf(i)) === '["cancel"]', `§7.1 조상 파일: 줄은 있고 "따로 적은" 줄은 없다, 진한 버튼 [취소] — ${JSON.stringify(i && i.text.slice(0, 220))}`);
+  ok(!!i && i.text.includes('백업이 지금보다 거래가 1건 적어요') && !i.text.includes('이 기기에만 있는 기록') && !i.text.includes('두 기기에서 따로 적은 장부') && JSON.stringify(primOf(i)) === '["cancel"]', `§7.1(보완 B) 조상 파일: "거래가 N건 적어요" 줄 하나만(같은 말 새 줄 없음), 진한 버튼 [취소] — ${JSON.stringify(i && i.text.slice(0, 260))}`);
   await finishRestore(A.page, 'cancel');
 
   // ③ 자손 파일(파일이 더 많음) — 경고 없음, 진한 버튼 그대로
@@ -113,6 +113,12 @@ await R.scenario('gap', async () => {
   ok(!!i && !i.text.includes('이 기기에만 있는') && JSON.stringify(primOf(i)) === '["go"]', '§7.1 같은 장부의 파일: 경고 없음');
   await finishRestore(A.page, 'cancel');
 
+  // ③b 갈라졌는데 건수는 지금이 더 많다(파일에만 있는 거래도 있다) — 두 줄 다 선다
+  const D2 = await localDev('gapD');
+  await F.doTopup(D2.page, LOC.empId, '1000'); await F.doTopup(D2.page, LOC.empId, '2000');
+  i = await compareFromFile(D2, fb);
+  ok(!!i && i.text.includes('백업이 지금보다 거래가 1건 적어요') && i.text.includes('이 기기에만 있는 기록 2건이 사라져요.') && i.text.includes('두 기기에서 따로 적은 장부로 보여요') && JSON.stringify(primOf(i)) === '["cancel"]', `§7.1(보완 B) 갈라졌고 건수도 적은 파일: 두 줄 다 — ${JSON.stringify(i && i.text.slice(0, 300))}`);
+  await finishRestore(D2.page, 'cancel'); await D2.ctx.close();
   // ④ id 없는 거래가 든 옛 파일 — 검사를 통째로 건너뛴다(거짓 경고 없음)
   const core = coreOf(fb);
   const noId = JSON.parse(JSON.stringify(core)); noId.payload.transactions.forEach((t, k) => { if (k === 0) delete t.id; });
@@ -175,7 +181,7 @@ await R.scenario('gap-server', async () => {
   await page.locator('[data-a="cloud-restore"]').click();
   await page.waitForSelector('.choice-modal [data-val="go"], .choice-modal [data-val="cancel"]', { timeout: 30000 });
   const i = await winInfo(page);
-  ok(!!i && i.text.includes('이 기기에만 있는 기록 1건이 사라져요.') && JSON.stringify(primOf(i)) === '["cancel"]', `§7.1 서버 백업에서 되찾을 때도 같은 줄·진한 버튼 [취소] — ${JSON.stringify(i && i.text.slice(0, 240))}`);
+  ok(!!i && i.text.includes('백업이 지금보다 거래가 1건 적어요') && !i.text.includes('이 기기에만 있는 기록') && JSON.stringify(primOf(i)) === '["cancel"]', `§7.1 서버 백업에서 되찾을 때도 같은 규칙(순수한 조상이면 "거래가 적어요" 한 줄)·진한 버튼 [취소] — ${JSON.stringify(i && i.text.slice(0, 240))}`);
   await F.pickVal(page, 'cancel'); await sleep(300);
   await d.ctx.close();
 });
@@ -627,6 +633,206 @@ await R.scenario('move-edge', async () => {
   await e.ctx.close();
 });
 
+
+
+// ══ 보완 A: 옮기는 중에는 서버 쪽 상태를 바꾸는 동작을 막는다 ══
+const BIGN = Number(process.env.BIGN) || 5000;
+const SRV_REASON = '옮기는 중에는 할 수 없어요 — 새 기기의 가게 등록·서버 백업까지 바뀌어요. 먼저 [옮기기 취소]를 눌러 주세요.';
+const FIVE = /\/api\/(deregister|ledger-backup\/delete|approve|register-key|contact)$/;
+const postsFive = (d, i0) => d.api.slice(i0).filter(x => x.method === 'POST' && FIVE.test(x.path)).map(x => x.path);
+async function startMoveUi(d) {   // 설정 > 백업 카드의 [다른 기기로 옮기기] → [시작] → 보내기 창에서 [이 기기에 두기]
+  const { page } = d;
+  await F.goSettings(page); await F.openCard(page, 'ledger');
+  await page.locator('[data-a="devmove-start"]').click(); await page.waitForSelector('.choice-modal [data-val="go"]'); await F.pickVal(page, 'go');
+  return pickDeliver(d, 'save');
+}
+const SRV_ACTIONS = [['relay-stop', {}], ['cloud-backup-delete', {}], ['relay-reject', { sid: 'sid-x' }], ['enable-start', {}], ['enable-go', {}], ['relay-find-store', {}], ['go-register-store', {}], ['guide-start-agency', {}], ['relay-reregister', {}], ['relay-send-district', {}], ['relay-pick-store', { id: F.RID, name: F.SHOP, addr: F.ADDR }], ['retry-blocked-register', {}], ['contact-save', {}], ['contact-clear', {}]];
+const KEEP_KEYS = ['restaurantId', 'relayRegisteredAt', 'relayStoreName', 'storeAddr', 'contactEmail', 'contactKakaoLink', 'storeRegisterPending', 'storeRegisterBlocked', 'autoCloudBackup', 'lastCloudBackupAt'];
+const keepOf = async page => { const m = (await F.readDb(page)).meta; return JSON.stringify(KEEP_KEYS.map(k => m[k] === undefined ? null : m[k])); };
+
+await R.scenario('srv-reg', async () => {
+  const d = await regDev('srv-reg'); const { page } = d;
+  await startMoveUi(d);
+  const k0 = await keepOf(page); const s0 = await snapStrict(page); const i0 = d.api.length;
+  await page.evaluate(() => window.__prepaidTestHooks.devMoveForce.setModal({ type: 'inbox', items: [{ summary_id: 'sid-x', summary: { institution: '광진구청', department: '복지과', restaurant_id: 'x', restaurant_name: 'x', year_month: '2026-12', total_amount: 1, member_count: 1, batch_hash: 'x' }, ciphertext: { alg: 'x', encKey: 'x', iv: 'x', ct: 'x' }, status: 'PENDING' }] }));
+  for (const [a, at] of SRV_ACTIONS) {
+    await clickA(page, a, at); await sleep(250);
+    const t = await F.toastText(page);
+    ok(t === SRV_REASON && (await page.locator('.choice-modal').count()) === 0, `srv-reg [${a}]: 이유를 말하고 창이 안 뜬다 — ${JSON.stringify(t.slice(0, 40))}`);
+    await page.evaluate(() => { const t = document.querySelector('.toast'); if (t) t.remove(); });
+  }
+  const a1 = d.api.slice(i0);
+  ok(postsFive(d, i0).length === 0, `srv-reg 14개 동작을 눌러도 deregister·ledger-backup/delete·approve·register-key·contact POST 0건 — ${JSON.stringify(postsFive(d, i0))}`);
+  ok((await keepOf(page)) === k0 && (await snapStrict(page)) === s0 && !(await page.locator('#setupStoreName').count()), 'srv-reg 눌러도 등록·연락처 저장 값·열린 화면 변화 없음');
+  // 강제로 함수를 불러도(화면 막이를 거치지 않고) 같다
+  const calls = [['relayDeleteCloudBackup', []], ['relayReject', ['sid-x']], ['relayRegister', []], ['relayPickStore', [F.RID, F.SHOP, F.ADDR]], ['relayContactSave', [{ email: 'a@bb.kr' }]], ['relayContactClear', []], ['finishStoreRegistration', []], ['finishEnable', []], ['enableStart', []]];
+  for (const [n, args] of calls) {
+    const r = await callF(page, n, ...args); await sleep(150);
+    const t = await F.toastText(page);
+    ok(t === SRV_REASON, `srv-reg 강제 호출 ${n}: 이유를 말한다 — ${JSON.stringify(t.slice(0, 30))} ${JSON.stringify(r).slice(0, 60)}`);
+    await page.evaluate(() => { const t = document.querySelector('.toast'); if (t) t.remove(); });
+  }
+  ok(postsFive(d, i0).length === 0 && (await keepOf(page)) === k0 && (await snapStrict(page)) === s0, 'srv-reg 강제 호출 뒤에도 다섯 경로 POST 0건·저장 값 변화 없음');
+  // 읽기는 그대로: 새 명단 수 확인은 나간다
+  const rd = await page.evaluate(() => window.__prepaidTestHooks.refreshInboxCount ? window.__prepaidTestHooks.refreshInboxCount(true) : null).catch(() => null);
+  await sleep(500);
+  ok(d.api.slice(i0).some(x => /inbox-count/.test(x.path)), 'srv-reg 새 명단 수 확인(읽기)은 옮기는 중에도 나간다');
+  // 취소 뒤에는 예전처럼 듣는다(창이 뜨는 것까지)
+  await page.evaluate(() => window.__prepaidTestHooks.devMoveForce.setModal(null));
+  await F.goHome(page);
+  await page.locator('#devMoveBar [data-a="devmove-cancel"]').click(); await page.waitForSelector('.choice-modal #choiceTitle'); await F.pickVal(page, 'cancel'); await sleep(500);
+  await F.goSettings(page); await F.openCard(page, 'cloud');
+  await page.locator('[data-a="cloud-backup-delete"]').click(); await page.waitForSelector('.choice-modal #choiceTitle', { timeout: 8000 });
+  ok((await F.choiceTitle(page)) === '서버에 보관된 백업을 지울까요?', 'srv-reg 취소 뒤 [서버 백업 지우기]가 다시 듣는다(확인 창)'); await F.pickVal(page, 'keep'); await sleep(300);
+  await F.openCard(page, 'enroll-auto');
+  await page.locator('[data-a="relay-stop"]').click(); await page.waitForSelector('.choice-modal #choiceTitle', { timeout: 8000 });
+  ok((await F.choiceTitle(page)) === '등록을 풀고 이 기기에서만 쓸까요?', 'srv-reg 취소 뒤 빨간 [자동 등록 중단]이 다시 듣는다(확인 창)'); await F.pickVal(page, 'cancel'); await sleep(300);
+  ok(postsFive(d, i0).length === 0, 'srv-reg 확인 창에서 물러나면 POST 0건');
+  await d.ctx.close();
+});
+await R.scenario('srv-local', async () => {
+  const d = await localDev('srv-local'); const { page } = d;
+  await startMoveUi(d);
+  const s0 = await snapStrict(page); const i0 = d.api.length;
+  for (const a of ['enable-start', 'relay-find-store', 'go-register-store', 'guide-start-agency']) {
+    await clickA(page, a); await sleep(250);
+    ok((await F.toastText(page)) === SRV_REASON && !(await page.locator('#setupStoreName').count()), `srv-local [${a}]: 켜는 절차를 열지 않고 이유를 말한다`);
+    await page.evaluate(() => { const t = document.querySelector('.toast'); if (t) t.remove(); });
+  }
+  await callF(page, 'enableStart'); await sleep(200);
+  ok(!(await page.locator('#setupStoreName').count()) && d.api.slice(i0).filter(x => /register-key/.test(x.path)).length === 0 && (await snapStrict(page)) === s0, 'srv-local 강제 enableStart도 안 열리고 register-key 0건·저장 값 그대로');
+  await d.ctx.close();
+});
+// 옮기는 중이 아닌 가게: 같은 동작의 요청·창 서명을 JSON으로 남긴다(SIG: 줄) — 현재 앱과 a1d44a8을 각각 돌려 바깥에서 비교한다.
+await R.scenario('nomove-sig', async () => {
+  const sig = { reg: [], local: [] };
+  const d = await regDev('sig-reg'); const { page } = d;
+  await F.goSettings(page); await F.openCard(page, 'cloud'); await F.openCard(page, 'enroll-auto');
+  const snapApi = i0 => d.api.slice(i0).filter(x => !/inbox-count|\/api\/registered/.test(x.path)).map(x => x.method + ' ' + x.path);
+  let i0 = d.api.length;
+  const step = async (label, fn) => { const j = d.api.length; await fn(); await sleep(700); const t = await F.toastText(page); const w = await F.choiceTitle(page); sig.reg.push({ label, api: snapApi(j), toast: t.slice(0, 50), win: w }); if (await page.locator('.choice-modal').count()) { await page.keyboard.press('Escape'); await sleep(250); } await page.evaluate(() => { const x = document.querySelector('.toast'); if (x) x.remove(); }); };
+  await step('cloud-backup-delete→창', () => page.locator('[data-a="cloud-backup-delete"]').click());
+  await step('relay-stop→창', () => page.locator('[data-a="relay-stop"]').click());
+  await step('relay-reregister', () => clickA(page, 'relay-reregister'));
+  await step('relay-send-district', () => clickA(page, 'relay-send-district'));
+  await step('contact-save(이메일)', async () => { await F.openCard(page, 'contact').catch(() => {}); if (await page.locator('#contactEmail').count()) await page.fill('#contactEmail', 'shop@example.kr'); await clickA(page, 'contact-save'); });
+  await step('contact-clear', () => clickA(page, 'contact-clear'));
+  await step('relay-find-store', () => clickA(page, 'relay-find-store'));
+  await d.ctx.close();
+  const e = await localDev('sig-local'); const pg = e.page; const j0 = e.api.length;
+  await F.goSettings(pg); await F.openCard(pg, 'enroll-auto');
+  await clickA(pg, 'enable-start'); await sleep(700);
+  sig.local.push({ label: 'enable-start', api: e.api.slice(j0).map(x => x.method + ' ' + x.path), open: !!(await pg.locator('#setupStoreName').count()), toast: (await F.toastText(pg)).slice(0, 50) });
+  await e.ctx.close();
+  console.log('SIG:' + JSON.stringify(sig));
+  ok(true, 'nomove-sig: 옮기는 중이 아닌 가게의 동작 서명을 남겼다');
+});
+
+// ══ 보완 C: 잠금을 못 얻으면 다른 말 ══
+await R.scenario('lockbusy', async () => {
+  const d = await localDev('lockbusy'); const { page } = d;
+  await F.goSettings(page); await F.openCard(page, 'ledger');
+  await page.evaluate(() => { window.__lockP = window.__prepaidTestHooks.devMoveForce.call('holdLockFor', 16000); });
+  await page.locator('[data-a="devmove-start"]').click(); await page.waitForSelector('.choice-modal [data-val="go"]'); await F.pickVal(page, 'go');
+  await page.waitForFunction(() => /지금은 옮기기를 시작하지 못했어요/.test((document.querySelector('.toast') || {}).innerText || ''), null, { timeout: 40000 }).catch(() => {});
+  const t = await F.toastText(page);
+  ok(t === '지금은 옮기기를 시작하지 못했어요 — 잠시 뒤 다시 눌러 주세요. 장부는 그대로예요.' && !(await F.readDb(page)).meta.deviceMove, `보완 C: 잠금을 못 얻으면 새 문장·deviceMove 없음 — ${JSON.stringify(t)}`);
+  await d.ctx.close();
+});
+
+// ══ 6(a) 옮기는 중인 기기에서 비밀번호 분실 복구의 파일 되찾기 ══
+await R.scenario('recover-moving', async () => {
+  const d = await localDev('recover'); const { page } = d;
+  await F.doTopup(page, LOC.empId, '2000');   // 파일(LOC.file)에 없는 기록 하나
+  await startMoveUi(d);
+  const at1 = (await F.readDb(page)).meta.deviceMove.at; const nTx = (await F.readDb(page)).transactions.length;
+  await page.evaluate(() => { window.__prepaidTestHooks.TIMERS.recoveryGate = 300; });
+  await F.lockNow(page); await page.locator('[data-a="lock-to-pin"]').click(); await page.waitForSelector('[data-a="pin-key"]');
+  await page.locator('[data-a="pin-forgot"]').click(); await page.waitForSelector('[data-a="pin-forgot-restore"]', { timeout: 8000 });
+  await page.locator('[data-a="pin-forgot-restore"]').click(); await page.waitForSelector('#keyPass1');
+  await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]');
+  await page.waitForSelector('.choice-modal [data-val="pick"]', { timeout: 20000 });
+  const [ch] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), F.pickVal(page, 'pick')]);
+  await ch.setFiles([bufOf('복구.json', LOC.file)]);
+  await page.waitForSelector('.choice-modal [data-val="cancel"], .choice-modal [data-val="go"], #keyPass1', { timeout: 25000 });
+  if (await page.locator('#keyPass1').count()) { await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]'); await page.waitForSelector('.choice-modal [data-val="cancel"], .choice-modal [data-val="go"]', { timeout: 25000 }); }
+  const i = await winInfo(page);
+  console.log('ℹ️ 6(a) 복구 길 비교 창: ' + JSON.stringify(i && i.text.slice(0, 260)) + ' 진한 ' + JSON.stringify(primOf(i)));
+  await F.pickVal(page, 'go');
+  await page.waitForSelector('.choice-modal [data-val="ok"]', { timeout: 40000 }); await F.pickVal(page, 'ok');
+  await sleep(600);
+  await F.typePin4(page); await F.typePin4(page); await F.awaitUnlocked(page); await sleep(600);
+  const db = await F.readDb(page);
+  console.log(`ℹ️ 6(a) 복구 뒤: 거래 ${nTx}건 → ${db.transactions.length}건, deviceMove ${JSON.stringify(db.meta.deviceMove)}`);
+  ok(!!db.meta.deviceMove && db.meta.deviceMove.at === at1 && !!(await barOf(page)), `6(a) 복구 길 되찾기 뒤에도 deviceMove가 남는다(같은 시각)`);
+  const sB = await snapStrict(page);
+  await page.locator('[data-a="home-add-employee"]').click(); await sleep(250);
+  ok((await F.toastText(page)) === REASON && (await snapStrict(page)) === sB, '6(a) 복구 길 되찾기 뒤에도 기록이 막힌다');
+  ok(JSON.stringify(primOf(i)) === '["cancel"]' && db.transactions.length < nTx, `6(a) 복구 비교 창의 진한 버튼 [취소](기록이 사라지는 되찾기) — 실제로 거래 ${nTx}→${db.transactions.length}`);
+  await d.ctx.close();
+});
+
+// ══ 6(b) 등록 안 한 가게를 옮긴 새 기기에서 [공공기관 명단 받기 켜기] ══
+await R.scenario('newdev-enable', async () => {
+  const d = await localDev('nd-old'); const f = await startMoveUi(d);
+  const NR = newRelay();
+  const N = await dev('nd-new', { relay: NR });
+  await F.restoreOnFreshDevice(N, base, f.text, F.PW);
+  await F.putMeta(N.page, F.v1Seed()); await F.reloadUnlock(N.page);
+  await F.goSettings(N.page); await F.openCard(N.page, 'enroll-auto');
+  await F.startEnableFlow(N.page);
+  await N.page.fill('#setupStoreName', F.SHOP); await F.searchNameOnly(N.page);
+  await N.page.waitForSelector('[data-a="setup-store-pick"]', { timeout: 15000 }); await sleep(400);
+  await N.page.locator('[data-a="setup-store-pick"]').first().click();
+  await N.page.waitForSelector('[data-a="setup-next"]', { timeout: 10000 });
+  await F.finishRegBranch(N.page, { cloud: true });
+  await sleep(2500);
+  const upNow = NR.st.log.filter(e => /\/api\/ledger-backup/.test(e.path) && e.method === 'POST').length;
+  await F.dismissGuide(N.page); await F.lockNow(N.page); await F.unlock(N.page); await sleep(4000);   // 켠 뒤 잠금을 한 번 풀면 첫 서버 백업이 올라간다
+  console.log(`ℹ️ 6(b) 켠 직후 서버 백업 POST ${upNow}번 → 잠금 한 번 풀고 난 뒤 ${NR.st.log.filter(e => /\/api\/ledger-backup/.test(e.path) && e.method === 'POST').length}번`);
+  const reg = NR.st.log.filter(e => e.path === '/api/register-key');
+  const up = NR.st.log.filter(e => /\/api\/ledger-backup/.test(e.path) && e.method === 'POST');
+  const m = (await F.readDb(N.page)).meta;
+  ok(reg.length >= 1 && reg.every(e => e.status === 200) && !!NR.st.reg.get(F.RID), `6(b) 새 기기에서 켜기: register-key ${reg.map(e => e.status).join(',')} · 서버에 등록됨`);
+  ok(NR.st.authFail.length === 0 && up.length >= 1 && up.every(e => e.status === 200) && !!NR.st.head.get(F.RID), `6(b) 서버 백업 첫 업로드 ${up.length}번 정상·소유 증명 실패 ${NR.st.authFail.length}`);
+  ok(m.restaurantId === F.RID && !m.deviceMove && (await N.page.evaluate(() => window.__prepaidTestHooks.serverState())) === 'on', '6(b) 새 기기는 등록돼 명단 받는 중(on)');
+  await d.ctx.close(); await N.ctx.close();
+});
+
+// ══ 6(c) 거래 5,000건 장부에서 되찾기 비교 창이 뜨는 시간 ══
+await R.scenario('big5000', async () => {
+  const d = await dev('big', {}); const { page } = d;
+  await F.finishLocalByName(page, base, '큰식당'); await F.dismissGuide(page);
+  await F.putMeta(page, F.v1Seed()); await F.reloadUnlock(page);
+  // 검증된 장부를 가장 빠르게: 앱의 저장 함수(saveTopup)를 쪽지 없이 N번 불러 해시 사슬이 이어진 거래 N건을 만든다(CSV 5,000줄 미리보기는 너무 느려서 쓰지 않았다 — 아래 ℹ️ 참고)
+  await page.evaluate(() => { window.__prepaidTestHooks.TIMERS.autoLock = 3600000; window.__prepaidTestHooks.TIMERS.modalIdleCap = 3600000; });
+  await F.addEmployee(page, { dept: '총무과', name: '큰손님', open: '1000' });
+  const emp0 = (await F.readDb(page)).employees[0].id;
+  const t0 = Date.now();
+  await page.evaluate(async ([id, n]) => { const H = window.__prepaidTestHooks.devMoveForce; for (let k = 0; k < n; k++) { H.setModal({ type: 'topup', id }); const el = document.getElementById('topupAmount'); el.value = String(100 + (k % 50)); await H.call('saveTopup'); } }, [emp0, BIGN - 1]);
+  const tImp = Date.now() - t0;
+  const nTx = (await F.readDb(page)).transactions.length;
+  console.log(`ℹ️ 6(c) 앱 저장 함수로 거래 ${BIGN - 1}건 쌓기 ${(tImp / 1000).toFixed(1)}초 · 장부 거래 ${nTx}건 · (CSV 5,000줄 미리보기는 6분을 넘겨 쓰지 않았다)`);
+  await page.evaluate(() => window.__prepaidTestHooks.devMoveForce.setModal(null));
+  const b = await F.backupNowFile(d, F.PW);
+  ok(nTx >= BIGN && !!b.file, `6(c) 준비: 거래 ${nTx}건 장부 + 백업 파일(${Math.round((b.file ? b.file.text.length : 0) / 1024)}KB)`);
+  await page.evaluate(id => window.__prepaidTestHooks.devMoveForce.setModal({ type: 'topup', id }), emp0);
+  await page.fill('#topupAmount', '700'); await callF(page, 'saveTopup'); await sleep(1500);
+  const nTx2 = (await F.readDb(page)).transactions.length;
+  await F.goSettings(page); await F.openCard(page, 'ledger');
+  const tt = Date.now();
+  const [ch] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), page.locator('[data-a="guard-restore"]').click()]);
+  await ch.setFiles([bufOf('big.json', b.file.text)]);
+  await page.waitForSelector('#keyPass1', { timeout: 60000 }); await page.fill('#keyPass1', F.PW);
+  const tp = Date.now(); await page.click('[data-a="pass-ok"]');
+  await page.waitForSelector('.choice-modal [data-val="go"], .choice-modal [data-val="cancel"]', { timeout: 120000 });
+  const secs = (Date.now() - tp) / 1000;
+  const i = await winInfo(page);
+  console.log(`ℹ️ 6(c) 거래 ${nTx2}건 장부(이 기기에만 1건 더): 암호를 넣은 뒤 비교 창까지 ${secs.toFixed(1)}초`);
+  ok(!!i && secs < 5, `6(c) 거래 ${nTx2}건에서 비교 창이 ${secs.toFixed(1)}초 만에 뜬다(<5초)`);
+  ok(!!i && (i.text.includes('백업이 지금보다 거래가 1건 적어요')) && JSON.stringify(primOf(i)) === '["cancel"]', '6(c) 순수 조상 파일이라 "거래가 1건 적어요" 줄·[취소]');
+  await F.pickVal(page, 'cancel'); await d.ctx.close();
+});
 
 R.sc = '전체';
 for (const d of devices) okNow(d.errors.length === 0, `${d.name}: 페이지 예외 없음` + (d.errors[0] ? ' — ' + d.errors[0] : ''));
