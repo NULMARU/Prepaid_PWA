@@ -264,7 +264,7 @@ td{overflow-wrap:anywhere}
 
 <footer class="compliance-footer">
 <div class="foot-key" id="footStage">개인이 무료로 운영하는 서비스입니다(시범 운영 중).</div>
-<div class="foot-key" id="footStop">명단 보내기는 서버를 거쳐요. 서버 기능이 멈추면 음식점에 엑셀(CSV) 명단을 직접 전해 주세요(음식점 앱의 [수동 등록] &gt; [엑셀 명단(CSV) 불러오기]).</div>
+<div class="foot-key" id="footStop">명단 보내기는 서버를 거쳐요. 서버 기능이 멈추면 음식점에 엑셀(CSV) 명단을 직접 전해 주세요(음식점 앱의 [손님 등록] &gt; [엑셀 명단(CSV) 불러오기]).</div>
 <div>이 웹에는 결제·정산 기능이 없고, <b>운영자는 자금을 받거나 보관하지 않습니다.</b> 결제는 기관과 음식점이 <b>앱 밖에서 직접(제로페이, 카드 등)</b> 진행합니다. 명단은 브라우저에서 암호화되어 해당 음식점만 열람할 수 있고, 서버는 내용을 볼 수 없습니다. 전화번호는 수집하지 않습니다. 선입금의 발행·차감·잔액 관리의 주체와 책임은 각 음식점에 있습니다.</div>
 <div class="src">음식점 검색: 행정안전부 LOCALDATA 공공데이터 활용</div>
 <div class="src">관련 문서: <a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a> · <a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관</a></div>
@@ -353,7 +353,7 @@ let serviceEndedOn=null; // null = 끝나지 않음, '' = 끝났지만 날짜 �
 const SERVICE_ENDED_ERR='밥장부의 명단 보내기 기능이 끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요.';
 function serviceEndedText(on){
   const d=koDate(on,true);
-  return '밥장부의 명단 보내기 기능이 '+(d?d+'에 ':'')+'끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [수동 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.';
+  return '밥장부의 명단 보내기 기능이 '+(d?d+'에 ':'')+'끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [손님 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.';
 }
 function showServiceEnded(on){
   serviceEndedOn=DATE_RE.test(String(on||''))?String(on):(serviceEndedOn||'');
@@ -1362,7 +1362,7 @@ function renderKeycheck(){
       html+='<div class="kc-card kc-other">'+head+
         '<div class="kc-other-note">'+esc(KC_OTHER_MSG)+'</div>'+
         '<div class="kc-fp">'+esc(fp)+'</div>'+
-        '<div class="meta" style="font-size:15px">사장님께 전화해 <b>앱 설정 → [자동 등록] 카드의 “우리 가게 열쇠 지문”</b>이 위 값과 같은지 확인해 주세요.</div>'+
+        '<div class="meta" style="font-size:15px">사장님께 전화해 <b>앱 설정 → [공공기관 명단 받기] 카드의 “우리 가게 열쇠 지문”</b>이 위 값과 같은지 확인해 주세요.</div>'+
         (msg?'<div class="warn" style="font-size:15px;margin-top:6px">'+esc(msg)+'</div>':'')+
         '<label class="kc-check"><input type="checkbox" data-a="kc" data-id="'+esc(rid)+'"><span><b>사장님과 통화해 확인했습니다</b></span></label>'+
         '</div>';
@@ -1370,7 +1370,7 @@ function renderKeycheck(){
     }
     html+='<div class="kc-card">'+head+
       '<div class="kc-fp">'+esc(fp)+'</div>'+
-      '<div class="meta">사장님께 전화해 <b>앱 설정 → [자동 등록] 카드의 “우리 가게 열쇠 지문”</b>이 위 값과 같은지 확인해 주세요. 이름이 같은 다른 가게나, 가게인 척 등록한 사람에게 명단이 가는 것을 막는 절차입니다.</div>'+
+      '<div class="meta">사장님께 전화해 <b>앱 설정 → [공공기관 명단 받기] 카드의 “우리 가게 열쇠 지문”</b>이 위 값과 같은지 확인해 주세요. 이름이 같은 다른 가게나, 가게인 척 등록한 사람에게 명단이 가는 것을 막는 절차입니다.</div>'+
       (msg?'<div class="warn" style="font-size:13px;margin-top:6px">'+esc(msg)+'</div>':'')+
       '<label class="kc-check"><input type="checkbox" data-a="kc" data-id="'+esc(rid)+'"><span><b>사장님과 통화해 확인했습니다</b></span></label>'+
       '</div>';

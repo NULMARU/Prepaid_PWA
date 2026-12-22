@@ -142,7 +142,7 @@ await block('T2', async () => {
   const m = {}; const p = await mkPage(m);
   const stage = await text(p, '#footStage'), stop = await text(p, '#footStop'), foot = await text(p, 'footer');
   ok(stage === '개인이 무료로 운영하는 서비스입니다(시범 운영 중).', 'T2-1 바닥글 맨 앞 줄 ' + JSON.stringify(stage));
-  ok(stop === '명단 보내기는 서버를 거쳐요. 서버 기능이 멈추면 음식점에 엑셀(CSV) 명단을 직접 전해 주세요(음식점 앱의 [수동 등록] > [엑셀 명단(CSV) 불러오기]).', 'T2-2 서버가 멈출 때 한 줄 ' + JSON.stringify(stop));
+  ok(stop === '명단 보내기는 서버를 거쳐요. 서버 기능이 멈추면 음식점에 엑셀(CSV) 명단을 직접 전해 주세요(음식점 앱의 [손님 등록] > [엑셀 명단(CSV) 불러오기]).', 'T2-2 서버가 멈출 때 한 줄 ' + JSON.stringify(stop));
   ok(!/제\d+조/.test(foot) && !/널마루/.test(foot) && /밥장부 운영자/.test(foot), 'T2-3 조 번호·옛 운영자 표기 없음, "밥장부 운영자" ' + foot.slice(-120));
   ok(!/직접 전달/.test(foot), 'T2-4 바닥글에 "직접 전달" 대안 없음');
   ok((await fontPx(p, '#footStage')) >= 15 && (await fontPx(p, '#footStop')) >= 15, 'T2-5 바닥글 두 줄 15px 이상');
@@ -165,7 +165,7 @@ await block('T2', async () => {
 });
 
 // ════ T3 서버 기능 종료(410 service_ended) · 종료일 상수 · 예고 줄 ════
-const ENDED = on => `밥장부의 명단 보내기 기능이 ${on}에 끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [수동 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.`;
+const ENDED = on => `밥장부의 명단 보내기 기능이 ${on}에 끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [손님 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.`;
 await block('T3', async () => {
   // T3-1 서버가 410 + service_ended → 종료 카드, 단계 화면 숨김, 그 뒤로 서버를 부르지 않음
   await block('sub', async () => {
@@ -199,7 +199,7 @@ await block('T3', async () => {
     const m = { '/api/registered-list': () => ({ status: 410, json: { error: 'service_ended' } }) };
     const p = await mkPage(m, { wait: 800 });
     const t = await text(p, '#endedCard p');
-    ok(await shown(p, '#endedCard') && t === '밥장부의 명단 보내기 기능이 끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [수동 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.' && !/undefined|null|에 끝났어요/.test(t), 'T3-6b ended_at 없음 → 날짜 없는 문장 ' + JSON.stringify(t));
+    ok(await shown(p, '#endedCard') && t === '밥장부의 명단 보내기 기능이 끝났어요. 명단은 음식점에 엑셀(CSV) 파일로 직접 전해 주세요 — 음식점 앱의 [손님 등록] > [엑셀 명단(CSV) 불러오기]로 올릴 수 있어요.' && !/undefined|null|에 끝났어요/.test(t), 'T3-6b ended_at 없음 → 날짜 없는 문장 ' + JSON.stringify(t));
     await p.context().close();
   });
   // T3-7 화면 상수 종료일이 지났으면 서버를 한 번도 부르지 않고 종료 안내(약관 창도 띄우지 않음)
