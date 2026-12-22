@@ -38,8 +38,8 @@
 
 | 경로 | 누가 | 어떻게 |
 |---|---|---|
-| **자동 등록** | 공공기관 | 담당자(서무)가 보낸 암호화 명단을 사장님이 승인 |
-| **수동 등록** | 회사(사기업)·개인 | 사장님이 직접 입력 — 한 명씩 등록 / 빠른 등록 / 엑셀 명단(CSV) 불러오기 |
+| **공공기관 명단 받기** (옛 이름 "자동 등록") | 공공기관 | 담당자(서무)가 보낸 암호화 명단을 사장님이 승인. 처음 설정 뒤 [공공기관 명단 받기 켜기]로 켠다(선택) |
+| **손님 등록** (옛 이름 "수동 등록") | 회사(사기업)·개인 | 사장님이 직접 입력 — 한 명씩 등록 / 빠른 등록 / 엑셀 명단(CSV) 불러오기 |
 
 두 경로 모두 **한 장부**에서 함께 관리되고, 직원마다 `소속`(선택)으로 구분한다.
 
@@ -72,13 +72,13 @@
 
 | UI 용어 | 코드 | 의미 |
 |---|---|---|
-| **직원 선금대장 등록** | — | 상위 개념(자동+수동) |
-| **자동 등록** (= 기관에서 보낸 명단 받기) | `relayInbox` 계열, `relayApprove(sid)`, `/api/inbox` → `/api/approve` | 공공기관 경로 |
+| **손님과 선금** (설정 묶음 이름) | — | 상위 개념(손님 등록 · 손님 목록 · 부서 목록 관리). 옛 "직원 선금대장 등록" |
+| **공공기관 명단 받기** (= 기관에서 보낸 명단 받기 · 옛 "자동 등록") | `relayInbox` 계열, `relayApprove(sid)`, `/api/inbox` → `/api/approve` | 공공기관 경로 |
 | **직접 전달** (파일·QR) | `onDirectTransferFile()`, 파일 `type:'direct-transfer'` | 서버 무경유 자동 등록 |
-| **수동 등록** | `saveEmployee()`, `executeCsvImport()` | 직접 입력 |
+| **손님 등록** (옛 "수동 등록") | `saveEmployee()`, `executeCsvImport()` | 직접 입력 |
 | 한 명씩 등록 / 빠른 등록 | `saveEmployee()` / `quick-*` 액션 | |
 | 엑셀 명단(CSV) 불러오기 | `onCsvFile()` → `executeCsvImport()` | |
-| **우리 가게 등록** | `POST /api/register-key` | 공개키를 서버에 올려 "명단 받기 가능" 상태가 되는 것. **돈과 무관** |
+| **우리 가게 등록** (= [공공기관 명단 받기 켜기]의 마지막 일) | `POST /api/register-key` | 공개키를 서버에 올려 "명단 받기 가능" 상태가 되는 것. **돈과 무관**. 1.0 시험판 beta.69부터 처음 설정에서 하지 않고 설정을 마친 뒤 `enableFlow`(1/3 가게 찾기 → 2/3 부서 → 3/3 연락처·서버 백업 체크 → [켜기])로 한다 |
 | 명단 받기 가능 (담당자 웹 배지) | `GET /api/registered`, `GET /api/registered-list` | |
 | 바로 보내기 / 직접 전달 (담당자 웹) | `POST /api/submit` / 파일·QR 생성 | 전달 2모드 |
 
@@ -135,10 +135,11 @@
 |---|---|
 | **명단 확인값** (불일치 시 수신 차단) | `batch_hash` — `batchHashOf()`(앱) / `canonOf()`+`batchHash()`(담당자 웹) |
 | **관할 지역** | `district` — `relayDistrict()`(앱) / `jurisQuery()`(담당자 웹) / `normalizeDistrict()`(서버) |
-| **장부 지키기** 카드(beta.55) | `guardCardHtml()` — 상태는 `guardStatus()` 한 함수(상자·접힌 요약·홈 배너 `guardBanner()` 공용) |
-| **지금 백업하기** | `backupNow()` — 서버 백업(`cloudBackupRun()`) 뒤 내 보관 3갈래(`ownBackupFlow()`) |
+| **백업 파일 만들기 · 되찾기** 카드(beta.55 "장부 지키기" → beta.69 개명) | `guardCardHtml()` — 상태는 `guardStatus()` 한 함수(상자·접힌 요약·홈 배너 `guardBanner()` 공용). 서버 백업은 별도 **[서버 백업]** 카드(`cloud`, `cloudCardHtml()`) |
+| **백업 파일 만들기** (옛 "지금 백업하기") | `backupNow()` — 서버 백업(`cloudBackupRun()`) 뒤 백업 파일 3갈래(`ownBackupFlow()` — [카톡·메일로 보내기] / [이 기기에 두기] / 서버만). 진한 버튼은 `backupPrimary()`. 주 1회 창 "백업 파일을 만들 때가 됐어요"(`backupAsk`)와 홈 알림 줄도 같은 길 |
 | **백업 암호** / 암호 건 백업 파일 | `askBackupPass()`·`backupPassChange()`, `buildPassBackup()`/`openPassBackup()` — `prepaid-pass-backup`(장부+가게 열쇠). 검증자 `meta.backupPassCheck` |
-| **되찾기** | `guardRestoreChoice()` → `relayRestoreFromCloud()` / `onRestoreFile()` → 모두 `restoreLedger()`(비교 확인창·안전 사본) |
+| **되찾기** — [백업 파일로 되찾기](곧장 파일 고르기, 여러 파일이면 가장 최근) · [서버 백업에서 되찾기](서버 백업 카드) | `onRestoreFile()` / `relayRestoreFromCloud()` → 모두 `restoreLedger()`(비교 확인창·갈라진 장부 경고·안전 사본) |
+| **다른 기기로 옮기기** (beta.69) | `devmove-*` 동작 · meta `deviceMove` — 시작하면 이 기기는 새 기록을 적을 수 없고(`withTxLock`·`repo.apply`·직접 쓰기 막이 세 겹) 서버 쪽 변경도 막힌다(`DEVMOVE_SRV_ACTIONS`·`devMoveSrvBlocked()`). [옮겼어요 — 이 기기 지우기] / [옮기기 취소] |
 | (예전) 내 열쇠 백업 | `importKeyBackup()` — 읽기만. 만드는 버튼은 beta.55에서 없앰 |
 | 서버(클라우드) 원장 백업 | v2 `cloudBackupRun()` → `/api/ledger-backup/seg`(조각) + `/api/ledger-backup`(머리, `gen`) · 구서버 `cloudBackupRunV1()` |
 | 엑셀로 내보내기 | `exportCsvLedger()` — 이력 화면, 복원 불가 |

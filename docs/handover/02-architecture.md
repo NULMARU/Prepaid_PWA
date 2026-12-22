@@ -25,7 +25,7 @@
 
 ## 2. 데이터 흐름도
 
-### 2.1 자동 등록 — 「바로 보내기」(서버 경유)
+### 2.1 공공기관 명단 받기 — 「바로 보내기」(서버 경유)
 
 ```
  [공공기관 담당자(서무) 브라우저]                [중계 서버 + D1]              [음식점 PWA(기기)]
@@ -68,7 +68,7 @@
 - **미수령 72시간** 경과 시 서버가 `EXPIRED` 처리하고 암호문을 파기한다(`PENDING_TTL_MS`, cron + `/api/inbox` 이중 방어).
 - 처리 완료(APPROVED/REJECTED/EXPIRED) 요약은 **30일** 후 삭제(`RETENTION_TTL_MS`).
 
-### 2.2 자동 등록 — 「직접 전달」(서버 무보관)
+### 2.2 공공기관 명단 받기 — 「직접 전달」(서버 무보관)
 
 ```
  [담당자 웹] ──암호화──▶ .json 파일 / QR / 이메일 첨부 ──▶ [음식점 PWA]
@@ -78,7 +78,7 @@
 파일 객체는 `{v:1, type:'direct-transfer', restaurant_id, restaurant_name, institution, department, year_month, summary:{total_amount, member_count, batch_hash}, ciphertext}`
 (`agency-web/index.html`, 직접전달 생성부). 음식점 앱이 같은 복호화·`batch_hash` 대조를 수행한다.
 
-### 2.3 수동 등록 (회사·개인 선금)
+### 2.3 손님 등록 (회사·개인 선금)
 
 서버가 전혀 관여하지 않는다. 사장님이 앱에서 한 명씩 등록 / 빠른 등록 / CSV 불러오기로 직접 입력한다.
 
@@ -130,7 +130,7 @@
 
 | 대상 | 용도 | 실패 시 영향 | 비고 |
 |---|---|---|---|
-| Cloudflare Workers + D1 | 중계·저장 | 자동 등록 「바로 보내기」만 중단. 앱 자체·수동 등록·직접 전달은 정상 | **무료 플랜이 기본**, 한도 전에 단계표([09](09-open-items.md) F0)에 따라 운영자 부담 유료 전환 가능(불변식 6, 2026-12-10) |
+| Cloudflare Workers + D1 | 중계·저장 | 공공기관 명단 받기의 「바로 보내기」만 중단. 앱 자체·손님 등록·직접 전달은 정상 | **무료 플랜이 기본**, 한도 전에 단계표([09](09-open-items.md) F0)에 따라 운영자 부담 유료 전환 가능(불변식 6, 2026-12-10) |
 | Cloudflare Pages | 담당자 웹·홈페이지 | 해당 사이트 접속 불가 | |
 | GitHub Pages | 음식점 앱·문서 | 설치된 PWA는 SW 캐시로 계속 동작 | |
 | data.go.kr LOCALDATA 일반음식점 | 가게 검색 | 검색 불가 → 「직접 입력」 폴백 | 키는 `PUBLIC_API_KEY` secret |
