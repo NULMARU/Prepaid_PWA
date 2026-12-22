@@ -1738,7 +1738,7 @@ function relayRegistered(){return !!str(state.data.meta.restaurantId)}
 //   relayActive()   — 등록 가게의 배경 호출(새 명단 확인·서버 백업·통보·관할 치유). relayCanTalk() + 가게 번호 있음.
 // 화면은 serverState() 하나를 읽는다(I2~I4가 쓴다). 마지막 방벽은 relayFetch 입구(relayEnded()면 네트워크 없이 service_ended).
 // 고정 문구·값은 harness/service-stage.json과 글자까지 같아야 한다(정적 검사).
-const TERMS_VER='2026-12b';// 약관 판(2026-12b = 2026-12-19 시행: 책임 조항을 제5조 한 문장으로). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
+const TERMS_VER='2026-12c';// 약관 판(2026-12c: 요금·책임·서버 기능 종료 공지·알림 방법 문장 정리, 종료 뒤 주소 유지 항 삭제. 직전 2026-12b = 2026-12-19 시행: 책임 조항을 제5조 한 문장으로). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
 const SERVICE_STAGE='시범 운영 중';// I2(앱 정보·장부 지키기)·I3(동의 상자)가 쓴다
 const SERVICE_OPERATOR_LINE='개인이 무료로 운영하는 서비스예요.';// I2(앱 정보)가 쓴다
 const SERVER_MAY_STOP_NOTE='암호화된 서버 기능(명단 받기·서버 백업)은 사정에 따라 멈출 수 있어요. 그래도 장부는 이 기기에 그대로 남아요 — 백업 파일을 꼭 남겨 두세요.';// I2(장부 지키기)·I3(동의 상자 요약 ③)가 쓴다
@@ -1795,7 +1795,7 @@ const TERMS_TITLE_CHANGED='이용약관이 바뀌었어요',TERMS_TITLE_FIRST='�
 const TERMS_BODY_REG='바뀐 약관에 동의해야 암호화된 서버 기능(명단 받기·서버 백업)을 계속 쓸 수 있어요. 동의하기 전에도 이 기기의 장부는 그대로 쓸 수 있어요.';
 const TERMS_BODY_OTHER='바뀐 약관을 확인하고 동의해 주세요. 동의하기 전에도 장부는 그대로 쓸 수 있어요.';
 // 바뀐 점 한 줄(A1 §5.5의 세 줄을 한 문장으로 — 시행 날짜는 적지 않는다: 시험판 배포일이 곧 시행일이고 판마다 바뀐다).
-const TERMS_CHANGE_LINE='바뀐 점: 책임에 관한 조항을 제5조의 한 문장으로 줄였어요. 그 밖의 내용은 그대로예요.';
+const TERMS_CHANGE_LINE='바뀐 점: 요금(무료)·책임·서버 기능 종료 공지·알림 방법(홈페이지 게시) 조항의 문장을 고치고, 종료 뒤 앱 주소 유지에 관한 항을 뺐어요. 쓰는 방식의 이름도 앱에 맞췄어요.';
 // 2026-12-17(사용자 지시): 약관 쪽의 '바뀐 점 요약' 표를 없앴다 — [바뀐 점 자세히] 링크도 함께 뺐다. 바뀐 점은 위 한 줄, 전문은 동의 상자의 [이용약관 보기].
 const TERMS_LATER_TOAST='알겠어요. 동의하기 전까지 명단 받기·서버 백업은 멈춰 있어요 — 홈 위쪽 표시를 누르면 다시 볼 수 있어요.';
 // 저절로 뜰 때인가. 손님 인계(사장님 확인 → 사용 등록·증표)로 잠금을 푼 직후에는 state.termsHold가 서 있다(사용 등록 창이 열리기 전의 틈에 끼어들지 않게).
@@ -1808,7 +1808,7 @@ let termsAnswerBusy=false;
 async function termsLater(){if(termsAnswerBusy)return;termsAnswerBusy=true;try{state.data.meta.termsLaterVer=TERMS_VER;try{await repo.apply({meta:{termsLaterVer:TERMS_VER}})}catch(e){console.error('terms later save',e)}
 state.modal=null;render();if(termsRegBody())toast(TERMS_LATER_TOAST,6000)}finally{termsAnswerBusy=false}}
 function termsModalHtml(){const m=state.data.meta,changed=!!m.termsAgreedAt,chk=!!(state.modal&&state.modal.chk);
-return `<div class="modal-back"><div class="modal terms-modal"><h2 tabindex="-1" data-modal-focus>${changed?TERMS_TITLE_CHANGED:TERMS_TITLE_FIRST}</h2><p class="help terms-modal-body">${esc(termsRegBody()?TERMS_BODY_REG:TERMS_BODY_OTHER)}</p>${changed?`<p class="terms-change">${esc(TERMS_CHANGE_LINE)}</p>`:''}${termsAgreeBlockHtml('terms-toggle','termsChk',chk)}<div class="modal-actions terms-actions"><button class="btn" data-a="terms-later">나중에 할게요</button><button class="btn-primary" id="termsAgreeBtn" data-a="terms-agree">동의하고 계속</button></div></div></div>`}
+return `<div class="modal-back"><div class="modal terms-modal"><h2 tabindex="-1" data-modal-focus>${changed?TERMS_TITLE_CHANGED:TERMS_TITLE_FIRST}</h2><p class="help terms-modal-body">${esc(termsRegBody()?TERMS_BODY_REG:TERMS_BODY_OTHER)}</p>${changed?`<p class="terms-change">${esc(TERMS_CHANGE_LINE)}</p>`:''}${termsAgreeBlockHtml('terms-toggle','termsChk',chk,termsRegBody())}<div class="modal-actions terms-actions"><button class="btn" data-a="terms-later">나중에 할게요</button><button class="btn-primary" id="termsAgreeBtn" data-a="terms-agree">동의하고 계속</button></div></div></div>`}
 // ── 1.0(I2 화면): 서버 기능 상태를 말하는 문장은 이 함수 하나에서 만든다 — 홈 칩·[공공기관 명단 받기] 카드 요약·장부 지키기가 같은 말을 한다(설계 원칙 ③).
 //   pill = 홈 칩 글자, cls = 칩 색, act = 칩을 누르면 할 일(없으면 글자 칩), card = [공공기관 명단 받기] 카드 접힌 요약.
 function serverStateText(st){st=st||serverState();const m=state.data.meta,name=esc(m.relayStoreName||m.restaurantId||'');const blk=storeBlocked();
@@ -5081,7 +5081,7 @@ function setupStep3Html(){
 const on=state.enableCloud!==false;const em=typeof state.enableEmail==='string'?state.enableEmail:str(state.data.meta.contactEmail);
 return '<div class="setup"><div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 3 / 3</div><h1>연락처 · 서버 백업</h1><p>공공기관 담당자(서무)가 명단 파일을 보낼 곳이에요.<br>지금 몰라도 돼요 — 나중에 설정에서 등록할 수 있어요.</p></div><div class="card"><div class="form">'+(KAKAO_LINK_ENABLED?'<div class="field"><label for="setupContactKakao">카카오톡 오픈채팅 링크</label><input id="setupContactKakao" type="url" placeholder="https://open.kakao.com/o/..." value="'+esc(state.data.meta.contactKakaoLink||'')+'"></div><div class="meta" style="font-size:11px;margin-top:-6px">카카오톡 &gt; 오픈채팅 만들기에서 링크를 복사해 붙여넣으세요. 전화번호가 드러나지 않아요.</div>':'<div class="meta contact-lead" style="line-height:1.6">접수 이메일을 등록해 두면, 담당자 화면에 [이메일로 보내기] 버튼이 생겨요.</div>')+'<div class="field"><label for="setupContactEmail">접수 이메일</label><input id="setupContactEmail" type="email" placeholder="예: office@restaurant.com" value="'+esc(em)+'"></div><div class="meta contact-email-hint" style="font-size:11px;margin-top:-6px">가게용 이메일을 넣어 주세요. 담당자 화면에 보여요.</div></div></div>'
 // 서버 백업 선택 — 처음 값은 켜짐(권장). 끄면 [켜기] 뒤에도 장부가 서버로 올라가지 않는다(autoCloudBackup:false를 명시 저장).
-+'<div class="card enable-cloud-card"><label class="terms-row" for="enableCloudChk"><input type="checkbox" id="enableCloudChk" data-a="enable-cloud-toggle"'+(on?' checked':'')+'><span class="terms-text"><b>장부를 서버에도 암호화해 보관해요 (권장)</b></span></label><div class="meta" style="line-height:1.6">일주일에 한 번 자동으로 올라가요. 암호화돼 운영자도 볼 수 없어요. 꺼도 명단은 받을 수 있어요.</div></div>'
++'<div class="card enable-cloud-card"><label class="terms-row" for="enableCloudChk"><input type="checkbox" id="enableCloudChk" data-a="enable-cloud-toggle"'+(on?' checked':'')+'><span class="terms-text"><b>장부를 서버에도 암호화해 보관해요 (권장)</b></span></label><div class="meta" style="line-height:1.6">일주일에 한 번 자동으로 올라가요. 암호화돼 운영자도 볼 수 없어요. 꺼도 명단은 받을 수 있어요.</div><div class="meta enable-stop-note" style="line-height:1.6;margin-top:8px">'+esc(SERVER_MAY_STOP_NOTE)+'</div></div>'
 +'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn-primary" id="enableGoBtn" data-a="enable-go">켜기</button></div></div>'}
 // 1.0(I3, §3.2): '등록 없이' 마지막 화면 — 숫자 없는 "마지막 단계", 연락처 칸 없음, 동의 상자는 3/3과 같은 함수(같은 체크 칸·같은 이유 줄).
 //   쓰지 않는 문장: "인터넷을 전혀 쓰지 않아요"·"서버와 아무 연락도 하지 않아요"·"운영자는 우리 가게가 쓰는지 몰라요"(가게 찾기·앱 파일 받기는 오간다).
@@ -5089,23 +5089,24 @@ function setupLocalFinalHtml(){const agreed=!!state.setupTermsAgreed;
 return '<div class="setup"><div class="setup-head"><div class="setup-step">'+setupBrandHtml()+' · 마지막 단계</div><h1>약관 동의</h1></div>'
 +'<div class="card"><p class="setup-local-lead">장부(직원 이름·금액·서명·전화번호)는 이 기기 밖으로 나가지 않아요. 운영자도 볼 수 없어요.</p></div>'
 +'<div class="card banner warn setup-local-warn">그래서 이 기기가 고장 나거나 없어지면 장부도 함께 사라져요. 직원을 등록한 뒤 [백업 파일 만들기]로 백업 파일을 카톡·메일로 보내 두세요.</div>'
-+termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed)
++termsAgreeBlockHtml('setup-terms-toggle','setupTermsChk',agreed,false)
 +'<div class="setup-actions sticky"><button class="btn" data-a="setup-back2">이전</button><button class="btn-primary" id="setupLocalCompleteBtn" data-a="setup-local-complete">완료</button></div></div>'}
 
 // 이용약관·개인정보처리방침 동의 안내 블록 (온보딩·일회성 모달 공용). 링크는 새 탭(rel=noopener), 체크는 기본 미체크.
-function termsAgreeBlockHtml(action,chkId,checked){
+function termsAgreeBlockHtml(action,chkId,checked,withServer){
 // beta.55(C4): 예전에는 동의 전 [완료]·[나중에 하기]·[동의하고 계속]이 disabled였는데 겉보기는 살아 있는 버튼이라, 눌러도 아무 일이 없어
 //   "고장"으로 읽혔다. 이제 버튼은 늘 눌리고, 동의 전에 누르면 체크 칸 바로 아래(#<chkId>Why)에 이유가 남고 칸이 강조된다(render 없이 조각만).
 //   체크 줄 전체가 44px 이상 표적이다(글자를 눌러도 체크된다). 약관 링크는 따로 눌리는 표적이다.
 // 1.0(I3, §3.3): 위에 핵심 요약 ①~④(TERMS_SUMMARY_LINES — ③은 SERVER_MAY_STOP_NOTE와 같은 문장이라 따로 고지 줄을 두지 않는다),
 //   체크는 "위 내용과 이용약관에 동의"만, 개인정보처리방침은 '동의'가 아니라 '확인' 한 줄(개인정보보호위원회 해석 — A1 §5.4).
-return '<div class="card terms-card" id="'+chkId+'Card" style="border-color:var(--primary);background:var(--primary-glow,#eef5fb)">'+termsSummaryHtml()+'<label class="terms-row"><input type="checkbox" id="'+chkId+'" data-a="'+action+'"'+(checked?' checked':'')+'><span class="terms-text"><b>[필수] 위 내용과 이용약관에 동의합니다</b></span></label><div class="terms-links"><a href="'+TERMS_URL+'" target="_blank" rel="noopener">이용약관 보기</a></div><div class="terms-privacy">개인정보 처리는 <a href="'+PRIVACY_URL+'" target="_blank" rel="noopener">개인정보처리방침</a>에서 확인해 주세요.</div><div class="terms-why" id="'+chkId+'Why" role="alert" aria-live="assertive"></div></div>'}
+return '<div class="card terms-card" id="'+chkId+'Card" style="border-color:var(--primary);background:var(--primary-glow,#eef5fb)">'+termsSummaryHtml(withServer)+'<label class="terms-row"><input type="checkbox" id="'+chkId+'" data-a="'+action+'"'+(checked?' checked':'')+'><span class="terms-text"><b>[필수] 위 내용과 이용약관에 동의합니다</b></span></label><div class="terms-links"><a href="'+TERMS_URL+'" target="_blank" rel="noopener">이용약관 보기</a></div><div class="terms-privacy">개인정보 처리는 <a href="'+PRIVACY_URL+'" target="_blank" rel="noopener">개인정보처리방침</a>에서 확인해 주세요.</div><div class="terms-why" id="'+chkId+'Why" role="alert" aria-live="assertive"></div></div>'}
 // 동의 상자의 핵심 요약(A1 최종안 §5.1). 각 줄은 [굵은 앞 구절, 나머지]. ③은 SERVER_MAY_STOP_NOTE를 첫 문장에서 나눈 것이라 글자가 늘 같다.
 //   ④의 둘째 문장(사용자 결정 2026-12-17): 예전 "고의·중대한 과실이 없으면 손해를 책임지지 않아요"는 법률 용어였고 차갑게 읽혔다 —
 //   사장님의 행동(백업)으로 이어지는 말로. 약관의 책임 문장은 같은 날 제5조 ③ 한 줄로 줄였다(제10조 삭제).
 const TERMS_SUMMARY_TITLE='밥장부를 쓰기 전에 꼭 알아 두세요';
 const TERMS_SUMMARY_LINES=[['돈은 앱과 운영자를 거치지 않아요.','선금·환불·분쟁은 가게와 기관·손님 사이의 일이에요.'],['장부는 이 기기에 저장돼요.','운영자는 장부를 볼 수 없어요.'],(function(s){const k=s.indexOf('. ');return k>0?[s.slice(0,k+1),s.slice(k+2)]:['',s]})(SERVER_MAY_STOP_NOTE),['','장부 기록은 세무·법적 증빙을 보증하지 않아요. 무료로 드리는 도구라, 백업을 하지 않아 잃은 장부는 운영자가 되찾아 드리거나 물어 드릴 수 없어요.']];
-function termsSummaryHtml(){return '<div class="terms-sum"><div class="terms-sum-title">'+esc(TERMS_SUMMARY_TITLE)+'</div><ul>'+TERMS_SUMMARY_LINES.map(function(l,i){return '<li><span class="terms-num">'+'①②③④'.charAt(i)+'</span><span>'+(l[0]?'<b>'+esc(l[0])+'</b> ':'')+esc(l[1])+'</span></li>'}).join('')+'</ul></div>'}
+// L7(사용자 실기기 점검 2026-12-22): ③(서버 기능이 멈출 수 있어요)은 서버 기능 이야기를 하는 자리(withServer — 다시 동의 창의 등록 가게)에만. 그 밖에는 ③을 빼고 번호를 ①②③으로 이어 붙인다.
+function termsSummaryHtml(withServer){return '<div class="terms-sum"><div class="terms-sum-title">'+esc(TERMS_SUMMARY_TITLE)+'</div><ul>'+TERMS_SUMMARY_LINES.filter(function(l,i){return withServer||i!==2}).map(function(l,i){return '<li><span class="terms-num">'+'①②③④'.charAt(i)+'</span><span>'+(l[0]?'<b>'+esc(l[0])+'</b> ':'')+esc(l[1])+'</span></li>'}).join('')+'</ul></div>'}
 // 동의 없이 버튼을 눌렀을 때 — 이유 한 줄 + 칸 강조 + 그 칸으로 스크롤(조각만 고친다).
 function showTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card');if(why)why.textContent='☝ 위 칸에 체크해 약관에 동의해 주세요. 동의해야 계속할 수 있어요.';if(card){card.classList.add('terms-need');try{card.scrollIntoView({block:'center',behavior:'smooth'})}catch(e){}}}
 function clearTermsNeeded(chkId){const why=qs(chkId+'Why'),card=qs(chkId+'Card');if(why)why.textContent='';if(card)card.classList.remove('terms-need')}

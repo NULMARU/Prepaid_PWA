@@ -17,7 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TARGETS = ['docs/terms.html', 'docs/terms-2026-07.html', 'docs/privacy.html', 'homepage/index.html', 'CHANGELOG.md'];
+const TARGETS = ['docs/terms.html', 'docs/terms-2026-07.html', 'docs/terms-2026-12b.html', 'docs/privacy.html', 'homepage/index.html', 'CHANGELOG.md'];
 const RE_ISO = /(\d{4})-(\d{2})-\[ \]/g;
 const RE_KO = /(\d{4})년 (\d{1,2})월 \[ \]일/g;
 

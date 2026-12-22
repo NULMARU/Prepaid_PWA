@@ -196,7 +196,7 @@ await R.scenario('cloud-restore', async () => {
   async function run(label, b, isNew) {
     const relay = newRelay(); const d = await dev('cr-' + label, { base: b, relay, clockAt: NOW - 2 * F.DAY }); const { page } = d;
     if (isNew) { await F.pickStoreBySearch(page, b, F.SHOP, 0, F.SHOP); await F.finishRegBranch(page); } else await baselineRegister(page, b, F.SHOP);
-    await F.dismissGuide(page); await F.putMeta(page, F.v1Seed()); await F.reloadUnlock(page);
+    await F.dismissGuide(page); await F.putMeta(page, F.v1Seed(isNew ? {} : { termsAgreedVer: F.termsVerOfFile(baseHtml) })); await F.reloadUnlock(page);
     await F.addEmployee(page); await F.backupNowFile(d, F.PW); await F.sleep(500);
     const i0 = d.api.length; const out = { label };
     await F.goSettings(page);

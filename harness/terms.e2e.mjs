@@ -71,9 +71,17 @@ async function unlockRaw(page) {
   if (await page.locator('[data-a="lock-to-pin"]').count()) { await page.locator('[data-a="lock-to-pin"]').click(); await page.waitForSelector('[data-a="pin-key"]'); }
   await F.typePin4(page); await F.awaitUnlocked(page); await F.sleep(500);
 }
-function boxChecks(txt, label) {
-  ok(['①', '②', '③', '④'].every(c => txt.includes(c)) && !txt.includes('⑤'), `${label} 핵심 요약 ①~④ 네 줄`);
-  ok(txt.includes(F.STAGE.serverMayStopNote), `${label} 요약 ③ = SERVER_MAY_STOP_NOTE("${F.STAGE.serverMayStopNote.slice(0, 24)}…")`);
+// withServer: 서버 기능 이야기를 하는 자리(다시 동의 창의 등록 가게)만 ③ "서버 기능이 멈출 수 있어요"를 둔다. 그 밖(처음 설정·이 기기에서만 쓰는 가게 등)은 세 줄 ①②③(번호는 이어 붙임) — L7, 사용자 실기기 점검 2026-12-22.
+function boxChecks(txt, label, withServer = false) {
+  if (withServer) {
+    ok(['①', '②', '③', '④'].every(c => txt.includes(c)) && !txt.includes('⑤'), `${label} 핵심 요약 ①~④ 네 줄`);
+    ok(txt.includes(F.STAGE.serverMayStopNote), `${label} 요약 ③ = SERVER_MAY_STOP_NOTE("${F.STAGE.serverMayStopNote.slice(0, 24)}…")`);
+    ok(/④ 장부 기록은 세무·법적 증빙을 보증하지 않아요/.test(txt), `${label} 요약 ④가 증빙 줄`);
+  } else {
+    ok(['①', '②', '③'].every(c => txt.includes(c)) && !txt.includes('④') && !txt.includes('⑤'), `${label} 핵심 요약 ①~③ 세 줄(번호 이어 붙임)`);
+    ok(!txt.includes(F.STAGE.serverMayStopNote) && !txt.includes('사정에 따라 멈출 수 있어요') && !txt.includes('암호화된 서버 기능'), `${label} 서버 기능 안내(③ 멈출 수 있어요)가 없다`);
+    ok(/③ 장부 기록은 세무·법적 증빙을 보증하지 않아요/.test(txt), `${label} 요약 ③이 증빙 줄(④였던 것이 올라옴)`);
+  }
   // 2026-12-17(사용자 결정): ④의 둘째 문장은 "손해를 책임지지 않아요"라고 하지 않고, 법률 용어 없이 '백업'이라는 행동으로 잇는다.
   ok(txt.includes('장부 기록은 세무·법적 증빙을 보증하지 않아요.') && txt.includes('무료로 드리는 도구라, 백업을 하지 않아 잃은 장부는 운영자가 되찾아 드리거나 물어 드릴 수 없어요.'), `${label} 요약 ④ = 증빙 비보증 + "백업을 하지 않아 잃은 장부는 … 물어 드릴 수 없어요"`);
   ok(!/중대한 과실|고의/.test(txt) && !txt.includes('손해를 책임지지 않아요'), `${label} 요약에 법률 용어(고의·중대한 과실)와 "손해를 책임지지 않아요"가 없다`);
@@ -91,7 +99,7 @@ await R.scenario('box', async () => {
   await d.page.waitForSelector('#setupLocalName'); await d.page.fill('#setupLocalName', F.SHOP); await d.page.click('[data-a="setup-local-name-next"]');
   await d.page.waitForSelector('#setupTermsChk');
   const txt = (await d.page.locator('.setup').innerText()).replace(/\s+/g, ' ');
-  boxChecks(txt, '마지막 단계');
+  boxChecks(txt, '마지막 단계', false);
   // 2026-12-17(사용자 지시): 처음 설정 내내 이름과 꼬리표가 함께 보인다(단계 표시 줄) — 예전에는 환영 화면을 지나면 홈에 가서야 보였다.
   const stepTxt = (await d.page.locator('.setup-step').first().innerText()).replace(/\s+/g, ' ');
   ok(stepTxt.includes('밥장부') && stepTxt.includes(F.STAGE.brandTag) && stepTxt.includes('마지막 단계') && await d.page.locator('.setup-step .brand-tag').count() === 1, `마지막 단계 줄에 이름과 꼬리표 — "${stepTxt}"`);
@@ -111,7 +119,7 @@ await R.scenario('box', async () => {
   await e.page.waitForSelector('#setupLocalName');
   await e.page.fill('#setupLocalName', F.SHOP); await e.page.click('[data-a="setup-local-name-next"]');
   await e.page.waitForSelector('[data-a="setup-local-complete"]', { timeout: 5000 }).catch(() => {});
-  boxChecks((await e.page.locator('.setup').innerText()).replace(/\s+/g, ' '), "마지막 화면(다시)");
+  boxChecks((await e.page.locator('.setup').innerText()).replace(/\s+/g, ' '), "마지막 화면(다시)", false);
   const c0 = e.dialogs.length;
   await e.page.click('[data-a="setup-local-complete"]'); await F.sleep(400);
   ok((await e.page.locator('[data-a="pin-key"]').count()) === 0 && e.dialogs.length === c0, "마지막 화면: 체크하지 않고 [완료]를 누르면 넘어가지 않고 기본 팝업도 없다(이유 줄)");
@@ -135,7 +143,7 @@ await R.scenario('later', async () => {
     ok(w.includes(T.titleChanged), `§6 제목 "${T.titleChanged}"(동의 이력 있음)`);
     ok(w.includes(T.bodyReg), '§6 본문(등록 가게) 문장');
     ok(!w.includes(T.detail) && !/바뀐 점 보기/.test(w), `§6 [${T.detail}] 링크는 없다(2026-12-17 — 약관 쪽의 바뀐 점 표를 없앴다)`);
-    boxChecks(w, '다시 동의 창');
+    boxChecks(w, '다시 동의 창(등록 가게)', true);
     ok((await termsWin(page).locator('[data-a="terms-later"]').count()) === 1 && /나중에 할게요/.test(await termsWin(page).locator('[data-a="terms-later"]').innerText()), '§6 [나중에 할게요](terms-later) — 막는 창이 아니다');
     const ag = termsWin(page).locator('[data-a="terms-agree"]');
     ok(/동의하고 계속/.test(await ag.innerText()) && /btn-primary/.test((await ag.getAttribute('class')) || ''), '§6 [동의하고 계속](terms-agree, 진한 버튼)');
@@ -311,6 +319,7 @@ await R.scenario('local', async () => {
   if (shown) {
     const w = (await termsWin(d.page).innerText()).replace(/\s+/g, ' ');
     ok(w.includes(T.bodyOther) && !w.includes(T.bodyReg), "§6 본문은 '그 밖' 문장(서버 기능 말 없음)");
+    boxChecks(w, '다시 동의 창(이 기기에서만 쓰는 가게)', false);
     await termsWin(d.page).locator('[data-a="terms-later"]').click().catch(() => {}); await F.sleep(400);
     ok(!(await F.toastText(d.page)).includes('명단 받기·서버 백업은 멈춰'), '§6 등록하지 않은 가게에는 "멈춰 있어요" 토스트를 띄우지 않는다');
   }

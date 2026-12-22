@@ -315,6 +315,7 @@ await R.scenario('b', async () => {
   const t3 = await setupText(page);
   ok((await page.locator('.setup-step').innerText()).trim() === T.enableTitle + ' · 3 / 3', '3/3 머리글');
   ok((await page.locator('#setupTermsChk, .terms-card').count()) === 0 && !t3.includes('이용약관에 동의'), '3/3에 약관 동의 상자가 없다(이미 동의)');
+  ok(t3.includes(F.STAGE.serverMayStopNote) && (await page.locator('.enable-stop-note').count()) === 1, `3/3에 서버 기능 안내 한 줄(SERVER_MAY_STOP_NOTE 그대로) — 서버 기능을 쓰기 시작하는 자리(L7)`);
   const cb = page.locator('#enableCloudChk');
   ok((await cb.count()) === 1 && (await cb.isChecked()) && t3.includes(T.cloudLine) && t3.includes(T.cloudSub), `3/3 체크 줄 "${T.cloudLine}"은 처음 켜져 있고 설명 한 줄이 있다 — ${JSON.stringify(t3.slice(0, 300))}`);
   const pb = page.locator('.setup .btn-primary');
@@ -361,7 +362,10 @@ await R.scenario('c', async () => {
   const added = kCur.filter(k => !kOld.includes(k)), removed = kOld.filter(k => !kCur.includes(k));
   okNow(JSON.stringify(added) === JSON.stringify(['autoCloudBackup']) && removed.length === 0, `(c) 저장 meta 키: 더한 것은 autoCloudBackup 하나뿐(허용: ${ALLOWED_DIFF.autoCloudBackup}) — 더함 ${JSON.stringify(added)} / 뺌 ${JSON.stringify(removed)}`);
   const SAME = ['setupComplete', 'shopName', 'shopAddr', 'shopTel', 'orgName', 'departments', 'restaurantId', 'relayStoreName', 'storeAddr', 'storeRegisterPending', 'storeRegisterBlocked', 'welcomeSeen', 'relayServer', 'termsAgreedVer', 'contactEmail', 'contactKakaoLink'];
-  const diffV = SAME.filter(k => JSON.stringify(old.meta[k]) !== JSON.stringify(cur.meta[k]));
+  // 약관 판이 다른 기준 앱은 자기 판(TERMS_VER)을 저장한다 — 각 앱은 자기 판에 동의한 값을 쓰는 것이 같은 일이다(L7, 판 2026-12c).
+  const baseTV = F.termsVerOfFile(baseHtml);
+  okNow(old.meta.termsAgreedVer === baseTV && cur.meta.termsAgreedVer === F.TERMS_VER, `(c) 약관 동의 판: 기준 앱은 자기 판(${baseTV}), 지금 앱은 지금 판(${F.TERMS_VER})을 저장한다 — ${old.meta.termsAgreedVer} / ${cur.meta.termsAgreedVer}`);
+  const diffV = SAME.filter(k => k !== 'termsAgreedVer').filter(k => JSON.stringify(old.meta[k]) !== JSON.stringify(cur.meta[k]));
   okNow(diffV.length === 0, `(c) 정해진 값(가게·부서·등록 상태·약관 판·연락처)이 같다 — 다름 ${diffV.map(k => `${k}:${JSON.stringify(old.meta[k])}→${JSON.stringify(cur.meta[k])}`).join(', ')}`);
   okNow(cur.meta.autoCloudBackup === true, '(c) 새 앱은 서버 백업 체크(켜짐)를 autoCloudBackup:true로 명시 저장한다');
   const common = kOld.filter(k => !SAME.includes(k) && kCur.includes(k));

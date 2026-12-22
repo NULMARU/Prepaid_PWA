@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="단체 손님·직원 식대 선입금을 종이 장부 없이 폰으로 기록하는 무료 도구. 결제앱이 아닙니다. 음식점 사장님·공공기관 담당자(서무)·직원 모두 가입 없이 바로 시작하세요.">
+<meta name="description" content="단체 손님·직원 식대 선입금을 종이 장부 없이 폰으로 기록하는 무료 도구. 결제앱이 아닙니다. 음식점 사장님·공공기관 담당자(서무)·손님 모두 가입 없이 바로 시작하세요.">
 <link rel="canonical" href="https://bapjangbu.com/">
 <link rel="icon" href="img/bapjangbu-mascot.png" type="image/png" sizes="512x512">
 <link rel="apple-touch-icon" href="img/bapjangbu-mascot.png">
@@ -26,7 +26,7 @@
 </head><body>
 <a class="skip" href="#main">본문으로 바로 가기</a>
 <!-- 공지 한 줄 — 공지가 없을 때는 이 블록(<aside class="notice"> … </aside>)을 통째로 지운다. 닫기 버튼은 두지 않는다. -->
-<aside class="notice" aria-label="공지"><div class="wrap"><p>이용약관이 바뀌었어요(2026년 12월 19일 시행) — <a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관 보기</a></p></div></aside>
+<aside class="notice" aria-label="공지"><div class="wrap"><p>이용약관과 개인정보처리방침이 바뀌었어요(2026년 12월 22일 시행) — <a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관 보기</a> · <a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침 보기</a></p></div></aside>
 <!-- 공지 끝 -->
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html" aria-label="밥장부 홈"><img src="img/bapjangbu-mascot.png" alt="" width="40" height="40">밥장부<span class="brand-tag">(베타)</span></a>
@@ -38,12 +38,12 @@
 <div class="hero-text">
 <p class="hero-brand">밥장부<span class="brand-tag">(베타)</span></p>
 <h1 id="hero-title">우리 가게 식대 장부,<br>폰·태블릿으로.</h1>
-<p class="lead">공공기관이나 회사가 미리 낸 직원 식대(선금)를 종이 장부 대신 가게 태블릿에 적어요.</p>
 <p class="plain"><b>무료이고, 가입 없이 바로 써요.</b> 결제앱이 아닙니다. 돈은 앱을 거치지 않아요.</p>
+<p class="lead">개인 손님, 공공기관이나 회사가 미리 낸 직원 식대(선금)를 종이 장부 대신 가게 태블릿에 적어요.</p>
 <ul class="start" aria-label="내 역할에 맞게 시작하기">
 <li><p><b>음식점 사장님</b><br>가게 태블릿에 장부를 써요. 처음 열면 홈 화면에 추가해 주세요.</p><a class="btn btn-main" href="https://app.bapjangbu.com/" target="_blank" rel="noopener">음식점 앱 열기</a></li>
 <li><p><b>공공기관 담당자(서무)</b><br>직원 명단과 금액을 음식점에 보내요.</p><a class="btn" href="https://agency.bapjangbu.com" target="_blank" rel="noopener">담당자 웹 열기</a></li>
-<li><p><b>직원</b><br>내 폰에 따로 적어 두는 밥장부 개인용 앱(개인 기록장)이에요. 직원·손님 누구나 쓸 수 있어요.</p><a class="btn" href="https://staff.bapjangbu.com/" target="_blank" rel="noopener">개인용 앱 열기</a></li>
+<li><p><b>손님</b><br>내 폰에 따로 적어 두는 밥장부 개인용 앱(개인 기록장)이에요. 직원·손님 누구나 쓸 수 있어요.</p><a class="btn" href="https://staff.bapjangbu.com/" target="_blank" rel="noopener">개인용 앱 열기</a></li>
 </ul>
 <p class="small">세 곳 모두 새 탭으로 열려요.</p>
 </div>
@@ -69,14 +69,20 @@
 </div>
 <div class="use-more">
 <div class="aside">
+<h3>처음에는 이 기기에서만 써요</h3>
+<p>가게 이름만 적으면 바로 시작해요. 가게를 찾거나 등록하는 절차는 없어요. 손님 이름과 받은 선금은 설정의 [손님 등록]에서 사장님이 직접 적어요. 한 명씩 적어도 되고, 엑셀 명단으로 한 번에 올려도 돼요.</p>
+<p><a class="go" href="help.html#local-only">이 기기에서만 쓰기 자세히 보기</a></p>
+</div>
+
+<div class="aside">
 <h3>공공기관 명단은 이렇게 들어와요</h3>
-<p>공공기관 담당자(서무)가 직원 이름과 금액을 보내면, 암호화된 명단이 그 음식점 앱으로만 와요. 돈은 앱 밖에서 따로 받고, 사장님이 입금을 확인한 뒤 명단을 받아요.</p>
+<p>공공기관 명단 받기는 필요한 가게만 켜는 선택 기능이에요. 설정에서 [공공기관 명단 받기 켜기]를 눌러 우리 가게를 등록하면, 공공기관 담당자(서무)가 보낸 직원 이름과 금액이 암호화되어 그 음식점 앱으로만 와요. 돈은 앱 밖에서 따로 받고, 사장님이 입금을 확인한 뒤 명단을 받아요.</p>
 <p><a class="go" href="help.html#try">시작부터 식사까지, 5단계 순서 보기</a></p>
 </div>
 
 <div class="aside">
 <h3>장부는 가게 태블릿 안에 있어요</h3>
-<p>그래서 따로 보관해 두어야 해요. 설정의 [백업 파일]에서 [백업 파일 만들기]를 누르면, 암호를 건 백업 파일을 카톡·메일로 보내거나 기기에 둘 수 있어요. 기기에 둔 파일은 기기가 고장 나면 함께 사라지니 폰이나 USB로 옮겨 두세요.</p>
+<p>그래서 따로 보관해 두어야 해요. 설정의 [백업 파일]에서 [백업 파일 만들기]를 누르면, 암호를 건 백업 파일을 카톡·메일로 보내거나 기기에 둘 수 있어요. 기기에 둔 파일은 기기가 고장 나면 함께 사라지니 폰이나 USB로 옮겨 두세요. 일주일에 한 번, 잠금을 풀 때 “백업 파일을 만들 때가 됐어요” 창이 알려 드려요.</p>
 <p><a class="go" href="https://app.bapjangbu.com/docs/manual-restaurant.html#backup" target="_blank" rel="noopener">백업하는 방법 보기</a></p>
 </div>
 </div>
@@ -89,7 +95,7 @@
 <ul class="links">
 <li><a href="https://app.bapjangbu.com/docs/manual-restaurant.html" target="_blank" rel="noopener">음식점 사장님 안내서</a><span>가게 장부 쓰기</span></li>
 <li><a href="https://app.bapjangbu.com/docs/manual-agency.html" target="_blank" rel="noopener">공공기관 담당자(서무) 안내서</a><span>명단 보내기</span></li>
-<li><a href="https://app.bapjangbu.com/docs/manual-staff.html" target="_blank" rel="noopener">직원 안내서</a><span>식사 기록하기</span></li>
+<li><a href="https://app.bapjangbu.com/docs/manual-staff.html" target="_blank" rel="noopener">손님·직원 안내서</a><span>식사 기록하기</span></li>
 <li><a href="https://app.bapjangbu.com/docs/guest-tablet-guide.html" target="_blank" rel="noopener">태블릿 옆에 두는 손님 안내문</a><span>A4 한 장</span></li>
 </ul>
 </div></section>

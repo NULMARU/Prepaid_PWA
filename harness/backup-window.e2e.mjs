@@ -534,7 +534,7 @@ await R.scenario('compare', async () => {
     const d = await dev('cmp-' + label, { base: b, relay, clockAt: T0 }); const { page } = d;
     if (isNew) { await F.pickStoreBySearch(page, b, F.SHOP, 0, F.SHOP); await F.finishRegBranch(page); } else await baselineRegister(page, b, F.SHOP);
     await F.dismissGuide(page);
-    await F.putMeta(page, F.v1Seed()); await F.reloadUnlock(page);
+    await F.putMeta(page, F.v1Seed(isNew ? {} : { termsAgreedVer: F.termsVerOfFile(baseHtml) })); await F.reloadUnlock(page);
     await F.addEmployee(page);
     const empId = (await F.readDb(page)).employees[0].id;
     await F.backupNowFile(d, F.PW);         // 서버 + 암호 건 내 보관 파일(이 기기에 저장)

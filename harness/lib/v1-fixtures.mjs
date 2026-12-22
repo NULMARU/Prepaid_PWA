@@ -34,6 +34,8 @@ export async function startStatic(appHtml) {
   return { srv, base: 'http://127.0.0.1:' + srv.address().port + '/' };
 }
 // 비교 기준 앱(beta.65 라이브 태그)의 index.html을 스크래치로 꺼낸다 — git은 읽기만(show).
+// 앱 파일(경로)의 약관 판 — 판이 다른 비교 기준 앱에는 그 앱의 판에 동의한 장부를 줘야 약관 창이 화면을 막지 않는다(L7, 판 2026-12c).
+export const termsVerOfFile = f => (String(readFileSync(f, 'utf8')).match(/const TERMS_VER='([^']*)'/) || [])[1];
 export function baselineHtml(tag = process.env.BASELINE_TAG || 'live-beta65') {
   if (process.env.BASELINE_HTML) return process.env.BASELINE_HTML;
   const dir = join(tmpdir(), 'bapjangbu-v1-baseline'); mkdirSync(dir, { recursive: true });
