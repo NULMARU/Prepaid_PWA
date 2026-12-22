@@ -45,7 +45,7 @@
 ## 검증·개발 명령
 
 ```bash
-bash harness/verify-all.sh          # 원터치 전체 검증(로컬 9 + 라이브 5 + 3앱 접속 + 가게 색인 기준일) — 18/18 기대(1.0 화면 e2e 5종·담당자 웹·대시보드 7종·색인 도구·정적·링크·갱신 보존 포함). 공공데이터가 느린 날은 공공API 3항목이 '참고'(실패로 세지 않음)
+bash harness/verify-all.sh          # 원터치 전체 검증(로컬 9 + 라이브 5 + 3앱 접속 + 가게 색인 기준일) — 18/18 기대(1.0 화면 e2e 8종(mode·settings·backup-window·devmove·terms·server-gone·inbox-check·hold)·담당자 웹·대시보드 7종·색인 도구·정적·링크·갱신 보존 포함). 공공데이터가 느린 날은 공공API 3항목이 '참고'(실패로 세지 않음)
 VERIFY_LOCAL_ONLY=1 bash harness/verify-all.sh   # 로컬 묶음 9항목만 — [2]의 라이브 스모크는 라이브 서버에 진단용 가게를 등록·해제하므로(쓰기) 배포 전 점검은 이것으로
 node harness/prepaid.e2e.js         # 음식점 앱 Playwright e2e (전 기능 시나리오). E2E_ONLY=beta55|beta55b|beta55c(70·63·107) · beta60a~beta60e(53·36·64·19·21) · beta61a(월별 46)·beta61b(부서 이동 81) · beta62(서명 서버 백업 51) · secap(보안 23)으로 블록만
 node harness/phase2.e2e.mjs         # 서버 하니스 — 메모리 store + node:sqlite D1 어댑터로 실제 SQL(1,431 검증 — 2026-12 보안 묶음·카페/빵집 조회·종료판·옛 앱 호환 포함)
@@ -75,7 +75,7 @@ node harness/install.e2e.mjs        # 홈 화면에 추가 안내(안드로이�
 node harness/sw.e2e.mjs             # 서비스워커 실제 등록: 서버가 5xx를 줄 때 캐시 화면으로 대신 12, beta.60
 node harness/phase2.migrate.mjs     # 옛 라이브 스키마(live-beta59·62·65 태그) 위에 마이그레이션 문장을 한 문장씩 → 새 서버로 옛·새 호출 69([다] = live-beta65 + 2026-12)
 node harness/app-smoke.mjs          # 앱 기동 스모크 — 첫 화면·콘솔 오류 0(CI 게이트)
-bash harness/upgrade-check.sh       # 갱신 보존: 최신 live-v* 태그(없으면 live-beta*) 앱으로 만든 장부를 작업 트리 앱이 여는지(2모드, beta.68→69 30/30(2모드) — 약관 판이 같으면 동의 창이 뜨지 않음(T1b), 판이 다르면 한 번·[나중에] 뒤 장부 그대로)
+bash harness/upgrade-check.sh       # 갱신 보존: 최신 live-v* 태그(없으면 live-beta*) 앱으로 만든 장부를 작업 트리 앱이 여는지(2모드, beta.68→69 27/27·30/30 — 약관 판이 같으면 동의 창이 뜨지 않음(T1b), 판이 다르면 한 번·[나중에] 뒤 장부 그대로)
 node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검증 포함 — 라이브에 진단용 가게를 등록·해제한다)
 ```
 
@@ -438,7 +438,7 @@ node harness/phase2.live.mjs <URL>  # 배포 서버 스모크(인증 강제 검�
   (f) **되찾기는 둘로**([백업 파일로 되찾기] 곧장 파일 고르기·여러 파일이면 가장 최근 / [서버 백업에서 되찾기]) — 복구 화면은 파일 하나·한 번 그대로. **갈라진 장부는 거래 id의 차집합**으로 센다(id 없는 옛 파일은 건너뜀).
   (g) **[다른 기기로 옮기기]** — `deviceMove`(기기 전용 새 키 하나). 기록 막이 세 겹 + 손님 화면에 요청 입구 없음 + 서버 업로드 중단 + 되찾기 버튼 쪽 막이(`restoreLedger` 안은 아님). 적대 검증이 **옮기는 중에도 [서버 백업 지우기]·빨간 [자동 등록 중단]·켜기가 새 기기의 등록·서버 백업을 바꾼다**는 것을 잡아 서버 쪽 변경 14개 동작을 막았다(`DEVMOVE_SRV_ACTIONS` + `devMoveSrvBlocked()` — `relayStop()`·`fullReset()` 본문은 그대로). 잠금 화면의 비밀번호 분실 복구 > 파일 되찾기는 옮기는 중에도 된다(일부러).
 - **하니스**: 신설 `settings.e2e.mjs`(78)·`backup-window.e2e.mjs`(155)·`devmove.e2e.mjs`(291), `mode.e2e.mjs`를 새 계약으로 다시 씀(304 — 켜기 결과는 `live-beta68`의 명단 받기 갈래와 저장 값·요청 순서 비교), 옛 글자→새 글자 표 `lib/lf3-terms.mjs`, 처음 설정을 지나는 하니스 전부를 새 첫 화면으로(`finishLocalByName`·`setupThenEnable`).
-  migrate 188·unregistered 33·terms 129·hold 158·install 278·server-gone 167·inbox-check 52·dongsearch 220·backup-pass 60·responsive 6,886·갱신 보존 beta.68→69 30/30(2모드).
+  migrate 188·unregistered 33·terms 129·hold 158·install 278·server-gone 167·inbox-check 52·dongsearch 220·backup-pass 60·responsive 6,886·갱신 보존 beta.68→69 27/27·30/30(2모드).
 - **영향 범위**: `index.html`·`sw.js`(캐시 이름), 안내서(사장님 짧은 안내서·참조 안내서·PDF 3쪽·설정 화면 그림 2장)·홈페이지 도움말·README·인수 문서·현장 점검표·담당자 웹·운영 대시보드의 글자(CSP 해시). 서버·DB·약관·방침·`manifest.json` 무변경.
 - **남은 것**: 실기기(아이폰·태블릿)에서 처음 설정·주 1회 창·옮기기, 약관 본문의 옛 이름 맞추기(09 A6), 09 D19(참고로 그대로 둔 것). **배포 확인 줄은 배포 뒤에 적는다.**
 
