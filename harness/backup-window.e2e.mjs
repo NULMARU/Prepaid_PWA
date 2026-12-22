@@ -660,6 +660,65 @@ await R.scenario('multi', async () => {
   await d.ctx.close();
 });
 
+// ══ multi2: L6 — 여러 파일을 고를 때 이 기기에서 열 수 있는 파일(암호 건·암호 없는 장부)을 먼저 ══
+//   잠긴 파일(되돌리기 전 안전 사본 등)이 시각이 더 새것이어도 먼저 뽑히지 않는다. 그런 파일이 하나도 없을 때만 잠긴 파일 가운데 가장 최근 것.
+//   잠긴 파일은 겉(type·exportedAt)만 같은 모양으로 만든다 — 고르는 쪽은 겉만 읽는다. 건너뛴 것이 있으면 비교 창 첫 줄에 알린다.
+await R.scenario('multi2', async () => {
+  const bufOf = (name, text) => ({ name, mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
+  const mk = d0 => d0.page;
+  const d = await localDev('multi2', T0 + DAY); const { page } = d;
+  await F.unlock(page, { keepAsk: true });
+  await page.clock.setSystemTime(T0 + 2 * DAY);
+  const b = await F.backupNowFile(d, F.PW);
+  const pass = b.file.text;
+  okNow(!!b.file, '준비: 암호 건 백업 파일');
+  const locked = (at, tag) => JSON.stringify({ type: 'prepaid-locked-backup', exportedAt: at, tag });
+  const NAME = '안전<b>굵게</b>.json';
+  // ① 새 기기: [암호 건 파일(옛 시각) + 잠긴 파일(새 시각)] → 암호 칸이 나오고 되찾기가 끝까지 간다
+  const fresh = await dev('multi2-fresh', { clockAt: T0 + 5 * DAY, relay: newRelay() }); const fp = fresh.page;
+  await fp.goto(base + '?e2e=1', { waitUntil: 'load' });
+  await fp.waitForSelector('[data-a="setup-welcome-start"], #setupLocalName', { timeout: 15000 });
+  if (await fp.locator('[data-a="setup-welcome-start"]').count()) await fp.click('[data-a="setup-welcome-start"]');
+  await fp.waitForSelector('#setupLocalName');
+  const [ch] = await Promise.all([fp.waitForEvent('filechooser', { timeout: 8000 }), fp.click('[data-a="welcome-restore"]')]);
+  await ch.setFiles([bufOf(NAME, locked(T0 + 4 * DAY, 'L')), bufOf('암호건.json', pass)]);
+  const askedPass = await fp.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false);
+  ok(askedPass, '§L6 ① 새 기기: 암호 건 파일(옛 시각)과 잠긴 파일(새 시각)을 함께 고르면 백업 암호 칸이 나온다(잠긴 파일이 뽑히지 않는다)');
+  if (askedPass) { await fp.fill('#keyPass1', F.PW); await fp.click('[data-a="pass-ok"]'); }
+  const gotCompare = await fp.waitForSelector('.choice-modal [data-val="go"]', { timeout: 20000 }).then(() => true, () => false);
+  let ct = gotCompare ? await F.choiceText(fp) : '';
+  const html1 = gotCompare ? await fp.locator('.choice-modal').innerHTML() : '';
+  ok(gotCompare && ct.includes('고른 2개 중 가장 최근 파일: 암호건.json') && ct.includes('잠긴 안전 사본 1개는 빼고 골랐어요.'), `§L6 ① 비교 창 첫 줄에 고른 파일과 "잠긴 안전 사본 1개는 빼고 골랐어요." — ${JSON.stringify(ct.slice(0, 170))}`);
+  if (gotCompare) { await F.pickVal(fp, 'go'); ok(await fp.waitForSelector('.choice-modal [data-val="ok"]', { timeout: 20000 }).then(() => true, () => false), '§L6 ① 되찾기가 끝까지 간다([이 백업으로 되돌리기] 뒤 완료 창)'); }
+  await page.clock.setSystemTime(T0 + 6 * DAY); // 잠긴 파일의 시각(T0+3·4일)이 '하루 넘게 미래'로 버려지지 않게
+  // ② 같은 기기: [안전 사본 + 암호 건 파일] → 암호 건 파일이 뽑히고 첫 줄에 건너뛴 사실. 이름의 태그는 글자 그대로
+  const open = async set => {
+    await F.goSettings(page); await F.openCard(page, 'ledger');
+    const [c] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.locator('[data-a="guard-restore"]').click()]);
+    await c.setFiles(set);
+    if (await page.waitForSelector('#keyPass1', { timeout: 8000 }).then(() => true, () => false)) { await page.fill('#keyPass1', F.PW); await page.click('[data-a="pass-ok"]'); }
+    await page.waitForSelector('.choice-modal [data-val="cancel"], .choice-modal [data-val="go"]', { timeout: 20000 });
+  };
+  await open([bufOf(NAME, locked(T0 + 4 * DAY, 'L')), bufOf('<i>암호건</i>.json', pass)]);
+  ct = await F.choiceText(page); const html2 = await page.locator('.choice-modal').innerHTML();
+  ok(ct.includes('고른 2개 중 가장 최근 파일: <i>암호건</i>.json') && ct.includes('잠긴 안전 사본 1개는 빼고 골랐어요.'), `§L6 ② 같은 기기: 암호 건 파일이 뽑히고 첫 줄에 건너뛴 사실 — ${JSON.stringify(ct.slice(0, 170))}`);
+  ok(html2.includes('&lt;i&gt;암호건&lt;/i&gt;') && !(await page.locator('.choice-modal i').count()), '§L6 ④ 파일 이름의 태그는 글자 그대로');
+  const fl = (await page.locator('.choice-modal .choice-line').first().innerText()).replace(/\s+/g, ' ');
+  ok(fl.startsWith('고른 2개 중 가장 최근 파일'), `§L6 ② 그 줄이 비교 창의 첫 줄 — ${JSON.stringify(fl)}`);
+  await F.pickVal(page, 'cancel').catch(() => {}); await F.sleep(300);
+  // ③ 잠긴 파일만 여러 개 → 그 가운데 가장 최근 것(지금과 같다), 건너뛴 말 없음
+  // 고른 뒤에 한 번 더 읽는 파일이 뽑힌 파일이다 — 읽은 파일 이름을 기록해 마지막 것을 본다(형식이 틀린 잠긴 파일은 안내 창으로 끝난다)
+  await page.evaluate(() => { window.__reads = []; const o = File.prototype.text; File.prototype.text = function () { window.__reads.push(this.name); return o.call(this); }; });
+  await F.goSettings(page); await F.openCard(page, 'ledger');
+  const [c3] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), page.locator('[data-a="guard-restore"]').click()]);
+  await c3.setFiles([bufOf('옛.json', locked(T0 + 3 * DAY, 'old')), bufOf(NAME, locked(T0 + 4 * DAY, 'new'))]);
+  await page.waitForSelector('.choice-modal', { timeout: 8000 }).catch(() => {}); await F.sleep(300);
+  const reads = await page.evaluate(() => window.__reads);
+  ok(reads.length === 3 && reads[2] === NAME, `§L6 ③ 잠긴 파일만 여러 개면 그 가운데 가장 최근 것을 연다(지금과 같다) — 읽은 순서 ${JSON.stringify(reads)}`);
+  okNow(d.errors.length === 0 && fresh.errors.length === 0, 'multi2: 페이지 예외 0');
+  await d.ctx.close(); await fresh.ctx.close();
+});
+
 R.sc = '전체';
 for (const d of devices) okNow(d.errors.length === 0, `${d.name}: 페이지 예외 없음` + (d.errors[0] ? ' — ' + d.errors[0] : ''));
 okNow(devices.every(d => d.leaks.length === 0), '목 밖 호스트로 나간 요청 0건');

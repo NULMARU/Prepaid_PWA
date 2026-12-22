@@ -5039,7 +5039,7 @@ function setupAbsorbStore(){if(!state.setupSelected)return false;
 const telEl=qs('setupStoreTel');if(telEl){const t=str(telEl.value);state.setupSelected.tel=t;if(state.setupPickedStore)state.setupPickedStore.tel=t}
 if(!state.setupStoreQ)state.setupStoreQ=str(state.setupSelected.name);return true}
 function setupStep1Html(){
-const head='<div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소·전화가 한 번에 채워져요.</p></div>';
+const head='<div class="setup-head"><div class="setup-step">'+ENABLE_TITLE+' · 1 / 3</div><h1>우리 가게 찾기</h1><p>가게 이름으로 찾아 고르면 이름·주소가 한 번에 채워져요.</p></div>';
 const sel=state.setupSelected;
 // (C) 이미 고른 상태 — 검색 폼은 접고 확인과 방식 고르기만 보여준다(폰 한 화면 안에 두 갈래 버튼까지 들어오도록).
 //   1.0(I3, §3.1): 고른 가게가 더는 저절로 등록되지 않는다 — 여기서 사장님이 방식을 고른다(질문 하나 + 두 갈래, 진한 버튼 없음).
@@ -6522,9 +6522,9 @@ function restoreFromParsed(parsed,opts){return restoreLedger(parsed,opts)}
 // 받는 파일: 평문 백업(schemaVersion 2·3·옛 v1, .json/.txt) · 잠긴 백업(prepaid-locked-backup) · 암호 건 백업(prepaid-pass-backup) · 옛 열쇠 백업(prepaid-key-backup).
 // LF-2(L2, §4.5): 여러 파일을 고르면 **열기 전에** 겉의 exportedAt(세 파일 종류 모두 암호 없이 읽힌다)으로 가장 최근 것 하나를 고른다 — 하루 넘게 미래인 시각은 믿지 않는다.
 //   비교 창 첫 줄에 "고른 ○개 중 가장 최근 파일: 이름 (시각)". 잠금 화면(복구) 길은 지금처럼 **파일 하나·한 번**(여러 개가 와도 첫 파일만).
-async function pickNewestRestoreFile(files){const rows=[];for(const f of files){let at=0,ok=false;try{const j=JSON.parse(String(await f.text()).replace(/^﻿/,''));ok=!!j&&typeof j==='object';at=ok?pastTs(j.exportedAt):0}catch(e){ok=false}rows.push({f,at,ok})}
-let best=null;for(const r of rows){if(!r.ok)continue;if(!best||r.at>best.at)best=r}
-if(!best)best=rows[0];return{file:best.f,at:best.at,n:rows.length}}
+async function pickNewestRestoreFile(files){const rows=[];for(const f of files){let at=0,ok=false,tier=3;try{const j=JSON.parse(String(await f.text()).replace(/^﻿/,''));ok=!!j&&typeof j==='object';at=ok?pastTs(j.exportedAt):0;/* L6: 이 기기에서 열 수 있는 파일(암호 건·암호 없는 장부)을 먼저, 잠긴 파일은 그다음, 옛 열쇠 파일은 맨 뒤 */if(ok)tier=j.type==='prepaid-key-backup'?2:j.type==='prepaid-locked-backup'?1:0}catch(e){ok=false}rows.push({f,at,ok,tier})}
+let best=null;for(const r of rows){if(!r.ok)continue;if(!best||r.tier<best.tier||(r.tier===best.tier&&r.at>best.at))best=r}
+if(!best)best=rows[0];const skipLocked=best.ok&&best.tier===0?rows.filter(r=>r.ok&&r.tier===1).length:0,skipKey=best.ok&&best.tier<2?rows.filter(r=>r.ok&&r.tier===2).length:0;return{file:best.f,at:best.at,n:rows.length,skipLocked,skipKey}}
 async function onRestoreFile(e){const picked=e.target.files?Array.from(e.target.files):[];let file=picked[0];
 const allowed=!!state.allowLockedRestore,rpass=allowed?str(state.recoveryPass):'';state.allowLockedRestore=false;state.recoveryPass='';
 if(!file)return;
@@ -6532,7 +6532,7 @@ if(lockScreenActive()&&!allowed){qs('restoreFile').value='';return}
 /* LF-4(L4): 옮기는 중에는 되찾을 수 없다 - 버튼(동작) 쪽 막이. restoreLedger 안에는 막이를 두지 않는다(비밀번호 분실 복구 길이 같은 함수를 쓴다). */if(!allowed&&deviceMoveOn()){qs('restoreFile').value='';toast(DEVMOVE_RESTORE_REASON);return}
 if(allowed)leaveRecovery();
 let pickNote='';
-if(picked.length>1&&!allowed&&!lockScreenActive()){setBusy('백업 파일을 읽는 중이에요.');try{const r=await pickNewestRestoreFile(picked);file=r.file;pickNote=`고른 ${r.n}개 중 가장 최근 파일: <b>${esc(file.name)}</b>${r.at?` (${esc(restoreWhenText(r.at))})`:''}`}catch(er){console.error('pick newest',er);file=picked[0]}}
+if(picked.length>1&&!allowed&&!lockScreenActive()){setBusy('백업 파일을 읽는 중이에요.');try{const r=await pickNewestRestoreFile(picked);file=r.file;pickNote=`고른 ${r.n}개 중 가장 최근 파일: <b>${esc(file.name)}</b>${r.at?` (${esc(restoreWhenText(r.at))})`:''}${r.skipLocked?` · 잠긴 안전 사본 ${r.skipLocked}개는 빼고 골랐어요.`:''}${r.skipKey?` · 열쇠 파일 ${r.skipKey}개는 빼고 골랐어요.`:''}`}catch(er){console.error('pick newest',er);file=picked[0]}}
 setBusy('백업 파일을 읽는 중이에요.');try{const text=await file.text(),parsed=JSON.parse(String(text).replace(/^﻿/,''));if(parsed&&parsed.type==='prepaid-key-backup'){const ok=await importKeyBackup(parsed);clearBusy();render();toast(ok?'내 열쇠를 복원했습니다.':'내 열쇠 복원 취소됨')}else if(parsed&&parsed.type==='prepaid-locked-backup'){await restoreLockedBackup(parsed,{forgotPin:allowed,pickNote})}else if(parsed&&parsed.type==='prepaid-pass-backup'){await restorePassBackup(parsed,{forgotPin:allowed,tryPass:rpass,pickNote})}else{await restoreLedger(parsed,{forgotPin:allowed,pickNote})}}catch(err){console.error('relay restore file',err);clearBusy();toast('파일을 읽을 수 없어요. '+relayErrMsg(err,'백업 파일이 맞는지 확인해 주세요.'))}finally{qs('restoreFile').value=''}}
 // 암호 건 백업(prepaid-pass-backup) — 백업 암호로 열고(틀리면 같은 창에서 다시) 장부(+가게 열쇠)를 되돌린다.
 async function restorePassBackup(parsed,opts){clearBusy();let opened=null,err='';
