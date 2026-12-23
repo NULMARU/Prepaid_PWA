@@ -181,8 +181,8 @@
         <label for="fbMsg">의견 <span class="req">*</span> <span class="counter" id="fbCounter">0 / 500</span></label>
         <textarea id="fbMsg" name="message" maxlength="500" required placeholder="의견을 입력해 주세요 (500자 이내)"></textarea>
       </div>
-      <button type="submit" class="submit" id="fbSubmit">보내기</button>
       <p class="privacy-hint">이름·전화번호·거래 내역 등 개인정보는 적지 말아 주세요.</p>
+      <button type="submit" class="submit" id="fbSubmit">보내기</button>
       <p class="form-msg" id="fbResult" role="status" aria-live="polite"></p>
     </form>
   </div>
@@ -194,8 +194,6 @@
   <div class="wrap">
     <p><b>결제앱이 아닙니다. 완전 무료·가입 없음.</b> 밥장부는 기록 도구예요. <b>운영자는 자금을 받거나 보관·이체·정산하지 않아요.</b></p>
     <p class="money"><b>돈은 앱을 거치지 않아요.</b> 결제(제로페이, 카드 등)는 가게에서 따로 해요. 실제 돈은 선금을 보내는 쪽(공공기관·회사 등)과 음식점이 앱 밖에서 직접 주고받아요.</p>
-    <p>암호화된 명단은 Cloudflare 기반 중계 서버로 전달될 수 있어요. 서버 장부 백업도 암호화해 보관해요. 자세한 내용은 <a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>에서 확인해 주세요.</p>
-    <p>암호화된 서버 기능(명단 받기·서버 백업)은 사정에 따라 멈출 수 있어요. 그래도 장부는 가게 기기에 그대로 남아요 — 그래서 백업 파일을 꼭 남겨 두시라고 안내해요.</p>
     <div class="cols">
       <div>
         <h2>운영</h2>
@@ -268,14 +266,11 @@
     result.textContent = text;
     result.className = "form-msg " + (ok ? "ok" : "err");
     if(hideTimer){ clearTimeout(hideTimer); hideTimer = null; }
-    if(ok){
-      hideTimer = setTimeout(function(){
-        result.className = "form-msg";
-        result.textContent = "";
-        hideTimer = null;
-      }, 4000);
-    }
+    // 결과 글은 저절로 지우지 않는다 — 4초 뒤 사라지게 했더니 폰에서는 버튼 아래(화면 밖)에 잠깐 떴다 사라져 "아무 반응이 없다"로 읽혔다(2026-12-23).
+    // 다음 글을 쓰기 시작하면 지운다. 화면 밖이면 보이는 곳까지 내린다.
+    setTimeout(function(){ try{ var r = result.getBoundingClientRect(); if(r.top < 0 || r.bottom > window.innerHeight - 12) result.scrollIntoView({ block: "center" }); }catch(e){} }, 80);
   }
+  msg.addEventListener("input", function(){ if(result.textContent && msg.value){ result.className = "form-msg"; result.textContent = ""; } });
 
   form.addEventListener("submit", function(e){
     e.preventDefault();
@@ -324,7 +319,7 @@
         throw err;
       });
     }).then(function(){
-      showResult("의견 감사합니다. 소중히 참고하겠습니다.", true);
+      showResult("✓ 의견을 보냈어요. 감사합니다.", true);
       form.reset();
       updateCount();
     }).catch(function(err){

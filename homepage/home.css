@@ -141,6 +141,8 @@ textarea::placeholder{color:var(--muted)}
 .submit:disabled{opacity:.65;cursor:wait}
 .form-msg{margin-top:16px;font-size:18px}
 .form-msg.ok{color:var(--ok)}.form-msg.err{color:var(--err)}
+.form-msg.ok,.form-msg.err{font-weight:700}
+.privacy-hint+.submit{margin-top:16px}
 .privacy-hint{font-size:16px;color:var(--muted);margin-top:14px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px;margin-top:24px;padding-top:20px;border-top:1px solid #c9c7bf}
 .cols h2{font-size:18px;margin:0 0 4px;letter-spacing:0}
