@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="단체 손님·직원 식대 선입금을 종이 장부 없이 폰으로 기록하는 무료 도구. 결제앱이 아닙니다. 음식점 사장님·공공기관 담당자(서무)·손님 모두 가입 없이 바로 시작하세요.">
+<meta name="description" content="식당 선결제(선금)·식대 장부를 종이 대신 가게 태블릿에 적는 무료 장부 앱. 개인 손님·회사·공공기관이 미리 낸 돈을 이름별로 기록해요. 결제앱이 아닙니다. 가입 없이 바로 시작하세요.">
 <link rel="canonical" href="https://bapjangbu.com/">
 <link rel="icon" href="img/bapjangbu-mascot.png" type="image/png" sizes="512x512">
 <link rel="apple-touch-icon" href="img/bapjangbu-mascot.png">
-<title>밥장부 — 우리 가게 식대 장부</title>
+<title>밥장부 — 식당 선결제(선금)·식대 장부 앱, 무료</title>
 <!-- Open Graph -->
-<meta property="og:title" content="밥장부 — 우리 가게 식대 장부">
-<meta property="og:description" content="단체 손님·직원 식대를 종이 장부 없이 폰으로 기록하는 무료 도구. 결제앱이 아닙니다.">
+<meta property="og:title" content="밥장부 — 식당 선결제(선금)·식대 장부 앱, 무료">
+<meta property="og:description" content="식당 선결제(선금)·식대 장부를 종이 대신 가게 태블릿에 적는 무료 장부 앱. 결제앱이 아닙니다.">
 <meta property="og:image" content="https://bapjangbu.com/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -19,8 +19,8 @@
 <meta property="og:type" content="website">
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="밥장부 — 우리 가게 식대 장부">
-<meta name="twitter:description" content="단체 손님·직원 식대를 종이 장부 없이 폰으로 기록하는 무료 도구. 결제앱이 아닙니다.">
+<meta name="twitter:title" content="밥장부 — 식당 선결제(선금)·식대 장부 앱, 무료">
+<meta name="twitter:description" content="식당 선결제(선금)·식대 장부를 종이 대신 가게 태블릿에 적는 무료 장부 앱. 결제앱이 아닙니다.">
 <meta name="twitter:image" content="https://bapjangbu.com/og-image.png">
 <link rel="stylesheet" href="home.css">
 </head><body>
@@ -30,7 +30,7 @@
 <!-- 공지 끝 -->
 <header class="site"><div class="wrap">
 <a class="brand" href="index.html" aria-label="밥장부 홈"><img src="img/bapjangbu-mascot.png" alt="" width="40" height="40">밥장부<span class="brand-tag">(베타)</span></a>
-<nav aria-label="주요 메뉴"><a href="#manuals">사용 안내</a><a href="help.html">도움말</a><a href="ledger-form.html">장부 양식</a></nav>
+<nav aria-label="주요 메뉴"><a href="#manuals">사용 안내</a><a href="help.html">도움말</a></nav>
 </div></header>
 
 <main id="main">
@@ -48,8 +48,13 @@
 <p class="small">세 곳 모두 새 탭으로 열려요.</p>
 </div>
 <figure class="hero-shot">
+<!-- 사용 시연 영상 — 실제 앱을 가상 데이터로 녹화한 것(harness/make-home-demo.mjs로 다시 만든다). 소리 없음. 영상을 못 트는 기기는 아래 그림이 보인다. -->
+<video class="shot demo" id="demoVideo" autoplay muted loop playsinline preload="metadata" poster="img/demo-tablet.jpg" aria-label="밥장부 사용 시연. 손님이 이름을 찾아 금액 9,000원과 서명을 넣고 사장님 확인 받기를 누르면, 사장님이 비밀번호를 넣고 저장해 잔액이 171,000원으로 줄어드는 모습이에요.">
+<source media="(max-width: 700px)" src="img/demo-phone.webm" type="video/webm"><source media="(max-width: 700px)" src="img/demo-phone.mp4" type="video/mp4">
+<source src="img/demo-tablet.webm" type="video/webm"><source src="img/demo-tablet.mp4" type="video/mp4">
 <picture><source media="(max-width: 700px)" srcset="img/shot-compose-phone.webp" width="520" height="860"><img class="shot" src="img/shot-compose.webp" width="1200" height="807" loading="eager" fetchpriority="high" alt="가게 태블릿의 손님 화면. 예시구청 총무과 홍길동님, 잔액 180,000원. 금액 칸에 9000을 넣고 오른쪽에 손가락으로 서명한 모습이고, 아래에 사장님 확인 받기 버튼이 있어요."></picture>
-<figcaption>계산대 태블릿의 손님 화면이에요. 금액을 넣고 서명한 뒤 [사장님 확인 받기]를 눌러요. <span class="tag">예시 화면 · 가상 데이터</span></figcaption>
+</video>
+<figcaption>실제 화면을 가상 데이터로 녹화했어요. 손님이 이름을 찾아 금액과 서명을 넣으면, 사장님이 비밀번호로 확인하고 저장해요. <span class="tag">예시 화면 · 가상 데이터</span><button type="button" class="demo-toggle" id="demoToggle" hidden>멈춤</button></figcaption>
 </figure>
 </div></section>
 
@@ -70,7 +75,7 @@
 <div class="use-more">
 <div class="aside">
 <h3>처음에는 이 기기에서만 써요</h3>
-<p>가게 이름만 적으면 바로 시작해요. 가게를 찾거나 등록하는 절차는 없어요. 손님 이름과 받은 선금은 설정의 [손님 등록]에서 사장님이 직접 적어요. 한 명씩 적어도 되고, 엑셀 명단으로 한 번에 올려도 돼요.</p>
+<p>가게 이름만 적으면 바로 시작해요. 가게를 찾거나 등록하는 절차는 없어요. 손님 이름과 받은 선금(미리 결제한 돈)은 설정의 [손님 등록]에서 사장님이 직접 적어요. 한 명씩 적어도 되고, 엑셀 명단으로 한 번에 올려도 돼요.</p>
 <p><a class="go" href="help.html#local-only">이 기기에서만 쓰기 자세히 보기</a></p>
 </div>
 
@@ -100,13 +105,20 @@
 </ul>
 </div></section>
 
+<section id="share"><div class="wrap">
+<h2>밥장부 알리기</h2>
+<p class="intro">아는 사장님이나 거래하는 식당에 알려 주세요. 버튼을 누르면 아래 소개 글과 주소를 카톡·문자로 보낼 수 있어요.</p>
+<!-- 홍보 자료 목록 — 아래 promo-data의 items에 한 줄을 더하면 여기에 한 칸이 생긴다(type: share = 소개 글 보내기, link = 자료 링크). 문구는 한 곳(promo-data)에서만 고친다. -->
+<ul class="promo" id="promoList"></ul>
+<noscript><p>식당 선결제(선금)·식대 장부를 종이 대신 태블릿에 쓰는 무료 앱 ‘밥장부’ — https://bapjangbu.com/</p></noscript>
+</div></section>
+
 <section id="faq" class="faq"><div class="wrap">
 <h2>자주 묻는 질문</h2>
 <details><summary>이 앱으로 돈이 오가나요?</summary><p>아니요. 받은 선금과 식사 내역을 기록하는 장부예요. 운영자는 돈을 받거나 보관하지 않아요.</p></details>
 <details><summary>손님도 앱을 설치해야 하나요?</summary><p>아니요. 가게 태블릿이나 스마트폰에서 입력하면 돼요. 밥장부 개인용 앱(개인 기록장)은 내 폰에 따로 적어 두고 싶을 때만 써요. 가게 장부와 자동으로 연결되지 않아요 — 공식 잔액은 음식점 태블릿이 기준이에요.</p></details>
 <details><summary>폰을 바꾸거나 앱을 지워도 되나요?</summary><p>바꾸는 날에는 설정 [백업 파일]의 [다른 기기로 옮기기]를 써 주세요. 암호를 건 백업 파일에는 가게 열쇠도 함께 들어가요. 앱을 지워도 서버의 가게 등록은 남아요. 등록 해제와 기기 변경 순서는 <a href="https://app.bapjangbu.com/docs/manual-restaurant.html#backup">사장님 안내서</a>를 확인해 주세요.</p></details>
 <p class="more-links"><a href="help.html#faq">질문 15개 모두 보기</a><a href="help.html#feedback">의견·문의 남기기</a></p>
-<p class="small">종이나 엑셀로 먼저 써 보고 싶다면 — <a class="go" href="ledger-form.html">선결제 장부 양식 무료 내려받기</a></p>
 </div></section>
 </main>
 
@@ -114,7 +126,58 @@
 <p class="money"><b>돈은 앱을 거치지 않아요.</b> 결제(제로페이, 카드 등)는 가게에서 따로 해요.</p>
 <p>개인이 무료로 운영하는 서비스예요 · 시범 운영 중</p>
 <p>암호화된 서버 기능(명단 받기·서버 백업)은 사정에 따라 멈출 수 있어요. 그래도 장부는 가게 기기에 그대로 남아요 — 그래서 백업 파일을 꼭 남겨 두시라고 안내해요.</p>
-<nav class="footer-links" aria-label="정책 및 문의"><a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a><a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관</a><a href="mailto:contact@bapjangbu.com">이메일 문의</a><a href="ledger-form.html">선결제 장부 양식(무료)</a><a href="help.html">밥장부 도움말</a></nav>
+<nav class="footer-links" aria-label="정책 및 문의"><a href="https://app.bapjangbu.com/docs/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a><a href="https://app.bapjangbu.com/docs/terms.html" target="_blank" rel="noopener">이용약관</a><a href="mailto:contact@bapjangbu.com">이메일 문의</a><a href="help.html">밥장부 도움말</a></nav>
 <p class="copyright">© 2026 밥장부 운영자</p>
 </div></footer>
+<script type="application/json" id="promo-data">
+{"url":"https://bapjangbu.com/","title":"밥장부 — 식당 선결제(선금)·식대 장부 앱",
+ "items":[
+  {"type":"share","id":"owner","label":"사장님께 보내는 소개","button":"소개 보내기",
+   "text":"식당 선결제(선금)·식대 장부를 종이 대신 태블릿에 쓰는 무료 앱 ‘밥장부’예요. 가입 없이 바로 쓰고, 결제앱이 아니라서 돈은 앱을 거치지 않아요."}
+ ]}
+</script>
+<script>
+/* 첫 화면의 작은 동작 두 가지 — ① 시연 영상(폰 그림·멈춤 버튼·움직임 줄이기) ② 알리기(소개 보내기). 바깥 요청 없음. */
+(function(){
+  "use strict";
+  var v=document.getElementById('demoVideo'), t=document.getElementById('demoToggle');
+  if(v&&t&&typeof v.play==='function'){
+    try{ if(window.matchMedia&&matchMedia('(max-width: 700px)').matches) v.poster='img/demo-phone.jpg'; }catch(e){}
+    var reduce=false; try{ reduce=!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches); }catch(e){}
+    var paint=function(){ t.textContent=v.paused?'재생':'멈춤'; t.setAttribute('aria-label',v.paused?'시연 영상 재생':'시연 영상 멈춤'); };
+    if(reduce){ v.removeAttribute('autoplay'); try{ v.pause(); }catch(e){} }
+    t.hidden=false; paint();
+    v.addEventListener('play',paint); v.addEventListener('pause',paint);
+    t.addEventListener('click',function(){ if(v.paused){ var p=v.play(); if(p&&p.catch)p.catch(function(){}); } else v.pause(); });
+  }
+  var list=document.getElementById('promoList'), raw=document.getElementById('promo-data');
+  if(!list||!raw) return;
+  var data; try{ data=JSON.parse(raw.textContent); }catch(e){ return; }
+  var el=function(tag,cls,text){ var e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e; };
+  (data.items||[]).forEach(function(it){
+    var li=el('li');
+    if(it.type==='link'){
+      var a=el('a','go',it.label); a.href=it.href; if(/^https?:/.test(it.href)){ a.target='_blank'; a.rel='noopener'; }
+      li.appendChild(a); if(it.desc) li.appendChild(el('p','small',it.desc));
+    } else if(it.type==='share'){
+      var full=it.text+' '+data.url;
+      li.appendChild(el('p','promo-label',it.label));
+      li.appendChild(el('p','promo-text',full));
+      var b=el('button','btn btn-main',it.button||'소개 보내기'); b.type='button';
+      var msg=el('p','small promo-msg',''); msg.setAttribute('role','status'); msg.setAttribute('aria-live','polite');
+      b.addEventListener('click',function(){
+        var copy=function(){
+          var done=function(ok){ msg.textContent=ok?'소개 글을 복사했어요. 카톡·문자에 붙여 넣어 보내 주세요.':'복사가 안 됐어요. 위의 글을 길게 눌러 복사해 주세요.'; };
+          try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(full).then(function(){done(true)},function(){done(false)}); return; } }catch(e){}
+          try{ var ta=document.createElement('textarea'); ta.value=full; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(ta); ta.select(); var ok=document.execCommand('copy'); ta.remove(); done(!!ok); }catch(e){ done(false); }
+        };
+        if(navigator.share){ navigator.share({title:data.title,text:it.text,url:data.url}).then(function(){ msg.textContent='보냈어요. 고맙습니다.'; },function(err){ if(err&&err.name==='AbortError') return; copy(); }); }
+        else copy();
+      });
+      li.appendChild(b); li.appendChild(msg);
+    }
+    list.appendChild(li);
+  });
+})();
+</script>
 </body></html>

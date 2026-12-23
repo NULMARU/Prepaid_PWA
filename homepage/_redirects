@@ -1,0 +1,5 @@
+# 없앤 페이지(2026-12-23) — 옛 주소로 들어오면 첫 화면으로
+/ledger-form.html / 301
+/ledger-form / 301
+/files/prepaid-ledger-form.xlsx / 302
+/files/prepaid-ledger-form.pdf / 302
