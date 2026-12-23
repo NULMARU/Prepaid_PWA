@@ -84,6 +84,46 @@
    "mainEntity": [
     {
      "@type": "Question",
+     "name": "직원 식대 선결제(선금) 장부, 종이 말고 어떻게 관리하나요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "가게 태블릿이나 폰에서 밥장부를 열고, 손님 이름과 받은 선금을 적어요. 식사할 때마다 손님이 금액을 넣고 서명하면 사장님이 확인해 저장하고, 그만큼 잔액이 줄어요. 누가 언제 얼마를 먹었는지와 남은 잔액이 장부에 남아요."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "돈이 드나요? 가입해야 하나요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "무료예요. 이용료나 수수료를 받지 않아요. 음식점 앱은 가입 없이 가게 이름만 적으면 시작해요. 공공기관 담당자 웹만 기관 이메일로 인증번호를 받아 써요."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "간편결제 앱의 선불권이나 충전과 무엇이 다른가요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "밥장부는 결제를 하지 않아요. 돈은 계좌이체·카드·제로페이 등으로 가게가 직접 받고, 밥장부에는 받은 금액과 쓴 금액만 적어요. 운영자는 돈을 받거나 보관하지 않고, 잔액은 그 가게 한 곳에서만 써요."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "어떤 가게에 맞나요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "단골 손님이나 근처 회사·공공기관이 식대를 미리 내고, 먹을 때마다 깎아 나가는 가게에 맞아요. 앱으로 결제하거나 포인트를 쌓거나, 여러 매장에서 함께 쓰는 잔액이 필요하면 맞지 않아요."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "종이 장부나 엑셀로 쓰던 것을 옮길 수 있나요?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "네. 설정의 [손님 등록]에서 한 명씩 적거나, 엑셀 명단(CSV 파일 — 소속·부서·이름·금액)으로 한 번에 올려요. 이미 지난 날의 사용 기록도 날짜를 골라 적을 수 있어요."
+     }
+    },
+    {
+     "@type": "Question",
      "name": "이 앱으로 돈이 오가나요?",
      "acceptedAnswer": {
       "@type": "Answer",
@@ -103,7 +143,7 @@
      "name": "폰을 바꾸거나 앱을 지워도 되나요?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "바꾸는 날에는 설정 [백업 파일]의 [다른 기기로 옮기기]를 써 주세요. 암호를 건 백업 파일에는 가게 열쇠도 함께 들어가요. 앱을 지워도 서버의 가게 등록은 남아요. 등록 해제와 기기 변경 순서는 사장님 안내서를 확인해 주세요."
+      "text": "바꾸는 날에는 설정 [백업 파일]의 [다른 기기로 옮기기]를 써 주세요. 암호를 건 백업 파일에는 가게 열쇠도 함께 들어가요. 앱을 지우면 그 기기의 장부도 함께 지워질 수 있으니, 먼저 백업 파일을 만들어 두세요. 공공기관 명단 받기를 켠 가게는 앱을 지워도 서버의 가게 등록이 남아요. 등록 해제와 기기 변경 순서는 사장님 안내서를 확인해 주세요."
      }
     }
    ]
@@ -125,8 +165,7 @@
 <main id="main">
 <section class="hero" id="top" aria-labelledby="hero-title"><div class="wrap hero-grid">
 <div class="hero-text">
-<p class="hero-brand">밥장부<span class="brand-tag">(베타)</span></p>
-<h1 id="hero-title">우리 가게 식대 장부,<br>폰·태블릿으로.</h1>
+<h1 id="hero-title"><span class="hero-brand">밥장부<span class="brand-tag">(베타)</span></span>우리 가게 식대 장부,<br>폰·태블릿으로.</h1>
 <p class="plain"><b>무료이고, 가입 없이 바로 써요.</b> 결제앱이 아닙니다. 돈은 앱을 거치지 않아요.</p>
 <p class="lead">개인 손님, 공공기관이나 회사가 미리 낸 직원 식대(선금)를 종이 장부 대신 가게 태블릿에 적어요.</p>
 <ul class="start" aria-label="내 역할에 맞게 시작하기">
@@ -145,6 +184,20 @@
 </video>
 <figcaption>실제 화면을 가상 데이터로 녹화했어요. 손님이 이름을 찾아 금액과 서명을 넣으면, 사장님이 비밀번호로 확인하고 저장해요. <span class="tag">예시 화면 · 가상 데이터</span><button type="button" class="demo-toggle" id="demoToggle" hidden>멈춤</button></figcaption>
 </figure>
+</div></section>
+
+<section id="about" aria-labelledby="about-title"><div class="wrap">
+<h2 id="about-title">밥장부는 무엇인가요</h2>
+<p class="what">밥장부는 식당이 미리 받은 식대(선금)를 손님 이름별로 적어 두고, 먹을 때마다 깎아 나가는 무료 장부 앱이에요. 종이로 쓰던 선금 장부를 가게 태블릿이나 폰으로 옮긴 것이고, 결제나 충전을 하는 앱이 아니에요.</p>
+<dl class="facts">
+<div><dt>값</dt><dd>무료예요. 이용료나 수수료를 받지 않아요.</dd></div>
+<div><dt>필요한 것</dt><dd>가게에 두는 태블릿이나 스마트폰 한 대. 음식점 앱은 가입 없이 가게 이름만 적으면 시작해요.</dd></div>
+<div><dt>설치</dt><dd>앱 장터(스토어)에서 받지 않아요. 주소를 열어 홈 화면에 추가해 써요.</dd></div>
+<div><dt>장부가 있는 곳</dt><dd>가게 기기 안이에요. 처음 한 번 열어 둔 뒤에는 인터넷이 없어도 쓰고, 백업 파일을 만들어 따로 보관해요.</dd></div>
+<div><dt>돈</dt><dd>앱을 거치지 않아요. 계좌이체·카드·제로페이 등으로 가게가 직접 받고, 밥장부에는 받은 금액과 쓴 금액만 적어요.</dd></div>
+<div><dt>잔액</dt><dd>그 가게 한 곳에서만 써요.</dd></div>
+</dl>
+<p class="small">가게에 따라 선금 장부, 선결제 장부, 선입금대장, 식대 장부라고 부르는 그 장부예요.</p>
 </div></section>
 
 <section id="use"><div class="wrap">
@@ -183,6 +236,41 @@
 </div>
 </div></section>
 
+<section id="fit" aria-labelledby="fit-title"><div class="wrap">
+<h2 id="fit-title">어떤 가게에 맞나요</h2>
+<div class="fit-grid">
+<div>
+<h3>이런 가게에 맞아요</h3>
+<ul class="fit" id="fit-yes">
+<li>단골 손님이 식대를 미리 내고, 먹을 때마다 깎아 나가는 가게</li>
+<li>근처 회사나 공공기관이 직원 식대를 미리 내는 가게</li>
+<li>받은 선금을 종이 장부나 엑셀에 적고 있는 가게</li>
+<li>음식점뿐 아니라 카페·빵집도 써요</li>
+</ul>
+</div>
+<div>
+<h3>이런 경우에는 맞지 않아요</h3>
+<ul class="fit" id="fit-no">
+<li>앱으로 결제·충전·송금을 하려는 경우. 밥장부는 받은 돈과 쓴 돈을 적기만 해요.</li>
+<li>포인트 적립이나 쿠폰이 필요한 경우</li>
+<li>여러 매장에서 함께 쓰는 잔액이 필요한 경우. 잔액은 가게 한 곳에서만 써요.</li>
+<li>먼저 먹고 나중에 내는 외상 장부. 잔액보다 많이는 적을 수 없어요.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section id="start" aria-labelledby="start-title"><div class="wrap">
+<h2 id="start-title">시작하는 순서</h2>
+<p class="intro">음식점 사장님이 처음에 한 번만 하면 돼요.</p>
+<ol class="steps">
+<li><h3>가게 태블릿이나 폰에서 열어요</h3><p>가게에 늘 두는 기기에서 <a href="https://app.bapjangbu.com/" target="_blank" rel="noopener">app.bapjangbu.com</a>을 열어요. 장부가 그 기기에 저장되니 가게마다 한 대만 써요.</p></li>
+<li><h3>홈 화면에 추가해요</h3><p>아이폰·아이패드는 사파리의 공유 버튼 → [홈 화면에 추가], 안드로이드는 크롬의 [홈 화면에 추가]를 눌러요. 그다음부터는 홈 화면의 ‘밥장부’ 아이콘으로 열어요.</p></li>
+<li><h3>가게 이름과 비밀번호를 정해요</h3><p>가게 이름 → 약관 동의 → 비밀번호 순서로 끝나요. 가입이나 가게 찾기는 없어요.</p></li>
+<li><h3>손님과 받은 선금을 적어요</h3><p>설정의 [손님 등록]에서 한 명씩 적거나 엑셀 명단으로 한 번에 올려요. 그다음부터는 식사할 때마다 잔액에서 깎아요.</p></li>
+</ol>
+</div></section>
+
 <section id="manuals"><div class="wrap">
 <h2>사용 안내서</h2>
 <p class="intro">역할마다 따로 있어요. 2~3쪽짜리라 인쇄해 두고 봐도 돼요.</p>
@@ -204,9 +292,14 @@
 
 <section id="faq" class="faq"><div class="wrap">
 <h2>자주 묻는 질문</h2>
-<details><summary>이 앱으로 돈이 오가나요?</summary><p>아니요. 받은 선금과 식사 내역을 기록하는 장부예요. 운영자는 돈을 받거나 보관하지 않아요.</p></details>
-<details><summary>손님도 앱을 설치해야 하나요?</summary><p>아니요. 가게 태블릿이나 스마트폰에서 입력하면 돼요. 밥장부 개인용 앱(개인 기록장)은 내 폰에 따로 적어 두고 싶을 때만 써요. 가게 장부와 자동으로 연결되지 않아요 — 공식 잔액은 음식점 태블릿이 기준이에요.</p></details>
-<details><summary>폰을 바꾸거나 앱을 지워도 되나요?</summary><p>바꾸는 날에는 설정 [백업 파일]의 [다른 기기로 옮기기]를 써 주세요. 암호를 건 백업 파일에는 가게 열쇠도 함께 들어가요. 앱을 지워도 서버의 가게 등록은 남아요. 등록 해제와 기기 변경 순서는 <a href="https://app.bapjangbu.com/docs/manual-restaurant.html#backup">사장님 안내서</a>를 확인해 주세요.</p></details>
+<details id="q-how"><summary>직원 식대 선결제(선금) 장부, 종이 말고 어떻게 관리하나요?</summary><p>가게 태블릿이나 폰에서 밥장부를 열고, 손님 이름과 받은 선금을 적어요. 식사할 때마다 손님이 금액을 넣고 서명하면 사장님이 확인해 저장하고, 그만큼 잔액이 줄어요. 누가 언제 얼마를 먹었는지와 남은 잔액이 장부에 남아요.</p></details>
+<details id="q-cost"><summary>돈이 드나요? 가입해야 하나요?</summary><p>무료예요. 이용료나 수수료를 받지 않아요. 음식점 앱은 가입 없이 가게 이름만 적으면 시작해요. 공공기관 담당자 웹만 기관 이메일로 인증번호를 받아 써요.</p></details>
+<details id="q-diff"><summary>간편결제 앱의 선불권이나 충전과 무엇이 다른가요?</summary><p>밥장부는 결제를 하지 않아요. 돈은 계좌이체·카드·제로페이 등으로 가게가 직접 받고, 밥장부에는 받은 금액과 쓴 금액만 적어요. 운영자는 돈을 받거나 보관하지 않고, 잔액은 그 가게 한 곳에서만 써요.</p></details>
+<details id="q-fit"><summary>어떤 가게에 맞나요?</summary><p>단골 손님이나 근처 회사·공공기관이 식대를 미리 내고, 먹을 때마다 깎아 나가는 가게에 맞아요. 앱으로 결제하거나 포인트를 쌓거나, 여러 매장에서 함께 쓰는 잔액이 필요하면 맞지 않아요.</p></details>
+<details id="q-move"><summary>종이 장부나 엑셀로 쓰던 것을 옮길 수 있나요?</summary><p>네. 설정의 [손님 등록]에서 한 명씩 적거나, 엑셀 명단(CSV 파일 — 소속·부서·이름·금액)으로 한 번에 올려요. 이미 지난 날의 사용 기록도 날짜를 골라 적을 수 있어요.</p></details>
+<details id="q-money"><summary>이 앱으로 돈이 오가나요?</summary><p>아니요. 받은 선금과 식사 내역을 기록하는 장부예요. 운영자는 돈을 받거나 보관하지 않아요.</p></details>
+<details id="q-guest"><summary>손님도 앱을 설치해야 하나요?</summary><p>아니요. 가게 태블릿이나 스마트폰에서 입력하면 돼요. 밥장부 개인용 앱(개인 기록장)은 내 폰에 따로 적어 두고 싶을 때만 써요. 가게 장부와 자동으로 연결되지 않아요 — 공식 잔액은 음식점 태블릿이 기준이에요.</p></details>
+<details id="q-change"><summary>폰을 바꾸거나 앱을 지워도 되나요?</summary><p>바꾸는 날에는 설정 [백업 파일]의 [다른 기기로 옮기기]를 써 주세요. 암호를 건 백업 파일에는 가게 열쇠도 함께 들어가요. 앱을 지우면 그 기기의 장부도 함께 지워질 수 있으니, 먼저 백업 파일을 만들어 두세요. 공공기관 명단 받기를 켠 가게는 앱을 지워도 서버의 가게 등록이 남아요. 등록 해제와 기기 변경 순서는 <a href="https://app.bapjangbu.com/docs/manual-restaurant.html#backup">사장님 안내서</a>를 확인해 주세요.</p></details>
 <p class="more-links"><a href="help.html#faq">질문 모두 보기</a><a href="help.html#feedback">의견·문의 남기기</a></p>
 </div></section>
 </main>
@@ -225,9 +318,17 @@
  ]}
 </script>
 <script>
-/* 첫 화면의 작은 동작 두 가지 — ① 시연 영상(폰 그림·멈춤 버튼·움직임 줄이기) ② 알리기(소개 보내기). 바깥 요청 없음. */
+/* 첫 화면의 작은 동작 세 가지 — ① 링크로 들어온 질문 펼치기 ② 시연 영상(폰 그림·멈춤 버튼·움직임 줄이기) ③ 알리기(소개 보내기). 바깥 요청 없음. */
 (function(){
   "use strict";
+  var openTarget=function(){
+    var id=''; try{ id=decodeURIComponent(location.hash.slice(1)); }catch(e){ return; }
+    if(!id) return;
+    var q=document.getElementById(id); if(!q) return;
+    var d=q.tagName==='DETAILS'?q:(q.closest?q.closest('details'):null);
+    if(d){ if(!d.open) d.open=true; try{ d.scrollIntoView(); }catch(e){} }
+  };
+  openTarget(); window.addEventListener('hashchange',openTarget);
   var v=document.getElementById('demoVideo'), t=document.getElementById('demoToggle');
   if(v&&t&&typeof v.play==='function'){
     try{ if(window.matchMedia&&matchMedia('(max-width: 700px)').matches) v.poster='img/demo-phone.jpg'; }catch(e){}

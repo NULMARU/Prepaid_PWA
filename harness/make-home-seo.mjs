@@ -70,6 +70,14 @@ const indexHtml = readFileSync(indexPath, 'utf8'), helpHtml = readFileSync(helpP
 const strip = (h) => { const a = h.indexOf(START), b = h.indexOf(END); return a >= 0 && b > a ? h.slice(0, a) + h.slice(b + END.length) : h; };
 const indexFaq = faqOf(strip(indexHtml)), helpFaq = faqOf(strip(helpHtml));
 const desc = meta(indexHtml, 'description');
+// 첫 화면의 '어떤 가게에 맞나요' 두 목록과 정의 한 단락도 화면 글에서 뽑는다(손으로 다시 적지 않는다).
+const listOf = (html, id) => { const m = html.match(new RegExp('<ul[^>]*id="' + id + '"[^>]*>([\\s\\S]*?)</ul>')); return m ? [...m[1].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((x) => text(x[1])) : []; };
+const fitYes = listOf(indexHtml, 'fit-yes'), fitNo = listOf(indexHtml, 'fit-no');
+const whatM = indexHtml.match(/<p class="what">([\s\S]*?)<\/p>/), what = whatM ? text(whatM[1]) : '';
+if (!what || fitYes.length < 2 || fitNo.length < 2) throw new Error("첫 화면에서 '밥장부는 무엇인가요'·'어떤 가게에 맞나요'를 읽지 못했다");
+// 첫 화면의 질문(아직 모르는 사람의 질문)을 앞에, 도움말의 질문을 뒤에 — 같은 질문은 도움말 것 하나만.
+const helpQs = new Set(helpFaq.map((x) => x.q));
+const allFaq = [...indexFaq.filter((x) => !helpQs.has(x.q)), ...helpFaq];
 if (!desc || indexFaq.length < 1 || helpFaq.length < 5) throw new Error('홈페이지에서 소개 글·질문을 읽지 못했다');
 
 const FEATURES = [
@@ -109,12 +117,21 @@ const llms = [
   '',
   '## 한눈에',
   '',
+  '- 한 문장으로: ' + what,
   '- 무엇인가: 식당이 미리 받은 식대(선금·선결제)와 그 돈으로 먹은 식사 내역을 종이 장부 대신 가게 태블릿·스마트폰에 적는 장부 앱입니다. 다른 이름은 "선입금대장"입니다.',
   '- 결제앱이 아닙니다: 앱 안에서는 돈이 오가지 않습니다. 운영자는 돈을 받거나 보관하지 않고, 선금은 보내는 쪽(공공기관·회사·개인 손님)과 음식점이 앱 밖에서 직접 주고받습니다.',
   '- 누가 쓰나: 음식점 사장님(가게 태블릿에 장부를 씀), 공공기관 담당자·서무(직원 명단과 금액을 음식점에 보냄), 손님·직원(가게 태블릿에서 이름을 찾아 금액과 서명을 넣음).',
   '- 비용: 서비스 이용은 무료이고 이용료·수수료를 받지 않습니다. 개인이 운영하며 지금은 시범 운영 중입니다.',
   '- 시작: 설치 파일이나 회원 가입 없이 웹 브라우저에서 열어 홈 화면에 추가해 씁니다. 음식점 앱은 가게 이름을 적고 약관에 동의하고 비밀번호를 정하면 됩니다. 공공기관 담당자 웹은 기관 이메일로 인증번호를 받아 씁니다.',
   '- 저장: 장부는 가게 기기에 저장되고 인터넷이 없어도 쓸 수 있습니다. 서버는 공공기관이 보낸 암호화된 명단을 전달하고 암호화된 백업을 보관하는 일만 하며, 둘 다 선택 기능입니다.',
+  '',
+  '## 어떤 가게에 맞나요',
+  '',
+  '맞는 가게:',
+  ...fitYes.map((x) => '- ' + x),
+  '',
+  '맞지 않는 경우:',
+  ...fitNo.map((x) => '- ' + x),
   '',
   '## 주소',
   '',
@@ -131,7 +148,7 @@ const llms = [
   '',
   '## 자주 묻는 질문',
   '',
-  ...helpFaq.flatMap(({ q, a }) => ['### ' + q, '', a, '']),
+  ...allFaq.flatMap(({ q, a }) => ['### ' + q, '', a, '']),
   `© 2026 ${OPERATOR}`,
   '',
 ].join('\n');

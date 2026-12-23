@@ -204,3 +204,16 @@ video.demo{display:block;height:auto;aspect-ratio:1024/700;object-fit:contain}
 .promo-text{margin:6px 0 12px;padding:12px 14px;background:var(--tint,#f3f1ec);border-radius:6px;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .promo-msg{margin-top:8px;min-height:1.5em}
 @media(max-width:700px){.promo .btn{width:100%}}
+
+/* 무엇인가 · 한눈에 · 맞는 가게 (2026-12-23 — 처음 온 사람과 인공지능이 같은 글을 읽는다) */
+h1 .hero-brand{display:block;line-height:1.7}
+.what{font-size:20px;max-width:var(--measure)}
+.facts{margin:24px 0 0;border-top:2px solid var(--ink);max-width:820px}
+.facts>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 20px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.facts dt{font-weight:700}
+.facts dd{margin:0}
+.facts+.small{margin-top:14px;max-width:var(--measure)}
+.fit-grid{display:grid;grid-template-columns:1fr 1fr;gap:32px 56px;max-width:980px}
+.fit{padding-left:1.2em;max-width:var(--measure)}
+.fit li+li{margin-top:6px}
+@media(max-width:700px){.what{font-size:19px}.facts>div{grid-template-columns:1fr;gap:0}.fit-grid{grid-template-columns:1fr}}
