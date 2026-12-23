@@ -73,6 +73,8 @@ function checkRef(srcFile, siteRoot, ref, line) {
   const clean = decodeURIComponent(pathPart.split('?')[0]);
   let target = clean ? resolve(base, clean) : srcFile;
   if (clean && existsSync(target) && statSync(target).isDirectory()) target = join(target, 'index.html');
+  // 홈페이지(Cloudflare Pages)는 `…/help.html`을 `…/help`로 넘긴다 — 검색용 주소(canonical)는 확장자 없는 쪽을 적는다.
+  if (clean && !existsSync(target) && !extname(target) && target.startsWith(join(ROOT, 'homepage')) && existsSync(target + '.html')) target += '.html';
   checked += 1;
   const where = `${relative(ROOT, srcFile)}:${line}`;
   if (!existsSync(target)) { errors.push(`${where}  없는 파일: ${ref}`); return; }
