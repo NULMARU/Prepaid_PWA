@@ -848,7 +848,7 @@ a.install-inline-link{color:var(--primary);font-weight:700}
 if((()=>{try{return window.top!==window.self}catch(e){return true}})()){try{const a=document.getElementById('app');if(a)a.innerHTML='<p class="framed-note" style="margin:24px 16px;font-size:16px;line-height:1.6;color:#1b2838">밥장부는 다른 화면 안에서는 열리지 않아요. 브라우저 주소창에 <b>app.bapjangbu.com</b>을 직접 입력해 열어 주세요.</p>'}catch(e){}return}
 // beta.60b(이름): 화면에 보이는 대표 이름은 BRAND('밥장부'). APP('선입금대장')은 백업 파일 **안에** 적히는 값(appName)이라 그대로 둔다 —
 //   파일 형식 불변(예전 파일·새 파일 모두 같은 값). 복원·되찾기는 appName을 검사하지 않는다(값을 지나 보낼 뿐). 화면 문구에 APP를 쓰지 말 것.
-const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.69',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
+const APP='선입금대장',BRAND='밥장부',APP_VERSION='1.0.0-beta.70',DB='prepaid-ledger-db',VER=3,LOCAL='prepaid-ledger-local',now=()=>Date.now(),qs=i=>document.getElementById(i);
 // 네이버 지도 검색 딥링크(참고·안내용) — 상호+주소 앞 3토큰(시도·시군구·도로명)으로 검색을 좁힌다.
 // 스킴·호스트 고정 + encodeURIComponent 값 인코딩이라 상호에 어떤 문자가 와도 링크 주입이 안 된다.
 // ⚠️ 이 링크는 편의 기능이다 — 가게 실존·소유 확인은 관리번호 대조·열쇠 지문이 담당한다.
@@ -1738,7 +1738,7 @@ function relayRegistered(){return !!str(state.data.meta.restaurantId)}
 //   relayActive()   — 등록 가게의 배경 호출(새 명단 확인·서버 백업·통보·관할 치유). relayCanTalk() + 가게 번호 있음.
 // 화면은 serverState() 하나를 읽는다(I2~I4가 쓴다). 마지막 방벽은 relayFetch 입구(relayEnded()면 네트워크 없이 service_ended).
 // 고정 문구·값은 harness/service-stage.json과 글자까지 같아야 한다(정적 검사).
-const TERMS_VER='2026-12c';// 약관 판(2026-12c: 요금·책임·서버 기능 종료 공지·알림 방법 문장 정리, 종료 뒤 주소 유지 항 삭제. 직전 2026-12b = 2026-12-19 시행: 책임 조항을 제5조 한 문장으로). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
+const TERMS_VER='2026-12d';// 약관 판(2026-12d: 제3조 ①에 개인용 앱의 계약 성립([시작하기]) 한 구절. 직전 2026-12c = 2026-12-22 시행: 요금·책임·서버 기능 종료 공지·알림 방법 문장 정리, 종료 뒤 주소 유지 항 삭제. 직전 2026-12b = 2026-12-19 시행: 책임 조항을 제5조 한 문장으로). 이 기기가 동의한 판(meta.termsAgreedVer)과 다르면 서버 기능을 멈춘다.
 const SERVICE_STAGE='시범 운영 중';// I2(앱 정보·장부 지키기)·I3(동의 상자)가 쓴다
 const SERVICE_OPERATOR_LINE='개인이 무료로 운영하는 서비스예요.';// I2(앱 정보)가 쓴다
 const SERVER_MAY_STOP_NOTE='암호화된 서버 기능(명단 받기·서버 백업)은 사정에 따라 멈출 수 있어요. 그래도 장부는 이 기기에 그대로 남아요 — 백업 파일을 꼭 남겨 두세요.';// I2(장부 지키기)·I3(동의 상자 요약 ③)가 쓴다
@@ -1795,7 +1795,7 @@ const TERMS_TITLE_CHANGED='이용약관이 바뀌었어요',TERMS_TITLE_FIRST='�
 const TERMS_BODY_REG='바뀐 약관에 동의해야 암호화된 서버 기능(명단 받기·서버 백업)을 계속 쓸 수 있어요. 동의하기 전에도 이 기기의 장부는 그대로 쓸 수 있어요.';
 const TERMS_BODY_OTHER='바뀐 약관을 확인하고 동의해 주세요. 동의하기 전에도 장부는 그대로 쓸 수 있어요.';
 // 바뀐 점 한 줄(A1 §5.5의 세 줄을 한 문장으로 — 시행 날짜는 적지 않는다: 시험판 배포일이 곧 시행일이고 판마다 바뀐다).
-const TERMS_CHANGE_LINE='바뀐 점: 요금(무료)·책임·서버 기능 종료 공지·알림 방법(홈페이지 게시) 조항의 문장을 고치고, 종료 뒤 앱 주소 유지에 관한 항을 뺐어요. 쓰는 방식의 이름도 앱에 맞췄어요.';
+const TERMS_CHANGE_LINE='바뀐 점: 밥장부 개인용 앱은 처음 설정에서 [시작하기]를 누르면 약관이 적용된다는 구절을 제3조에 더했어요. 음식점 앱에 해당하는 내용은 그대로예요.';
 // 2026-12-17(사용자 지시): 약관 쪽의 '바뀐 점 요약' 표를 없앴다 — [바뀐 점 자세히] 링크도 함께 뺐다. 바뀐 점은 위 한 줄, 전문은 동의 상자의 [이용약관 보기].
 const TERMS_LATER_TOAST='알겠어요. 동의하기 전까지 명단 받기·서버 백업은 멈춰 있어요 — 홈 위쪽 표시를 누르면 다시 볼 수 있어요.';
 // 저절로 뜰 때인가. 손님 인계(사장님 확인 → 사용 등록·증표)로 잠금을 푼 직후에는 state.termsHold가 서 있다(사용 등록 창이 열리기 전의 틈에 끼어들지 않게).
