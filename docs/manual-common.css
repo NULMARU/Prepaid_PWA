@@ -1,6 +1,7 @@
 /* Shared brand and quick-start layer. Existing detailed instructions remain intact. */
 :root{--primary:#1e4e86;--primary-dark:#173c66;--text:#252b28;--muted:#5a605b;--bg-soft:#f7f3ea}
-html{scroll-behavior:smooth}body{font-size:18px;word-break:keep-all;overflow-wrap:anywhere}
+/* 링크로 들어오면 목적지에 바로 선다 — 부드러운 스크롤은 긴 안내서에서 몇 초씩 미끄러져 엉뚱한 곳처럼 보였다(2026-12-23) */
+html{scroll-behavior:auto}body{font-size:18px;word-break:keep-all;overflow-wrap:anywhere}
 .guide-brand{display:flex;align-items:center;gap:10px;color:#173c66;font-weight:800;font-size:26px;text-decoration:none;margin-bottom:20px}
 .guide-brand img{width:52px;height:52px;object-fit:contain}
 .guide-meta{font-size:16px;color:#5a605b}.quick-start{background:#f7f3ea;padding:20px;border-left:4px solid #173c66;margin:24px 0}

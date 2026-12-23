@@ -227,6 +227,23 @@
 </footer>
 
 <script>
+/* ---------- 링크로 들어온 질문은 펼쳐서 보여 준다(접힌 채로 도착하면 어디에 왔는지 알 수 없다) ---------- */
+(function(){
+  "use strict";
+  function openTarget(){
+    var id=''; try{ id=decodeURIComponent(location.hash.slice(1)); }catch(e){ return; }
+    if(!id) return;
+    var el=document.getElementById(id);
+    if(!el) return;
+    var d=el.tagName==='DETAILS'?el:(el.closest?el.closest('details'):null);
+    if(d&&!d.open){ d.open=true; }
+    if(d){ try{ d.scrollIntoView(); }catch(e){} }
+  }
+  openTarget();
+  window.addEventListener('hashchange',openTarget);
+})();
+</script>
+<script>
 /* ---------- 의견 폼 (계약·동작 불변) ---------- */
 (function(){
   "use strict";
