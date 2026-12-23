@@ -71,6 +71,7 @@ node harness/build-storeidx.mjs --download   # 전국 일반음식점·휴게음
 node harness/check-static.mjs       # 정적 계약(CI 게이트): meta 키⊂META_KEYS·APP_VERSION=CACHE_NAME·NUL·기관 수 + 1.0 규칙 (e)~(h)(고정 문구·약관 판·기기 전용 키·종료 상수, --no-v1이면 뺌) + CSP 해시 (i)(j)(k) + 꼬리표 (l) — 해시가 낡으면 새 값을 찍는다. 배포일 자리표시는 경고만
 node harness/check-links.mjs        # homepage·docs 상대 링크·앵커(네트워크 없음, CI 게이트)
 node harness/make-home-demo.mjs      # 홈페이지 첫 화면의 사용 시연 영상(demo-tablet·demo-phone의 mp4·webm·포스터 jpg)을 실제 앱 + 가상 데이터로 다시 녹화. ffmpeg 필요. 손님 화면·사장님 확인·증표 화면이 바뀌면 다시 돌리고 홈페이지를 올린다
+node harness/make-home-seo.mjs       # 홈페이지의 기계용 요약(첫 화면·도움말 머리의 구조화 정보 + homepage/llms.txt)을 화면의 소개 글·질문에서 뽑아 다시 만든다. 홈페이지 질문·소개 문장을 고치면 다시 돌리고 올린다(--check 는 낡았으면 exit 1)
 node harness/set-release-date.mjs <YYYY-MM-DD> [--write]   # 약관 시행일·방침 개정일·홈페이지 공지·CHANGELOG의 배포일 자리표시를 한 번에(기본 드라이런). --check 는 남았으면 exit 1
 node harness/install.e2e.mjs        # 홈 화면에 추가 안내(안드로이드 크롬·iOS 사파리·인앱·설치됨 분기, 그만 보기, ⑥ 설정 전에는 열 때마다 설치 먼저) 278, beta.64
 node harness/sw.e2e.mjs             # 서비스워커 실제 등록: 서버가 5xx를 줄 때 캐시 화면으로 대신 12, beta.60
