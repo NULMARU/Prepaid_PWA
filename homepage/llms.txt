@@ -40,6 +40,7 @@
 - 손님·직원 안내서: https://app.bapjangbu.com/docs/manual-staff.html
 - 이용약관: https://app.bapjangbu.com/docs/terms.html
 - 개인정보처리방침: https://app.bapjangbu.com/docs/privacy.html
+- 네이버 블로그(운영자가 쓰는 소개 글): https://blog.naver.com/hi_bapjangbu
 
 ## 자주 묻는 질문
 

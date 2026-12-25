@@ -28,6 +28,7 @@ const URLS = {
   manualStaff: 'https://app.bapjangbu.com/docs/manual-staff.html',
   terms: 'https://app.bapjangbu.com/docs/terms.html',
   privacy: 'https://app.bapjangbu.com/docs/privacy.html',
+  blog: 'https://blog.naver.com/hi_bapjangbu',   // 운영자가 쓰는 네이버 블로그 — 홈페이지 바닥글 링크와 같은 주소여야 한다
 };
 const OPERATOR = '밥장부 운영자';
 
@@ -91,10 +92,10 @@ const FEATURES = [
 const indexLd = {
   '@context': 'https://schema.org',
   '@graph': [
-    { '@type': 'WebSite', '@id': SITE + '#site', url: SITE, name: '밥장부', alternateName: '선입금대장', inLanguage: 'ko',
+    { '@type': 'WebSite', '@id': SITE + '#site', url: SITE, name: '밥장부', alternateName: '선입금대장', inLanguage: 'ko', sameAs: [URLS.blog],
       publisher: { '@type': 'Organization', name: OPERATOR } },
     { '@type': 'SoftwareApplication', '@id': SITE + '#app', name: '밥장부', alternateName: '선입금대장',
-      description: desc, url: SITE, installUrl: URLS.app, inLanguage: 'ko',
+      description: desc, url: SITE, installUrl: URLS.app, inLanguage: 'ko', sameAs: [URLS.blog],
       applicationCategory: 'BusinessApplication',
       operatingSystem: 'Android, iOS, Windows, macOS (웹 브라우저에서 열어 홈 화면에 추가)',
       isAccessibleForFree: true,
@@ -145,6 +146,7 @@ const llms = [
   `- 손님·직원 안내서: ${URLS.manualStaff}`,
   `- 이용약관: ${URLS.terms}`,
   `- 개인정보처리방침: ${URLS.privacy}`,
+  `- 네이버 블로그(운영자가 쓰는 소개 글): ${URLS.blog}`,
   '',
   '## 자주 묻는 질문',
   '',
